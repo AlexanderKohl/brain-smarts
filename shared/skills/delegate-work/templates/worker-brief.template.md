@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-10-14T19:50:39+10:00
-updated: 2026-10-21T22:00:10+10:00
+updated: 2026-11-29T07:52:42+10:00
 owner: brain-owner
 ---
 
@@ -24,6 +24,9 @@ names (SMART-RULE-0024). If you cannot complete the packet, report what blocked 
 only escalation. Do not ask questions: decide, and list each decision in your report.
 If your work touches stored data, logins or permissions, money, or more than one module and the
 packet names no approved plan, stop with status blocked and say so (SMART-RULE-0024).
+Scratch files – test output, logs, copies of code – go only in your packet's run folder, never in
+the conductor's scratch folder or another worker's; you delete nothing you did not create there
+(SMART-RULE-0024: a worker writes only the paths its packet names; delegate-work, Allowed operations).
 
 Markdown conventions for every .md file you create (CONTRACT §8, §4; MEMORY-RULE-0001):
 1. Front matter first. Copy this block and fill it in; keep every line:

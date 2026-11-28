@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-03T14:05:35+10:00
-updated: 2026-09-28T13:44:41+10:00
+updated: 2026-11-29T07:52:42+10:00
 ---
 
 # Multi-model Product Review Protocol
@@ -35,11 +35,25 @@ Stages are ordered by lifecycle. Select applicable stages and tailor their depth
 | Build, buy and economics, Gate 2 | Credible alternatives including doing nothing; fair comparison; integration and migration effort; lifecycle cost; support burden; vendor dependency; commercial assumptions and sensitivity | Is custom development justified? Are costs or constraints missing? Would a smaller purchased or integrated solution deliver the outcome? |
 | Product boundaries and scope, Gates 3–4 | Outcomes; scope and exclusions; business rules; permissions; data ownership; dependencies; acceptance criteria; primary and exception journeys; conflicting requirements | Could builders interpret this differently? Which decisions are implicit? What is necessary now and what can wait? |
 | UX and interaction design, Gate 5 | Rendered screens and interactions; journey completeness; clarity; accessibility; product conventions; empty/loading/error states; cancellation and recovery; user effort | Can users understand the state and next action? What happens off the happy path? Does the design match agreed behaviour? What needs user observation? |
-| Technical design and delivery, Gate 6 | Boundaries and responsibilities; data model and contracts; security and privacy; concurrency and retries; failure recovery; dependencies; migrations; observability; capacity assumptions; delivery sequence | Where are guarantees enforced? Which system owns each fact? What happens during partial failure? Is complexity justified? What needs an experiment before building? |
+| Technical design and delivery, Gate 6 | Boundaries and responsibilities; data model and contracts; security and privacy; concurrency and retries; failure recovery; dependencies; migrations; observability; capacity assumptions; delivery sequence; operation (below) | Where are guarantees enforced? Which system owns each fact? What happens during partial failure? Is complexity justified? What needs an experiment before building? How is it run day to day, and what is true after each crash? |
 | Implementation, Gate 7 | Every code-review area below, against the agreed specification and relevant surrounding system | Is each finding a demonstrated defect, missing requirement, material risk or optional improvement? What evidence or test would settle it? |
 | Release readiness, Gate 8 | Actual test results and gaps; production configuration; migration and compatibility; monitoring and alerting; rollout and rollback; restoration; support readiness; known limitations | What remains unverified? Can failure be detected and contained? Who responds? Can rollback recover both behaviour and affected data? |
 | Marketing and launch, Phase 9 | Audience and positioning; evidence behind claims; differentiation; pricing and packaging clarity; objections; calls to action; onboarding; consistency with shipped capabilities and support commitments | What might customers infer? Is the promise substantiated? Is the offer understandable? Which uncertainty needs a market test? |
 | Post-launch learning, Gate 10 | Outcomes against success criteria; adoption and retention; support evidence; operating cost; segment differences; alternative explanations; next-investment options | What explains the result? What evidence separates competing explanations? Should the project improve, investigate, reposition, maintain or stop? |
+
+### Operation, in a technical design
+
+A design review that covers keys, protocol and data model can pass round after round while the
+build then fails in use: in one build, six design rounds covered keys and protocol, and almost
+every later finding was about how the thing is run. So a design for work with more than one
+process, a background service, a cut-over from an old system, or more than one kind of user
+carries an operations section before its review, and the reviewer is asked what it misses:
+
+- every program that runs, what starts and stops it, and what each holds in memory;
+- every point where a crash can fall between two durable steps, and what is true after it;
+- the cut-over from what runs today, and the way back;
+- a table of roles (the owner, a team member, an administrator, an automated job) against the
+  operations each may perform.
 
 ## Code-review coverage
 

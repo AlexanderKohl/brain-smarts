@@ -10,7 +10,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/delegation.py
   - /shared/skills/delegate-work/scripts/results.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-11-26T15:48:16+10:00
+updated: 2026-11-29T07:52:42+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -596,6 +596,18 @@ cannot see.
 3. If an active conductor is named for the work you were given, ask the owner which thread
    continues before dispatching anything. Otherwise write yourself into `## Handover` as the
    active conductor and start on the next action.
+
+## After an outage
+
+When the connection to the model drops, every worker in flight stops, and nothing starts it
+again: a run left unattended overnight can lose the night. So a conductor that dispatches a run
+it will not watch – the owner away, the thread left to finish on its own – first writes into its
+`## Handover` entry each packet in flight with its dispatch prompt (`delegation.py
+dispatch-prompt` prints it). Whoever resumes, the same thread or a successor, runs
+`grep -l "^status: pending" /temp/delegation/runs/<run>/*.result.md` to list the results that
+never came back, and dispatches each of those packets again, unchanged. A
+scheduled check that does this by itself waits for a second lost run (see *Deferred by design*:
+the brain has no scheduler).
 
 ## Deferred by design
 
