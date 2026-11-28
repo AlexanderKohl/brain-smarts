@@ -75,13 +75,25 @@ def alive(pid: object) -> bool:
         answered = kernel.GetExitCodeProcess(handle, ctypes.byref(code))
         kernel.CloseHandle(handle)
         return bool(answered) and code.value == 259            # STILL_ACTIVE
+    # A process that has ended but has not been collected by its parent (a zombie) still answers
+    # os.kill(pid, 0). A job stays a zombie while the process that started it lives on – a test, or a
+    # long-lived host – so collect it here when it is our own child, and ask /proc where there is one.
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass                                                    # not our child: its parent collects it
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
-    return True
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return True                                             # no /proc (macOS): the answer stands
+    return fields[0] not in ("Z", "X")                          # zombie, or dead
 
 
 def state(record: dict) -> str:
