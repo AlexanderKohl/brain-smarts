@@ -326,19 +326,28 @@ class Move(unittest.TestCase):
                                        confirm=lambda _p: "highlevel")
         return code, order
 
-    def test_rotated_moves_on_and_the_refresher_is_off_first(self):
+    def test_rotated_moves_on_and_then_the_refresher_is_off(self):
         code, order = self.run_move({"test": "passed", "state": "pending-revoke", "rotated": True})
         self.assertEqual(code, 0)
-        self.assertLess(order.index("disabled"), order.index("put"))
+        self.assertLess(order.index("put"), order.index("disabled"))
         sealed = next(item[1] for item in order if isinstance(item, tuple))
         self.assertEqual((sealed["refresh_token"], sealed["company_id"]), (VALUE, "Comp55501"))
         self.assertIn("advance", order)
         self.assertNotIn(VALUE, self.out.getvalue())
 
-    def test_not_rotated_stops(self):
-        code, order = self.run_move({"test": "passed", "state": "pending-revoke", "rotated": False})
+    def test_not_rotated_stops_and_the_store_keeps_refreshing(self):
+        code, order = self.run_move({"test": "failed", "state": None, "rotated": False})
         self.assertEqual(code, 1)
         self.assertNotIn("advance", order)
+        self.assertNotIn("disabled", order)
+
+    def test_rotated_but_failed_or_uncertain_switches_the_refresher_off(self):
+        for answer in ({"test": "failed", "state": "pending-test", "rotated": True},
+                       {"test": "failed", "state": "pending-test", "rotated": False, "uncertain": True}):
+            code, order = self.run_move(answer)
+            self.assertEqual(code, 1)
+            self.assertIn("disabled", order)
+            self.assertNotIn("advance", order)
 
     def test_a_credential_the_relay_already_holds_is_never_moved_again(self):
         with self.assertRaises(SecretStoreError):

@@ -219,53 +219,71 @@ def relay_put(credential: str, fields: list[str], ask: Callable | None) -> int:
 def relay_move(credential: str, entry: str, field: str, confirm: Callable[[str], str] | None = None) -> int:
     """Move a rotating sign-in that only its owner's personal store has ever held into the relay
     (the owner's choice for HighLevel: the existing app and key, no new installation). Under the
-    store's refresh lock for the entry, with no uncertain refresh: this computer's refresher is switched
-    off for good, then the client id and secret, the refresh token and the company id are sealed to
-    the relay. The relay's first refresh rotates the refresh token, so the copy in the store is dead from
-    then on: that rotation is the revocation of 10.1, step 2."""
+    store's refresh lock for the entry, so no refresh here can run meanwhile: the grant is read, the
+    client id and secret, the refresh token, the company id and the redirect address the sign-in was
+    made with are sealed to the relay, and the relay tests them. HighLevel rotates the refresh token on
+    the relay's first refresh, which leaves the store's copy dead: that rotation is the revocation of
+    10.1, step 2. This computer's refresher is switched off when the token was rotated, or when the
+    outcome is unknown; it stays on only when the relay certainly did not use the token."""
+    import os
+
     from secret_store import oauth_ops
     from secret_store.journal import Journal
     from secret_store.store import SecretStore
 
-    from . import envelope
-    from .client import for_this_computer
+    from . import envelope, revoke
+    from .client import RelayUnreachable, for_this_computer
     client, (_store, view, _clone) = for_this_computer(admin=True)
     if credential not in view.records or view.records[credential].get("provider") != "highlevel":
         raise SecretStoreError(f"relay.json has no HighLevel record {credential}; only a HighLevel sign-in is moved")
-    row = _row(client, credential)
-    if row is not None:
+    if _row(client, credential) is not None:
         raise SecretStoreError(f"the relay already holds {credential}; it is moved in once")
-    store = SecretStore().open()
-    signin = oauth_ops.find(store, entry, field)
-    if signin is None or not signin.mine:
-        raise SecretStoreError(f"{entry} is not a sign-in this computer refreshes")
-    shared, grant = oauth_ops.read_shared(store, signin), oauth_ops.read_grant(store, signin)
-    from . import revoke
-    fields = {"client_id": str(store.get_record(entry).get("client_id", "")),
-              "client_secret": str(revoke.find_token(grant, "client_secret") or ""),
-              "refresh_token": str(revoke.find_token(grant, "refresh_token") or ""),
-              "company_id": str(revoke.find_token(shared, "company_id") or ""),
-              "scope": str(revoke.find_token(shared, "scope") or "")}
-    missing = sorted(k for k, v in fields.items() if not v and k != "scope")
-    if missing:
-        raise SecretStoreError(f"{entry} lacks " + ", ".join(missing))
     if (confirm or input)(f"Type {credential} to move {entry} into the relay; this computer stops refreshing it: "
                           ).strip() != credential:
         print("Nothing was moved.")
         return 1
+    store = SecretStore().open()
+    signin = oauth_ops.find(store, entry, field)
+    if signin is None or not signin.mine:
+        raise SecretStoreError(f"{entry} is not a sign-in this computer refreshes")
     journal = Journal(store.config["checkpoint_dir"], store._identity().x25519)
     key = signin.journal_key
     with journal.lock(key):
         record = journal.read(key)
         if record is not None and record["state"] == "calling":
             raise SecretStoreError(f"{entry} has an uncertain refresh; it cannot be moved")
-        journal.set_disabled(key)  # persisted first: this computer never refreshes it again
+        store.open()  # the latest verified state, read under the lock: no refresh here can rotate it now
+        signin = oauth_ops.find(store, entry, field)
+        shared, grant = oauth_ops.read_shared(store, signin), oauth_ops.read_grant(store, signin)
+        fields = {"client_id": str(store.get_record(entry).get("client_id", "")),
+                  "client_secret": str(revoke.find_token(grant, "client_secret") or ""),
+                  "refresh_token": str(revoke.find_token(grant, "refresh_token") or ""),
+                  "company_id": str(revoke.find_token(shared, "company_id") or ""),
+                  "scope": str(revoke.find_token(shared, "scope") or ""),
+                  "redirect_uri": os.environ.get("GHL_REDIRECT_URI", "").strip() or "http://localhost:8766/oauth/callback"}
+        missing = sorted(k for k, v in fields.items() if not v and k != "scope")
+        if missing:
+            raise SecretStoreError(f"{entry} lacks " + ", ".join(missing))
         sealed = envelope.seal(view.relay_public, credential, 1, fields)
-        result = client.admin("put", {"credential": credential, "revision": 1, "envelope": sealed})
-    print(f"Moved {entry} into the relay as {credential}. Test: {result['test']}; state: {result['state']}.")
-    if result["test"] != "passed" or not result.get("rotated"):
-        print("The relay did not rotate the refresh token, so the store's copy may still work; the relay waits in "
-              "its state and this computer does not refresh the entry. Run relay-status.")
+        try:
+            result = client.admin("put", {"credential": credential, "revision": 1, "envelope": sealed})
+        except (RelayUnreachable, OSError):
+            journal.set_disabled(key)  # the relay may have rotated the token: never refresh it here again
+            print("No answer from the relay: the token may already be rotated there. This computer no longer "
+                  "refreshes the entry. Run relay-status before anything else.")
+            return 1
+        if result.get("rotated") or result.get("uncertain"):
+            journal.set_disabled(key)  # the store's token is dead, or may be: never sent from here again
+    print(f"Moved {entry} into the relay as {credential}. Test: {result['test']}; state: {result.get('state')}.")
+    if not result.get("rotated"):
+        print("The relay did not rotate the refresh token. " + (
+            "Its refresh was uncertain, so the store's copy may be dead; this computer no longer refreshes it. "
+            "Sign in again at the relay with relay-connect." if result.get("uncertain") else
+            "The relay holds nothing; the store's copy works as before and this computer still refreshes it."))
+        return 1
+    if result["test"] != "passed":
+        print("HighLevel rotated the token, so the relay holds the only working copy, but its test failed. Run "
+              "relay-status, then the test again; the store's copy is dead.")
         return 1
     client.admin("advance", {"credential": credential, "to": "pending-delete"})
     print(f"The refresh token was rotated at HighLevel, so the store's copy is dead. Next: brain_secrets.py delete "
