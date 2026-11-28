@@ -27,11 +27,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# Thresholds in tokens of the conductor's context (SMART-RULE-0019, context handoff checkpoint).
-# At or above DRAIN_TOKENS no new run is opened: let the workers in flight finish, take the
-# checkpoint, hand over. At or above STOP_TOKENS not even a packet is opened.
-DRAIN_TOKENS = 750000
-STOP_TOKENS = 900000
+# Thresholds as shares of the conductor's context window (SMART-RULE-0019, context handoff
+# checkpoint). At or above the drain share no new run is opened: let the workers in flight finish,
+# take the checkpoint, hand over. At or above the stop share not even a packet is opened. The window
+# is `context_window_tokens` in the owner's context-guard configuration, DEFAULT_WINDOW when unset;
+# DRAIN_TOKENS and STOP_TOKENS are the thresholds on that default window.
+DRAIN_SHARE = 0.75
+STOP_SHARE = 0.90
+DEFAULT_WINDOW = 1_000_000
+DRAIN_TOKENS = round(DEFAULT_WINDOW * DRAIN_SHARE)
+STOP_TOKENS = round(DEFAULT_WINDOW * STOP_SHARE)
+WINDOW_CONFIG = Path("memory") / "skills" / "repository-preflight" / "config" / "context-guard.json"
 # A compaction marker older than this is stale and ignored; the hook that writes it and the
 # checkpoint that clears it both happen within a working day.
 MARKER_MAX_AGE = timedelta(hours=24)
@@ -147,28 +153,48 @@ def blocking_markers(root: Path, now: datetime, session: str | None) -> list[Mar
 # ---------------------------------------------------------------- the guard
 
 
+def thresholds(root: Path) -> tuple[int, int, str]:
+    """(drain, stop, where the window came from). An unset window is DEFAULT_WINDOW; an unusable
+    one also falls back to it, and the description says so, so a refusal names what it used."""
+    config = root / WINDOW_CONFIG
+    window, source = DEFAULT_WINDOW, f"the default window of {DEFAULT_WINDOW}"
+    if config.is_file():
+        try:
+            value = json.loads(config.read_text(encoding="utf-8")).get("context_window_tokens")
+        except (OSError, ValueError, AttributeError):
+            value, source = None, f"the default window of {DEFAULT_WINDOW}: /{WINDOW_CONFIG.as_posix()} could not be read"
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            window, source = value, f"a window of {value} (context_window_tokens in /{WINDOW_CONFIG.as_posix()})"
+        elif value is not None:
+            source = (f"the default window of {DEFAULT_WINDOW}: context_window_tokens in "
+                      f"/{WINDOW_CONFIG.as_posix()} is not a positive integer")
+    return round(window * DRAIN_SHARE), round(window * STOP_SHARE), source
+
+
 def guard(root: Path, args, command: str, now: datetime) -> tuple[int | str, str | None]:
     """Refuse `command` under SMART-RULE-0019, or return (context value, owner override).
 
-    new-run is refused at or above DRAIN_TOKENS, new-packet at or above STOP_TOKENS, and both
-    while a fresh compaction marker blocks. --owner-override REASON passes every check and is
-    returned so the caller records it.
+    new-run is refused at or above the drain threshold (75 % of the window), new-packet at or above
+    the stop threshold (90 %), and both while a fresh compaction marker blocks. --owner-override
+    REASON passes every check and is returned so the caller records it.
     """
     value = context_value(args, command)
     override = getattr(args, "owner_override", None)
     if override:
         return value, override
     if isinstance(value, int):
-        if command == "new-run" and value >= DRAIN_TOKENS:
+        drain, stop, source = thresholds(root)
+        if command == "new-run" and value >= drain:
             raise SystemExit(
-                f"error: context is {value} tokens, at or above the drain threshold of {DRAIN_TOKENS} "
-                "(SMART-RULE-0019): drain – no new run, let the workers in flight finish, take the "
-                "checkpoint, hand over. --owner-override REASON proceeds anyway and records the reason.")
-        if command == "new-packet" and value >= STOP_TOKENS:
+                f"error: context is {value} tokens, at or above the drain threshold of {drain} "
+                f"({DRAIN_SHARE:.0%} of {source}; SMART-RULE-0019): drain – no new run, let the workers in "
+                "flight finish, take the checkpoint, hand over. --owner-override REASON proceeds anyway and "
+                "records the reason.")
+        if command == "new-packet" and value >= stop:
             raise SystemExit(
-                f"error: context is {value} tokens, at or above the stop threshold of {STOP_TOKENS} "
-                "(SMART-RULE-0019): stop – no new packet, take the checkpoint, hand over. "
-                "--owner-override REASON proceeds anyway and records the reason.")
+                f"error: context is {value} tokens, at or above the stop threshold of {stop} "
+                f"({STOP_SHARE:.0%} of {source}; SMART-RULE-0019): stop – no new packet, take the checkpoint, "
+                "hand over. --owner-override REASON proceeds anyway and records the reason.")
     blocking = blocking_markers(root, now, getattr(args, "session", None))
     if blocking:
         lines = [f"error: {command} refused: a conductor's context was compacted and the handover "

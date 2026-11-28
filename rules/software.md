@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-11-26T15:48:16+10:00
+updated: 2026-11-29T08:12:36+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -32,6 +32,7 @@ Read the whole file before: building or changing software in any project: code, 
 | `SMART-RULE-0026` | Version every change, and show it | this file | a software change that reaches a build someone can load, run or deploy |
 | `SMART-RULE-0041` | Code files stay small | this file; `/shared/skills/code-map/` | creating, growing or splitting a code file |
 | `SMART-RULE-0046` | A release note for every change a user would notice | this file; `/shared/skills/release-notes/` | starting, committing or releasing a change someone who uses the system would notice |
+| `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
 
 ## SMART-RULE-0008 – No real data in sample data or shareable repositories
 
@@ -248,3 +249,17 @@ Read the whole file before: building or changing software in any project: code, 
 - **A release is recorded once.** The notes moved into `released/<version>/`, with the `release.json` beside them, are the record of what a release contained and which environment it reached when. The commit released to production carries an annotated tag `v<version>`, so Git itself shows what is in production. `STATE.md`, `LOG.md` and a handover entry name the version and do not list what it contained.
 - A production release is a merge to the repository's production branch, or the platform
   equivalent the owner layer or the project's rules name.
+
+## SMART-RULE-0050 – Check a fix on paper before it is built
+
+- Before a worker builds a fix that changes what a system accepts, keeps or discards – an
+  integrity, ownership, recovery or permission rule, written to answer a review finding – the
+  fix as written goes to an independent reviewer (`SMART-RULE-0016`) with the question "if this
+  is built exactly as written, what fails?". The workers hold that piece until the answer has
+  been read; other work goes on.
+- When three review rounds in a row fail on the same area, the conductor dispatches no further
+  fix for it one finding at a time. It first writes one paragraph on what the findings have in
+  common and what would end that kind of finding, has that paragraph and the next fix checked on
+  paper as above, and only then builds.
+- The check is proportionate: a fix that changes only wording, layout or a message, and no
+  decision the system makes, needs none.

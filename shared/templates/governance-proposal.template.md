@@ -42,3 +42,8 @@ target_files: []
 Not yet requested. Ask one direct question that identifies this proposal. Do not treat silence, adjacent approval or general agreement as acceptance.
 
 ## Implementation record
+
+Applied on a branch that will not merge into `main` within the hour? Keep `status: accepted` and
+say here where it is applied; set `status: implemented` and `implemented_at` in the last commit
+before the merge. The validator covers a changed protected file from `accepted_at` until one hour
+after `implemented_at`, or seven days when `implemented_at` is unset.

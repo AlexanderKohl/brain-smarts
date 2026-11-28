@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-11-26T15:48:16+10:00
+updated: 2026-11-29T08:12:36+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -269,14 +269,16 @@ Before finishing a substantive update, verify:
 - **The conductor stops dispatching before its context runs out; the owner does not have to
   find the moment.** Before opening a delegation run or dispatching a packet, the conductor
   reads its context size from the host and passes it to the delegation script
-  (`--context-tokens`). Up to 750 000 tokens it dispatches freely. From 750 000 it **drains**:
+  (`--context-tokens`). Up to 75 % of its context window it dispatches freely. From 75 % it **drains**:
   no new run; the workers in flight finish, their results are merged, the checkpoint is written
-  and the handover prompt given. From 900 000 no new packet either, and no new stage of its own
+  and the handover prompt given. From 90 % no new packet either, and no new stage of its own
   work, until the checkpoint is committed. The thresholds are a guard rail, not a working
   budget: a conductor that only conducts (`SMART-RULE-0024`) rarely reaches them, and reaching
   them is itself a finding to record. The delegation script refuses a run or packet past its
   threshold; only the owner can override it, for a named run or packet, and the override and
-  its reason are recorded in the run.
+  its reason are recorded in the run. The window is `context_window_tokens` in
+  `/memory/skills/repository-preflight/config/context-guard.json`, 1 000 000 when unset; the
+  context warning reads `context_warn_tokens` from the same file.
 - **An automatic compaction of the conductor's context is a missed checkpoint.** The host hook
   marks it; dispatching stays closed until the conductor has re-read `/CONTRACT-CORE.md`,
   `/RULES-CORE.md`, `/memory/RULES.md`, its own entry under the owning node's `## Handover` and

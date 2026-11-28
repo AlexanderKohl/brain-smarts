@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-11-22T12:52:34+10:00
+updated: 2026-11-29T08:12:36+10:00
 owner: brain-owner
 ---
 
@@ -77,7 +77,7 @@ fits.
 `--context-unknown "Codex reports no context size to the model"` to `new-run`, `new-packet` and
 `close-run`, and drain (SKILL.md, *When to stop dispatching*) at the first compaction or after the
 fourth run in the thread, whichever comes first. The default windows (272 000 and 500 000 tokens,
-S1) are below the brain's 750 000-token drain threshold, so on Codex the window ends a thread
+S1) are below the brain's drain threshold on a 1 000 000-token window (750 000), so on Codex the window ends a thread
 before the guard does.
 
 ## Compaction hooks

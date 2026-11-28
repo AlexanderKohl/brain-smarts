@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-11-26T15:48:16+10:00
+updated: 2026-11-29T08:12:36+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -19,7 +19,7 @@ canonical_sources:
 Generated from `/RULES.md` by `core.py build`; never edit it here. It holds, verbatim, the rules of one
 situation, so that they are read together. Each rule's canonical home stays `/RULES.md`.
 
-Read the whole file before: before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code.
+Read the whole file before: before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area.
 
 | ID | Rule | Canonical home | Applies when |
 |---|---|---|---|
@@ -27,6 +27,7 @@ Read the whole file before: before delegating work to another agent or running m
 | `SMART-RULE-0037` | Size parallel work to the machine and the merge | this file; the machine's hardware and session footprint in `/memory/OWNER.md` | before running more than one agent session or worker at once |
 | `SMART-RULE-0043` | Work moves between threads through cards | this file; `/shared/skills/delegate-work/`; `/shared/skills/tasks/` | taking, working, releasing or handing over a card; running a scrum-master or team thread |
 | `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
+| `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
 
 ## SMART-RULE-0024 – Delegated parallel work
 
@@ -161,3 +162,17 @@ Read the whole file before: before delegating work to another agent or running m
   merge.
 - When the conductor's context reaches its checkpoint (`SMART-RULE-0019`), it hands over to one
   successor conductor and stops. The successor is the only thread the owner talks to.
+
+## SMART-RULE-0050 – Check a fix on paper before it is built
+
+- Before a worker builds a fix that changes what a system accepts, keeps or discards – an
+  integrity, ownership, recovery or permission rule, written to answer a review finding – the
+  fix as written goes to an independent reviewer (`SMART-RULE-0016`) with the question "if this
+  is built exactly as written, what fails?". The workers hold that piece until the answer has
+  been read; other work goes on.
+- When three review rounds in a row fail on the same area, the conductor dispatches no further
+  fix for it one finding at a time. It first writes one paragraph on what the findings have in
+  common and what would end that kind of finding, has that paragraph and the next fix checked on
+  paper as above, and only then builds.
+- The check is proportionate: a fix that changes only wording, layout or a message, and no
+  decision the system makes, needs none.

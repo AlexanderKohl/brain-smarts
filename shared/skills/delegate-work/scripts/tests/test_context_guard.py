@@ -108,10 +108,32 @@ class ContextGuardTestCase(unittest.TestCase):
         self.assertEqual(self.run_meta()["context_tokens_at_open"], str(context_guard.DRAIN_TOKENS - 1))
         self.assertNotIn("owner_override", self.run_meta())
 
-    def test_drain_gets_through_with_the_threshold_switched_off(self) -> None:
-        with mock.patch.object(context_guard, "DRAIN_TOKENS", 10 ** 9):
-            code, out = self.new_run("--context-tokens", "750000")
+    def window(self, value) -> None:
+        config = self.root / context_guard.WINDOW_CONFIG
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"context_warn_tokens": 1, "context_window_tokens": value}), encoding="utf-8")
+
+    def test_a_larger_window_moves_the_drain_threshold(self) -> None:
+        self.window(2_000_000)
+        code, out = self.new_run("--context-tokens", "750000")
         self.assertEqual(code, 0, out)
+        code, out = self.new_run("--context-tokens", "1500000", run_id="RUN-TWO")
+        self.assertNotEqual(code, 0)
+        self.assertIn("drain threshold of 1500000 (75% of a window of 2000000 (context_window_tokens", out)
+
+    def test_a_smaller_window_moves_the_stop_threshold(self) -> None:
+        self.window(200_000)
+        self.assertEqual(self.new_run("--context-tokens", "1000")[0], 0)
+        code, out = self.new_packet("--context-tokens", "180000")
+        self.assertNotEqual(code, 0)
+        self.assertIn("stop threshold of 180000 (90% of a window of 200000", out)
+
+    def test_an_unusable_window_falls_back_to_the_default_and_says_so(self) -> None:
+        self.window("lots")
+        code, out = self.new_run("--context-tokens", str(context_guard.DRAIN_TOKENS))
+        self.assertNotEqual(code, 0)
+        self.assertIn("the default window of 1000000: context_window_tokens in", out)
+        self.assertIn("is not a positive integer", out)
 
     def test_new_packet_passes_drain_and_is_refused_at_the_stop_threshold(self) -> None:
         self.assertEqual(self.new_run("--context-tokens", "1000")[0], 0)
