@@ -182,7 +182,8 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("team_relay/commands.py", "relay_put"),
         ("team_relay/commands.py", "relay_record"), ("team_relay/commands.py", "relay_revoke"),
         ("team_relay/commands.py", "relay_serve"), ("team_relay/commands.py", "relay_status"),
-        ("team_relay/commands.py", "relay_switch"), ("team_relay/keygen.py", "relay_keygen")}),
+        ("team_relay/commands.py", "relay_switch"), ("team_relay/commands.py", "relay_test"),
+        ("team_relay/keygen.py", "relay_keygen")}),
     # input(): a typed confirmation (an entry name, a write id), never a value; setup_store.py takes the
     # pasted team fingerprint, which is public
     "input": frozenset({("brain_secrets.py", "_delete"), ("brain_secrets.py", "_unfinished"), ("vault_credentials.py", "main"),
@@ -622,6 +623,8 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
                          "answer is probed with the old access token while it is unexpired"),
         "relay-serve": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; a signed administrator request, no value"),
         "relay-status": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; names, states and flags, never a value"),
+        "relay-test": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay; the relay tests a "
+                       "credential it holds and no value leaves the relay; tests/test_team_relay.py drives the rest"),
     },
     # agent-pipe below the command lines: the scenarios' stand-in for the agent client answers through
     # the in-process agent's pipe handler, so the agent's own pairs are recorded under the command too

@@ -13,6 +13,7 @@ value. Every command that changes the relay or its document is an administrator'
   relay-move --credential C --entry E [--field F]  administrator: move one's own sign-in in (HighLevel)
   relay-revoke --credential C (--old-entry E [--old-field F] [--group G] | --no-old-secret)
   relay-serve --credential C                   administrator: serve, once the store copy is deleted
+  relay-test --credential C                    administrator: test a credential waiting in pending-test again
   relay-status | relay-log [--person L] [--credential C] [--since DATE]
   relay-disable | relay-enable (--credential C | --person L)
   relay-delete --credential C                  administrator: remove a credential from the relay"""
@@ -32,7 +33,7 @@ from secret_store.errors import SecretStoreError
 
 COMMANDS = ("relay-admit", "relay-connect", "relay-delete", "relay-disable", "relay-enable", "relay-enrol",
             "relay-init", "relay-keygen", "relay-log", "relay-move", "relay-put", "relay-record", "relay-revoke",
-            "relay-serve", "relay-status")
+            "relay-serve", "relay-status", "relay-test")
 CONNECT_WAIT = 300
 
 
@@ -64,6 +65,7 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("relay-connect").add_argument("--credential", required=True)
     sub.add_parser("relay-delete").add_argument("--credential", required=True)
     sub.add_parser("relay-serve").add_argument("--credential", required=True)
+    sub.add_parser("relay-test").add_argument("--credential", required=True)
     revoke = sub.add_parser("relay-revoke")
     revoke.add_argument("--credential", required=True)
     old = revoke.add_mutually_exclusive_group(required=True)
@@ -282,8 +284,9 @@ def relay_move(credential: str, entry: str, field: str, confirm: Callable[[str],
             "The relay holds nothing; the store's copy works as before and this computer still refreshes it."))
         return 1
     if result["test"] != "passed":
-        print("HighLevel rotated the token, so the relay holds the only working copy, but its test failed. Run "
-              "relay-status, then the test again; the store's copy is dead.")
+        print("HighLevel rotated the token, so the relay holds the only working copy, but its test failed; the "
+              f"store's copy is dead. Run relay-status, then relay-test --credential {credential}; if the relay "
+              f"shows the sign-in ended, sign in again at the relay with relay-connect --credential {credential}.")
         return 1
     client.admin("advance", {"credential": credential, "to": "pending-delete"})
     print(f"The refresh token was rotated at HighLevel, so the store's copy is dead. Next: brain_secrets.py delete "
@@ -380,6 +383,12 @@ def relay_serve(credential: str) -> int:
     return 0
 
 
+def relay_test(credential: str) -> int:
+    result = _admin_client().admin("test", {"credential": credential})
+    print(f"Test of {credential}: {result['test']}; state: {result['state']}.")
+    return 0 if result["test"] == "passed" else 1
+
+
 def relay_status() -> int:
     client = _admin_client()
     status = client.admin("status")
@@ -449,6 +458,8 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
                                 confirm)
         if args.command == "relay-serve":
             return relay_serve(args.credential)
+        if args.command == "relay-test":
+            return relay_test(args.credential)
         if args.command == "relay-status":
             return relay_status()
         if args.command == "relay-log":
