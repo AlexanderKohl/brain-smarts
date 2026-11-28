@@ -8,8 +8,10 @@ finishes, then the whole output of every failing file, then one total line. Exit
 file fails, runs no test or times out, when no file matches, or when the container stays behind.
 
 A failing file is run once more, alone, after every other file has finished, so nothing competes
-with it for the machine. One that passes then counts as passed and is named in the output; one
-that fails again fails the run. More failures than --rerun-limit (5) are a fault and are not rerun.
+with it for the machine. One that passes then counts as passed and is named in the output, with the
+whole output of its first, failing run, because the cause of a failure that comes and goes is in that
+text and nowhere else; one that fails again fails the run. More failures than --rerun-limit (5) are a
+fault and are not rerun.
 
 Plan R24: the files never run in the checkout itself. A container (a new temporary folder) holds a
 throwaway brain one level down: CONTRACT.md, a copy of shared/ (the skill that holds the folder, the
@@ -232,7 +234,8 @@ def default_jobs() -> int:
 
 
 def run_files(folder: Path, names: list[str], args: argparse.Namespace,
-              env_for: dict[str, dict[str, str]]) -> tuple[dict[str, Result], list[str]]:
+              env_for: dict[str, dict[str, str]]) -> tuple[dict[str, Result], dict[str, Result]]:
+    """Every result, and for each file that passed only when rerun alone, the result of its first run."""
     results: dict[str, Result] = {}
     # Lines appear in the order the files finish, so a long run shows its progress.
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
@@ -242,15 +245,15 @@ def run_files(folder: Path, names: list[str], args: argparse.Namespace,
             results[result.name] = result
             print(line(result), flush=True)
     failed = sorted(n for n, r in results.items() if not r.passed)
-    rerun_passed: list[str] = []
+    first_failures: dict[str, Result] = {}
     if failed and len(failed) <= args.rerun_limit:
         for name in failed:  # alone, one after another, in file-name order
             result = run_file(folder, name, args.timeout, env_for[name])
             print(line(result, " (rerun alone)"), flush=True)
             if result.passed:
+                first_failures[name] = results[name]
                 results[name] = result
-                rerun_passed.append(name)
-    return results, rerun_passed
+    return results, first_failures
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -277,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
         env_for = {name: barrier_environment(container, new_pipe_name(run_id, index), os.environ)
                    for index, name in enumerate(names, start=1)}
         print(f"throwaway brain: {folder} (container {container})", flush=True)
-        results, rerun_passed = run_files(folder, names, args, env_for)
+        results, first_failures = run_files(folder, names, args, env_for)
     finally:
         removed = False if args.keep else remove_container(container)
     failed = sorted(n for n, r in results.items() if not r.passed)
@@ -285,8 +288,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n---- {name} ----\n{results[name].output.rstrip()}")
     if failed:
         print()
-    if rerun_passed:
-        print("passed when rerun alone: " + ", ".join(rerun_passed))
+    for name, first in first_failures.items():  # file-name order, as rerun
+        print(f"\n---- {name}: first run, {first.why} (passed when rerun alone) ----\n{first.output.rstrip()}")
+    if first_failures:
+        print("\npassed when rerun alone: " + ", ".join(first_failures))
     if args.keep:
         print(f"container kept: {container}")
     elif removed:

@@ -91,6 +91,13 @@ class RunAllTests(unittest.TestCase):
         self.assertIn("ok    test_flaky.py: 1 tests", text)
         self.assertIn("passed when rerun alone: test_flaky.py", text)
 
+    def test_a_file_that_passes_alone_shows_the_text_of_its_first_failure(self) -> None:
+        self._write("test_flaky.py", FLAKY)
+        code, text = _run(self.folder)
+        self.assertEqual(code, 0, text)
+        self.assertIn("---- test_flaky.py: first run, exit 1 (passed when rerun alone) ----", text)
+        self.assertIn("AssertionError: first run", text)
+
     def test_more_failures_than_the_limit_are_not_rerun(self) -> None:
         self._write("test_flaky.py", FLAKY)
         code, text = _run(self.folder, "--rerun-limit", "0")
