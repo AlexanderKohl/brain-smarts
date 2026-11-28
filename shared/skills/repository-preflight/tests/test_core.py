@@ -66,7 +66,7 @@ def brain(rules: str = RULES) -> Path:
 class CoreTest(unittest.TestCase):
     def test_core_holds_what_always_applies_and_the_tables(self):
         parts = core.render(brain())
-        self.assertEqual(list(parts), ["CONTRACT-CORE.md", "RULES-CORE.md", "CORE.md", "CORE-RULES.md"])
+        self.assertEqual(list(parts), ["CONTRACT-CORE.md", "RULES-CORE.md"])
         first, second = parts["CONTRACT-CORE.md"], parts["RULES-CORE.md"]
         self.assertIn("## 1. Authority\n\nAlways read this.\n\n### 1.1 Detail\n\nPart of section 1.", first)
         self.assertIn("read `/RULES-CORE.md`", first)
@@ -96,7 +96,7 @@ class CoreTest(unittest.TestCase):
         root = brain()
         errors = []
         preflight.validate_core(root, errors)
-        self.assertEqual(len(errors), 4)        # the two parts and the two pointers at their old names
+        self.assertEqual(len(errors), 2)        # the two parts
         self.assertTrue(all("out of date" in error for error in errors))
         self.assertEqual(core.main(["build", "--root", str(root)]), 0)
         errors = []
@@ -126,7 +126,7 @@ class PackTest(unittest.TestCase):
     def test_a_pack_holds_its_rules_verbatim_and_the_core_lists_the_pack_instead_of_them(self):
         self.assertEqual(core.problems(PACKED), [])
         parts = core.render(brain(PACKED))
-        self.assertEqual(list(parts), ["CONTRACT-CORE.md", "RULES-CORE.md", "CORE.md", "CORE-RULES.md", "rules/widgets.md"])
+        self.assertEqual(list(parts), ["CONTRACT-CORE.md", "RULES-CORE.md", "rules/widgets.md"])
         pack, second = parts["rules/widgets.md"], parts["RULES-CORE.md"]
         self.assertIn("Read the whole file before: making a widget.", pack)
         self.assertIn("## SMART-RULE-0002 – Second\n\n- Do the second thing when writing a widget.\n\n"

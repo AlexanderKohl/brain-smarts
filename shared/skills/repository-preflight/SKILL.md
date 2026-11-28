@@ -23,7 +23,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/checks_b.py
   - /shared/skills/repository-preflight/tests/test_learning_views_check.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-11-26T15:48:16+10:00
+updated: 2026-11-29T08:12:36+10:00
 owner: brain-owner
 ---
 
@@ -373,6 +373,11 @@ working in are never removed without the owner's word.
 - **knowledge by subject (CONTRACT §4):** the checks on a `KNOWLEDGE.md` – a claim past its review date, new knowledge that cites a source without an evidence status – cover every Markdown file in a `knowledge/` folder beside one; fail when a `KNOWLEDGE.md` in the mechanics or the memory is longer than 28,000 characters. A project repository's `brain/KNOWLEDGE.md` is not checked here; `scripts/state.py check --knowledge` names it
 - **the learning views are current (`SMART-RULE-0028`):** fail when a learning index or board differs from what `/shared/skills/learning-maintenance/scripts/learning_views.py build` would write from the learning records, apart from its derivation stamp.
 - **timestamps ahead of the clock (CONTRACT §8.2):** fail when a `created` or `updated` value, or a log-entry heading in a `LOG.md`, is more than five minutes ahead of the time the validator runs (the tolerance allows for slightly different clocks on synced machines); the error says how far ahead. Templates and raw evidence are not checked
+- **control characters (`SMART-RULE-0028`, learning on Windows paths):** fail when a Markdown file
+  checked by the validator holds a control character other than tab, line feed and carriage return
+  (U+0000 to U+001F, and U+007F); the error names the file, the line and the character's code, so a
+  path such as `C:\dev\brain` written through an escape-reading layer (where `\b` became a
+  backspace) is caught at the commit. Raw evidence and `/temp/` are not checked, as above
 - **task stores (CONTRACT §9):** check `/memory/tasks/`, the `tasks/` folder of every node under `/memory/projects/`, and the `brain/tasks/` of every pointer node's repository that is checked out – with `--project <repository>`, that repository's store alone. Fail on a record with missing required metadata or no `author`, an invalid status or one its folder does not hold, an identifier used twice across the stores checked, a record whose first project reference does not name the node that holds it (or, in `/memory/tasks/`, any project reference), a record outside a `completed/` folder whose project references name more than one node (work for several projects is split, CONTRACT §9), a `/memory/` path anywhere in a repository's `brain/tasks/`, a Git conflict marker (a line beginning `<<<<<<< ` or `>>>>>>> `) in a store or a path in one that Git reports as unmerged, a record whose `updated` is later than its newest History entry of the form `- <timestamp> – <author>: <what changed>` (an edit nobody is named for), or a store's `STATE.md` that differs from the one the tasks skill generates. Run from the brain root, a failure in a repository's store is reported as a warning, because that repository runs its own check, except an identifier also used in another store, which fails from the brain root as well; with `--project`, the repository's identifiers are compared with those of every other store the brain can reach
 - treat a file under a `templates/` folder, or named `_TEMPLATE.md` (a CRM node's contact and persona templates), as a template: its `YYYY-...` timestamps and placeholder references are not errors
 - never repair content silently

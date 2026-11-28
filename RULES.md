@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-11-26T15:48:16+10:00
+updated: 2026-11-29T08:12:36+10:00
 owner: brain-owner
 ---
 
@@ -72,6 +72,7 @@ Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer
 | `SMART-RULE-0047` | Long command output is shortened before the model reads it | this file; `/shared/skills/command-output/` | running a test run, build, install or long `git diff` or `git log`; command output arrives shortened |
 | `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
 | `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
+| `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
 
 `Applies when` says when an agent reads a rule's full text: `always` rules are in `/RULES-CORE.md`,
 which every writing session reads first with `/CONTRACT-CORE.md` (CONTRACT §1); any other rule is read before
@@ -90,7 +91,7 @@ core nor a pack; and a contract section that a pack holds is read there, so its 
 
 | Pack | Applies when | Contract sections and rules |
 |---|---|---|
-| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048` |
+| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050` |
 | `/rules/files-and-sources.md` | a file arrives to be kept, or is taken from the inbox; content arrives from outside the owner's own words: a file, an e-mail, a web page, a tool's output | `§11` |
 | `/rules/node-files.md` | writing a node's `README.md`, `RULES.md`, `STATE.md`, `LOG.md` or `KNOWLEDGE.md`; creating a Markdown file, or changing front matter or a log heading; writing a checkpoint, or the context was compacted; before finishing a substantive update | `§4`, `§8`, `§15`, `SMART-RULE-0019` |
 | `/rules/nodes.md` | creating a node, moving one into its own repository, or deciding where an item belongs; creating a durable item, or copying one; declaring a dependency, or configuring a shared skill for a node | `§3.1`, `§3.2`, `§3.3`, `§7`, `§12` |
@@ -98,7 +99,7 @@ core nor a pack; and a contract section that a pack holds is read there, so its 
 | `/rules/project-repositories.md` | working in a project repository: reading or writing its `brain/` folder, committing or pushing there, or joining one | `§16` |
 | `/rules/rules-and-skills.md` | writing or changing the contract, a rule, a proposal, a governance template, a bootstrap file, a skill or its operating instructions, a host entry file or a pointer file, or anything in the mechanics or the skill library; accepting or applying such a change; numbering a rule or naming a proposal | `§10`, `§13.2`, `§13.3`, `SMART-RULE-0002`, `SMART-RULE-0007`, `SMART-RULE-0008`, `SMART-RULE-0031` |
 | `/rules/software-checks.md` | creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
-| `/rules/software.md` | building or changing software in any project: code, a user interface, tests, sample data, a version, or a change someone who uses the system would notice | `SMART-RULE-0008`, `SMART-RULE-0015`, `SMART-RULE-0018`, `SMART-RULE-0020`, `SMART-RULE-0021`, `SMART-RULE-0022`, `SMART-RULE-0026`, `SMART-RULE-0041`, `SMART-RULE-0046` |
+| `/rules/software.md` | building or changing software in any project: code, a user interface, tests, sample data, a version, or a change someone who uses the system would notice | `SMART-RULE-0008`, `SMART-RULE-0015`, `SMART-RULE-0018`, `SMART-RULE-0020`, `SMART-RULE-0021`, `SMART-RULE-0022`, `SMART-RULE-0026`, `SMART-RULE-0041`, `SMART-RULE-0046`, `SMART-RULE-0050` |
 | `/rules/tasks.md` | creating, changing or closing a task; a project without a board gains its fifth open task or a third active branch | `§9`, `SMART-RULE-0035` |
 
 Contract sections and when to read them, in section order:
@@ -274,14 +275,16 @@ Contract sections and when to read them, in section order:
 - **The conductor stops dispatching before its context runs out; the owner does not have to
   find the moment.** Before opening a delegation run or dispatching a packet, the conductor
   reads its context size from the host and passes it to the delegation script
-  (`--context-tokens`). Up to 750 000 tokens it dispatches freely. From 750 000 it **drains**:
+  (`--context-tokens`). Up to 75 % of its context window it dispatches freely. From 75 % it **drains**:
   no new run; the workers in flight finish, their results are merged, the checkpoint is written
-  and the handover prompt given. From 900 000 no new packet either, and no new stage of its own
+  and the handover prompt given. From 90 % no new packet either, and no new stage of its own
   work, until the checkpoint is committed. The thresholds are a guard rail, not a working
   budget: a conductor that only conducts (`SMART-RULE-0024`) rarely reaches them, and reaching
   them is itself a finding to record. The delegation script refuses a run or packet past its
   threshold; only the owner can override it, for a named run or packet, and the override and
-  its reason are recorded in the run.
+  its reason are recorded in the run. The window is `context_window_tokens` in
+  `/memory/skills/repository-preflight/config/context-guard.json`, 1 000 000 when unset; the
+  context warning reads `context_warn_tokens` from the same file.
 - **An automatic compaction of the conductor's context is a missed checkpoint.** The host hook
   marks it; dispatching stays closed until the conductor has re-read `/CONTRACT-CORE.md`,
   `/RULES-CORE.md`, `/memory/RULES.md`, its own entry under the owning node's `## Handover` and
@@ -799,4 +802,18 @@ Contract sections and when to read them, in section order:
 - Validate cache keys, hit/miss/corruption paths and every skip condition. Record cold and warm per-step timings and concurrency comparisons with failures included. Keep one canonical project implementation of each check, and report which optimisations are active and which are inapplicable.
 - **A failed test is rerun once, alone, and stays named.** A check that runs before integration (a pre-push hook or CI) runs each failed test once more, on its own, after every other step has finished, so nothing else competes with it for the machine. A test that passes then counts as passed and is named in the check's output; one that fails again fails the check. Only the failed tests rerun, never the whole suite, and never more than once. A step with more failures than a small limit the project sets (5 unless it chooses another) is not rerun: that many failures is a fault. Each rerun is recorded outside the repository's tracked files, and the check warns when the same test has needed a rerun in 3 of its last 20 runs; such a test is reported to the owner and fixed, never left to the rerun.
 - **Rolling push.** A conductor that merges several workers' branches pushes as soon as a merge is ready and no push is running. While a push's check runs, nothing is merged into the branch being pushed. Branches that finish during a push are merged when it returns and go out together in the next push. No push waits for a batch to be complete, and none is held back to save a check or a deployment.
+
+## SMART-RULE-0050 – Check a fix on paper before it is built
+
+- Before a worker builds a fix that changes what a system accepts, keeps or discards – an
+  integrity, ownership, recovery or permission rule, written to answer a review finding – the
+  fix as written goes to an independent reviewer (`SMART-RULE-0016`) with the question "if this
+  is built exactly as written, what fails?". The workers hold that piece until the answer has
+  been read; other work goes on.
+- When three review rounds in a row fail on the same area, the conductor dispatches no further
+  fix for it one finding at a time. It first writes one paragraph on what the findings have in
+  common and what would end that kind of finding, has that paragraph and the next fix checked on
+  paper as above, and only then builds.
+- The check is proportionate: a fix that changes only wording, layout or a message, and no
+  decision the system makes, needs none.
 

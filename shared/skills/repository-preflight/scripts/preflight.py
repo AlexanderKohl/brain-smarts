@@ -57,6 +57,9 @@ REQUIRED_MARKDOWN_FIELDS = {
 # CONTRACT §8.2: a timestamp is never later than the moment it was written. Five minutes allow
 # for clocks on different machines disagreeing slightly when repositories are synced.
 FUTURE_TOLERANCE = timedelta(minutes=5)
+# Control characters other than tab, line feed and carriage return: what a Windows path becomes when
+# a layer reads its backslashes as escapes (`\b` a backspace, `\t` a tab is allowed and not caught).
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 LOG_HEADING_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))", re.M)
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(?:\s*(.*))?$")
@@ -229,6 +232,17 @@ def ahead_of_clock(value: str, now: datetime) -> str | None:
     return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
 
 
+def control_character(text: str) -> str | None:
+    """Where the first forbidden control character is, and how many there are, or None."""
+    found = CONTROL_RE.search(text)
+    if not found:
+        return None
+    line = text.count("\n", 0, found.start()) + 1
+    count = len(CONTROL_RE.findall(text))
+    more = f" ({count} in the file)" if count > 1 else ""
+    return f"control character U+{ord(found.group()):04X} on line {line}{more}"
+
+
 def validate_markdown(
     root: Path, paths: list[Path], result: Result, label: Any = None
 ) -> dict[Path, dict[str, Any]]:
@@ -253,6 +267,9 @@ def validate_markdown(
             continue
 
         records[path] = metadata
+        control = control_character(text)
+        if control:
+            result.errors.append(f"{display}: {control} (a backslash read as an escape?)")
         missing = sorted(REQUIRED_MARKDOWN_FIELDS - metadata.keys())
         if missing:
             result.errors.append(

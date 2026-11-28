@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-28T07:43:53+10:00
-updated: 2026-11-23T09:50:54+10:00
+updated: 2026-11-29T08:12:36+10:00
 owner: brain-owner
 ---
 
@@ -31,3 +31,5 @@ listed here, so every old link still leads somewhere. Rows are in removal order.
 | `/.claude/agents/worker-sonnet-medium.md` | 2026-11-23 | Renamed to `/.claude/agents/worker-no-judgement.md` with its content unchanged: a worker type is named after its rung of the delegate-work ladder on every host (the owner, 23 November 2026) |
 | `/.claude/agents/worker-opus-medium.md` | 2026-11-23 | Renamed to `/.claude/agents/worker-bounded-judgement.md` with its content unchanged: a worker type is named after its rung of the delegate-work ladder on every host (the owner, 23 November 2026) |
 | `/.claude/agents/worker-fable-medium.md` | 2026-11-23 | Renamed to `/.claude/agents/worker-open-judgement.md` with its content unchanged: a worker type is named after its rung of the delegate-work ladder on every host (the owner, 23 November 2026) |
+| `/CORE.md` | 2026-11-29 | Removed with contract 3.9.0: the pointer to `/CONTRACT-CORE.md`, kept for one contract version after the rename (proposal `PROPOSAL-core-names`) |
+| `/CORE-RULES.md` | 2026-11-29 | Removed with contract 3.9.0: the pointer to `/RULES-CORE.md`, kept for one contract version after the rename (proposal `PROPOSAL-core-names`) |

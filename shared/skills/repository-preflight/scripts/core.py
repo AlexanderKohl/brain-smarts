@@ -25,7 +25,6 @@ from pathlib import Path
 PARTS = ("CONTRACT-CORE.md", "RULES-CORE.md")
 # The names the two parts had before contract 3.8.0. Each is kept for one contract version as a short pointer to
 # its new name, for pointer files written before the rename, and goes with the next contract version.
-MOVED = {"CORE.md": PARTS[0], "CORE-RULES.md": PARTS[1]}
 # Claude Code showed 29,000 characters of a shell output whole and cut 31,000 (TASK-2026-0003, 30 September 2026).
 LIMIT = 28_000
 RULE_ROW = re.compile(r"^\| `(SMART-RULE-\d{4})` \|(.*)\|$")
@@ -202,12 +201,6 @@ def render(root: Path) -> dict[str, str]:
         if body:
             second += [body, ""]
     parts = {PARTS[0]: "\n".join(first).rstrip() + "\n", PARTS[1]: "\n".join(second).rstrip() + "\n"}
-    for old, (new, old_id) in zip(MOVED, zip(MOVED.values(), ("brain-core", "brain-core-rules"))):
-        parts[old] = "\n".join(front(old_id, f"Moved to /{new}", updated) + [
-            f"# Moved to `/{new}`", "",
-            f"Read `/{new}` instead, with the file-reading tool. This file was renamed in contract 3.8.0, so that its",
-            "name says which file it is generated from. This pointer is for pointer files written before the rename,",
-            "and goes with the next contract version."]) + "\n"
     for name, when, ids in pack_rows:
         stem = Path(name).stem
         numbers = sections_of.get(name, [])

@@ -94,7 +94,7 @@ def layer_of(repo: Path, root: Path) -> str:
 # within a time budget, and name a failed latest CI run (ci_status.py); the host shows the message
 # to the agent.
 BUDGET_SECONDS = 20.0
-PROTECTED = ("CONTRACT.md", "RULES.md", "BOOTSTRAP.md", "CONTRACT-CORE.md", "RULES-CORE.md", "CORE.md", "CORE-RULES.md", "AGENTS.md", "CLAUDE.md",
+PROTECTED = ("CONTRACT.md", "RULES.md", "BOOTSTRAP.md", "CONTRACT-CORE.md", "RULES-CORE.md", "AGENTS.md", "CLAUDE.md",
              "governance/", "shared/skills/repository-preflight/")
 HEADER = "Session start (brain hook): pass this to the owner in your first reply."
 
