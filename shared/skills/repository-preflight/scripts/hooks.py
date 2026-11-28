@@ -9,7 +9,7 @@
   python shared/skills/repository-preflight/scripts/hooks.py pre-compact    the handover reminder; marks the compaction
   python shared/skills/repository-preflight/scripts/hooks.py post-compact   after a compaction: tell the owner, give
                                     the handover prompt, reload the rules
-  python shared/skills/repository-preflight/scripts/hooks.py context-check  per prompt: warn once per 50 000 tokens
+  python shared/skills/repository-preflight/scripts/hooks.py context-check  per prompt: warn once per crossing
                                     when the context nears a compaction
   python shared/skills/repository-preflight/scripts/hooks.py project-hook <checkout>
                                     a pre-commit block in a project repository: preflight.py --project
@@ -421,8 +421,8 @@ CONTEXT_CHECK_EVENT = {
     "claude_code": "UserPromptSubmit",
     "git": None,
     "command": "shared/skills/repository-preflight/scripts/hooks.py context-check",
-    "note": "silent below the threshold; at or above it, one instruction per 50 000 further tokens to finish the "
-            "step, write the checkpoint and end the reply with the handover prompt (SMART-RULE-0019); the same "
+    "note": "silent below the threshold; on crossing it, one instruction to finish what only the thread can "
+            "finish, write the checkpoint and give one handover prompt (SMART-RULE-0019); the same "
             "command reports a background job that failed or is still running (background.py), silent otherwise",
 }
 
@@ -595,16 +595,19 @@ def post_compact(payload: dict, note: str | None = None, root: Path | None = Non
 
 # Context check (SMART-RULE-0019): warn a thread before an automatic compaction, which in four weeks
 # of transcripts always came mid-work, between 217 000 and 971 000 tokens. The transcript is read
-# from its end only (files reach 100 MB); the state file keeps the warning to one per 50 000 tokens.
+# from its end only (files reach 100 MB); the state file keeps the warning to one per crossing of the
+# threshold, so a thread that passes it is asked for one handover, not one per reply (the owner, 23 Nov
+# 2026: "Write a single handover script and let me run it").
 CONTEXT_STATE = Path("temp") / "conductor" / "context"
 CONTEXT_CONFIG = Path("memory") / "skills" / "repository-preflight" / "config" / "context-guard.json"
 TAIL_BYTES = 256 * 1024
-WARN_STEP = 50_000
 DEFAULT_WARN = 600_000
 CONTEXT_WARNING = ("Context check: this thread's context is {tokens:,} tokens, at or above the warning threshold of "
-                   "{threshold:,} ({source}). Finish the current step, write the checkpoint (SMART-RULE-0019: "
-                   "`## Handover` and `## Handover prompt` in the owning node's STATE.md, committed), and end this "
-                   "reply with the handover prompt and the context size ({tokens:,} tokens).")
+                   "{threshold:,} ({source}). This warning comes once. Finish what only this thread can finish and "
+                   "collect its workers; then write the checkpoint (SMART-RULE-0019: `## Handover` and "
+                   "`## Handover prompt` in the owning node's STATE.md, committed), give the one handover prompt with "
+                   "the context size ({tokens:,} tokens), start the successor thread yourself where the host allows, "
+                   "and stop there: no question, no options, and no second handover prompt in a later reply.")
 
 
 def transcript_tail(path: Path, size: int = TAIL_BYTES) -> list[dict]:
@@ -686,9 +689,11 @@ def context_check(payload: dict, root: Path | None = None, state_root: Path | No
         problems.append(f"context-check: the threshold config could not be read ({error}); using the fallback")
         threshold, source = warn_threshold(root, largest, use_config=False)
     warned = state.get("warned_at")
-    due = tokens >= threshold and (not isinstance(warned, int) or tokens >= warned + WARN_STEP or tokens < warned)
+    # Once per crossing: again only after the context fell below the threshold or shrank (a compaction).
+    due = tokens >= threshold and (not isinstance(warned, int) or tokens < warned)
     new_state = {"largest_before_compaction": largest,
-                 "warned_at": tokens if due else (warned if tokens >= threshold else None)}
+                 # the largest size since the warning, so that any shrink (a compaction) counts as one
+                 "warned_at": tokens if due else (max(warned, tokens) if tokens >= threshold else None)}
     if new_state != {k: state.get(k) for k in new_state}:
         try:
             state_file.parent.mkdir(parents=True, exist_ok=True)

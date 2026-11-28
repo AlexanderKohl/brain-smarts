@@ -166,8 +166,9 @@ class ContextCheckTest(unittest.TestCase):
     def test_at_the_default_threshold_warns_with_the_size_and_the_handover_prompt(self):
         text = self.check(self.write(assistant(1_000), assistant(600_000)))
         self.assertEqual(len(text.splitlines()), 1)
-        for item in ("600,000 tokens", "threshold of 600,000 (the default)", "Finish the current step",
-                     "write the checkpoint", "end this reply with the handover prompt and the context size"):
+        for item in ("600,000 tokens", "threshold of 600,000 (the default)", "This warning comes once",
+                     "Finish what only this thread can finish", "write the checkpoint",
+                     "give the one handover prompt with the context size", "no question, no options"):
             self.assertIn(item, text)
 
     def test_the_last_assistant_record_of_the_thread_counts_not_a_sidechain(self):
@@ -184,14 +185,13 @@ class ContextCheckTest(unittest.TestCase):
         self.write(boundary(500_000), assistant(350_000))
         self.assertIn("threshold of 350,000 (70 % of 500,000", self.check(payload))
 
-    def test_once_per_50_000_further_tokens_and_again_after_a_compaction(self):
+    def test_once_per_crossing_and_again_after_a_compaction(self):
         self.config(100_000)
         payload = self.write(assistant(120_000))
         self.assertNotEqual(self.check(payload), "")
-        self.write(assistant(169_999))
-        self.assertEqual(self.check(payload), "")
-        self.write(assistant(170_000))
-        self.assertIn("170,000 tokens", self.check(payload))
+        for later in (170_000, 400_000, 900_000):                          # no second prompt, however far it grows
+            self.write(assistant(later))
+            self.assertEqual(self.check(payload), "")
         self.write(boundary(400_000), assistant(30_000))                  # compacted: below, the warning resets
         self.assertEqual(self.check(payload), "")
         self.write(assistant(100_000))
@@ -270,7 +270,7 @@ class HookFailuresExitZeroTest(unittest.TestCase):
             code, printed = self.run_hook("context-check", json.dumps({"session_id": "s-3", "transcript_path": str(transcript)}),
                                           ROOT=root, marker_root=lambda *_a, root=root: root)
         self.assertEqual(code, 0)
-        self.assertIn("Finish the current step", printed)
+        self.assertIn("Finish what only this thread can finish", printed)
         self.assertIn("context-check: the state file could not be written", printed)
 
     def test_compaction_hooks_exit_0_when_the_marker_folder_cannot_be_written(self):
