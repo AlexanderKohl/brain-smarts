@@ -103,6 +103,14 @@ class RelayClient:
         except (KeyError, TypeError, ValueError):
             raise RelayUnreachable(f"the team credential relay at {self.url} gave a malformed answer") from None
 
+    def locations(self, credential: str = "highlevel") -> list[dict]:
+        """HighLevel's location catalogue at the relay: ids and names (design 7.6)."""
+        if self.relay_key is None:
+            raise SecretStoreError("this computer has no relay key; run brain_secrets.py relay-enrol")
+        _status, answer = self._post("/v1/highlevel/locations", {"credential": credential, **self._stamp()},
+                                     self.relay_key)
+        return list(answer.get("locations") or [])
+
     def admin(self, action: str, args: dict | None = None) -> dict:
         if self.store_key is None:
             raise SecretStoreError("administrator requests are signed with this computer's store key")
@@ -126,7 +134,10 @@ def for_this_computer(admin: bool = False) -> tuple[RelayClient, Any]:
     except SecretStoreError:
         pass  # the local copy is still checked against the policy below
     view = document.verify(document.read(clone), store.policy)
-    relay_key = keys.load(identity.person, identity.computer) if not admin else None
+    try:
+        relay_key = keys.load(identity.person, identity.computer)
+    except SecretStoreError:
+        relay_key = None  # an administrator's requests need only the store key
     client = RelayClient(view.url, identity.person, identity.computer, relay_key=relay_key,
                          store_key=identity.ed25519 if admin else None)
     return client, (store, view, clone)

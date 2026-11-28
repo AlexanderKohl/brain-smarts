@@ -178,7 +178,8 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("brain_secrets.py", "_share"), ("team_relay/commands.py", "main"), ("team_relay/commands.py", "relay_admit"),
         ("team_relay/commands.py", "relay_connect"), ("team_relay/commands.py", "relay_delete"),
         ("team_relay/commands.py", "relay_enrol"), ("team_relay/commands.py", "relay_init"),
-        ("team_relay/commands.py", "relay_log"), ("team_relay/commands.py", "relay_put"),
+        ("team_relay/commands.py", "relay_log"), ("team_relay/commands.py", "relay_move"),
+        ("team_relay/commands.py", "relay_put"),
         ("team_relay/commands.py", "relay_record"), ("team_relay/commands.py", "relay_revoke"),
         ("team_relay/commands.py", "relay_serve"), ("team_relay/commands.py", "relay_status"),
         ("team_relay/commands.py", "relay_switch"), ("team_relay/keygen.py", "relay_keygen")}),
@@ -187,7 +188,8 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
     "input": frozenset({("brain_secrets.py", "_delete"), ("brain_secrets.py", "_unfinished"), ("vault_credentials.py", "main"),
                         ("setup_store.py", "Setup.__init__"),
                         # a credential's name typed again before a revocation or a removal at the relay
-                        ("team_relay/commands.py", "relay_delete"), ("team_relay/commands.py", "relay_revoke")}),
+                        ("team_relay/commands.py", "relay_delete"), ("team_relay/commands.py", "relay_move"),
+                        ("team_relay/commands.py", "relay_revoke")}),
     # sys.stdin.read: a value piped in (vault_credentials.py put --stdin)
     "stdin-read": frozenset({("vault_credentials.py", "_secret_value")}),
     # os.environ[...] =, del, update, pop, setdefault, clear, os.putenv, os.unsetenv
@@ -418,7 +420,8 @@ DIRECT_CALLERS: dict[str, dict[tuple[str, str], str]] = {
                             ("team_relay/commands.py", "relay_enrol"): "this computer's key, for its enrolment"},
     "relay-keychain-write": {("team_relay/commands.py", "relay_admit"): "made when this computer has none",
                              ("team_relay/commands.py", "relay_enrol"): "made when this computer has none"},
-    "relay-seal": {("team_relay/commands.py", "relay_put"): "typed fields, sealed before they leave this computer"},
+    "relay-seal": {("team_relay/commands.py", "relay_put"): "typed fields, sealed before they leave this computer",
+                   ("team_relay/commands.py", "relay_move"): "a sign-in its owner alone held, sealed before it leaves"},
     "relay-open": {},  # the relay opens envelopes; nothing in the brain does
     "relay-key-make": {("team_relay/commands.py", "main"): "relay-keygen"},
     "relay-railway": {("team_relay/keygen.py", "relay_keygen"): "the new key, once"},
@@ -607,6 +610,9 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
                          "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; Railway's API takes the relay's private key; the recovery file is sealed to the "
                          "personal recovery key"),
         "relay-log": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; rows of the use log, never a value"),
+        "relay-move": (("keychain-read", "open", "hpke-open", "relay-seal", "hpke-seal") + _PULL, _NONE, None,
+                       "NETWORK; reads the owner's sign-in under the store's refresh lock, switches this computer's "
+                       "refresher off and seals the fields to the relay, whose first refresh rotates the token"),
         "relay-put": (("keychain-read", "window", "relay-seal", "hpke-seal") + _PULL, _NONE, None,
                       "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; typed values sealed to the relay's key before they leave"),
         "relay-record": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; a credential's record, checked at the relay "

@@ -10,6 +10,7 @@ value. Every command that changes the relay or its document is an administrator'
   relay-record --credential C (--file RECORD.json | --remove)   administrator: a credential's record
   relay-put --credential C --secret FIELD [...]   administrator: fields typed straight to the relay
   relay-connect --credential C                 administrator: the relay's own browser sign-in
+  relay-move --credential C --entry E [--field F]  administrator: move one's own sign-in in (HighLevel)
   relay-revoke --credential C (--old-entry E [--old-field F] [--group G] | --no-old-secret)
   relay-serve --credential C                   administrator: serve, once the store copy is deleted
   relay-status | relay-log [--person L] [--credential C] [--since DATE]
@@ -30,8 +31,8 @@ from secret_store import canonical
 from secret_store.errors import SecretStoreError
 
 COMMANDS = ("relay-admit", "relay-connect", "relay-delete", "relay-disable", "relay-enable", "relay-enrol",
-            "relay-init", "relay-keygen", "relay-log", "relay-put", "relay-record", "relay-revoke", "relay-serve",
-            "relay-status")
+            "relay-init", "relay-keygen", "relay-log", "relay-move", "relay-put", "relay-record", "relay-revoke",
+            "relay-serve", "relay-status")
 CONNECT_WAIT = 300
 
 
@@ -56,6 +57,10 @@ def parser() -> argparse.ArgumentParser:
     put = sub.add_parser("relay-put")
     put.add_argument("--credential", required=True)
     put.add_argument("--secret", action="append", required=True, metavar="FIELD")
+    move = sub.add_parser("relay-move")
+    move.add_argument("--credential", required=True)
+    move.add_argument("--entry", required=True)
+    move.add_argument("--field", default="oauth_token_json")
     sub.add_parser("relay-connect").add_argument("--credential", required=True)
     sub.add_parser("relay-delete").add_argument("--credential", required=True)
     sub.add_parser("relay-serve").add_argument("--credential", required=True)
@@ -211,6 +216,63 @@ def relay_put(credential: str, fields: list[str], ask: Callable | None) -> int:
     return 0 if result["test"] != "failed" else 1
 
 
+def relay_move(credential: str, entry: str, field: str, confirm: Callable[[str], str] | None = None) -> int:
+    """Move a rotating sign-in that only its owner's personal store has ever held into the relay
+    (the owner's choice for HighLevel: the existing app and key, no new installation). Under the
+    store's refresh lock for the entry, with no uncertain refresh: this computer's refresher is switched
+    off for good, then the client id and secret, the refresh token and the company id are sealed to
+    the relay. The relay's first refresh rotates the refresh token, so the copy in the store is dead from
+    then on: that rotation is the revocation of 10.1, step 2."""
+    from secret_store import oauth_ops
+    from secret_store.journal import Journal
+    from secret_store.store import SecretStore
+
+    from . import envelope
+    from .client import for_this_computer
+    client, (_store, view, _clone) = for_this_computer(admin=True)
+    if credential not in view.records or view.records[credential].get("provider") != "highlevel":
+        raise SecretStoreError(f"relay.json has no HighLevel record {credential}; only a HighLevel sign-in is moved")
+    row = _row(client, credential)
+    if row is not None:
+        raise SecretStoreError(f"the relay already holds {credential}; it is moved in once")
+    store = SecretStore().open()
+    signin = oauth_ops.find(store, entry, field)
+    if signin is None or not signin.mine:
+        raise SecretStoreError(f"{entry} is not a sign-in this computer refreshes")
+    shared, grant = oauth_ops.read_shared(store, signin), oauth_ops.read_grant(store, signin)
+    from . import revoke
+    fields = {"client_id": str(store.get_record(entry).get("client_id", "")),
+              "client_secret": str(revoke.find_token(grant, "client_secret") or ""),
+              "refresh_token": str(revoke.find_token(grant, "refresh_token") or ""),
+              "company_id": str(revoke.find_token(shared, "company_id") or ""),
+              "scope": str(revoke.find_token(shared, "scope") or "")}
+    missing = sorted(k for k, v in fields.items() if not v and k != "scope")
+    if missing:
+        raise SecretStoreError(f"{entry} lacks " + ", ".join(missing))
+    if (confirm or input)(f"Type {credential} to move {entry} into the relay; this computer stops refreshing it: "
+                          ).strip() != credential:
+        print("Nothing was moved.")
+        return 1
+    journal = Journal(store.config["checkpoint_dir"], store._identity().x25519)
+    key = signin.journal_key
+    with journal.lock(key):
+        record = journal.read(key)
+        if record is not None and record["state"] == "calling":
+            raise SecretStoreError(f"{entry} has an uncertain refresh; it cannot be moved")
+        journal.set_disabled(key)  # persisted first: this computer never refreshes it again
+        sealed = envelope.seal(view.relay_public, credential, 1, fields)
+        result = client.admin("put", {"credential": credential, "revision": 1, "envelope": sealed})
+    print(f"Moved {entry} into the relay as {credential}. Test: {result['test']}; state: {result['state']}.")
+    if result["test"] != "passed" or not result.get("rotated"):
+        print("The relay did not rotate the refresh token, so the store's copy may still work; the relay waits in "
+              "its state and this computer does not refresh the entry. Run relay-status.")
+        return 1
+    client.admin("advance", {"credential": credential, "to": "pending-delete"})
+    print(f"The refresh token was rotated at HighLevel, so the store's copy is dead. Next: brain_secrets.py delete "
+          f"--entry {entry} --field {field}, then brain_secrets.py relay-serve --credential {credential}")
+    return 0
+
+
 def _ask_window(title: str, fields: list[str]):
     from secret_window import ask_secrets
     return ask_secrets(title, fields, False)
@@ -360,6 +422,8 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
             return relay_record(args.credential, args.file, args.remove)
         if args.command == "relay-put":
             return relay_put(args.credential, args.secret, ask)
+        if args.command == "relay-move":
+            return relay_move(args.credential, args.entry, args.field, confirm)
         if args.command == "relay-connect":
             return relay_connect(args.credential)
         if args.command == "relay-revoke":

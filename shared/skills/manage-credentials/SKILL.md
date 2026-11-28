@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.3.1
+  version: 0.4.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-11-27T17:38:43+10:00
+  updated: 2026-11-29T06:17:19+10:00
 ---
 
 # Credential Management
@@ -661,6 +661,11 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   itself. The relay tests it, then `relay-revoke` revokes the old grant at the provider and shows it
   dead, the store's copy is deleted with `delete --entry E --field F`, and `relay-serve` starts serving.
   Until then connectors keep using the store's copy; after it, `gads.py connect` and the like refuse.
+- A rotating sign-in that only its owner's personal store has ever held may instead be moved in
+  (`relay-move --credential highlevel --entry ghl-agency-oauth`, HighLevel only): under the store's
+  refresh lock this computer's refresher is switched off for good and the client id and secret, the
+  refresh token and the company id are sealed to the relay. HighLevel rotates the refresh token on the
+  relay's first refresh, so the store's copy is dead from then on; that rotation is the revocation.
 - `relay-status`, `relay-log`, `relay-disable`/`relay-enable` (`--credential` or `--person`, at once)
   and `relay-delete` are the administrator's tools; `relay-keygen` makes the relay's own key, writes its
   recovery file sealed to the personal recovery key and sets it in Railway.

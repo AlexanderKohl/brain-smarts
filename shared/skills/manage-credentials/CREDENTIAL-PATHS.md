@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-11-21T14:31:20+10:00
-updated: 2026-11-27T17:38:43+10:00
+updated: 2026-11-29T06:17:19+10:00
 ---
 
 # Credential paths
@@ -166,7 +166,7 @@ e start or configure the agent. `mc/` is this skill's `scripts/`, `lib/` the ski
 | 53 | `brain_secrets.py unfinished [--team] [--apply ID \| --discard ID]`, `secret_store/pending.py`, `secret_store/typed_write.py` | a, b | one pending-write record per typed write (`put`, the agent's `set_text` and `set_json` of a static or grant field), encrypted to this computer's key beside the journal; a typed value whatever its field is called; a provider's token answer never enters a record (an authorisation, the migration, `save_settings` and a refresh make none); listed by write id, entry and time, never a value; replayed only while every base identity holds, held otherwise; `--apply` writes through the normal store path; `--discard` removes a record after its id is typed; a damaged record, one of another repository or one without field kinds is never applied; nothing is read from or sent to the vault | same | OK |
 | 56 | `brain_secrets.py share`, `share-accept`, `secret_store/share.py` | a, b, d | a member's own login (design team-credential-relay.md 8.6): read from the sharer's personal store, sealed to every computer the other member has in the team policy, in a share file of the team repository signed by the sharer's computer key; refused for an entry the relay document names, for oneself, for a member with no computer; accepted only when the file verifies against the policy and is addressed to this person, then written into the personal store under its name (or `--as`) and the file removed; prints entry and person names only; cannot be recalled once read | same | OK |
 | 57 | `team_relay/` relay keys, `relay-enrol`, `relay-admit`, `relay-init`, `relay-record` | a, b, d | the computer's relay signing key in the allowlisted keychain under its own service, never replaced silently; an enrolment is a public key signed by the store key; `relay.json` is signed by a relay administrator of the team policy and checked at the relay (`check`) before it is pushed | same | OK |
-| 58 | `team_relay/` `relay-put`, `relay-connect`, `relay-revoke`, `relay-serve`, `relay-status`, `relay-log`, `relay-disable`, `relay-enable`, `relay-delete`, `relay-keygen` | a, b, c, d | values typed into the masked window are sealed to the relay's key on this computer; a grant goes from the provider to the relay, never here; the old refresh token is sent once to Google's revocation endpoint and an uncertain answer probed with the old access token while it is unexpired; the relay's private key is sealed to the personal recovery key in its recovery file and sent to Railway's API, never printed; administrator requests are signed with the store key | same | OK |
+| 58 | `team_relay/` `relay-put`, `relay-move`, `relay-connect`, `relay-revoke`, `relay-serve`, `relay-status`, `relay-log`, `relay-disable`, `relay-enable`, `relay-delete`, `relay-keygen` | a, b, c, d | values typed into the masked window are sealed to the relay's key on this computer; a grant goes from the provider to the relay, never here; the old refresh token is sent once to Google's revocation endpoint and an uncertain answer probed with the old access token while it is unexpired; the relay's private key is sealed to the personal recovery key in its recovery file and sent to Railway's API, never printed; administrator requests are signed with the store key | same | OK |
 | 59 | `team_relay/client.py` the relay transport, `lib/google-ads-access` relay mode | a | a connector's call signed with the relay key; no provider credential is sent from or received by this computer; while the relay answers credential-not-serving, the store's copy is still used | same | OK |
 
 Tests: rows 56 in `test_secret_store_share.py`; rows 57 to 59 in `test_team_relay.py` and `google-ads-access`'s
@@ -488,7 +488,7 @@ every word starting `relay-` to `team_relay/commands.py`. `team_relay/envelope.p
 |---|---|---|---|---|
 | relay-keychain-read | `team_relay/keys.py` `load` | primitive | this computer's relay signing key | `team_relay/client.py` `for_this_computer`; `team_relay/commands.py` `relay_admit`, `relay_enrol` |
 | relay-keychain-write | `team_relay/keys.py` `create_relay_key` | both | a new relay signing key, made and stored | `team_relay/commands.py` `relay_admit`, `relay_enrol` |
-| relay-seal | `team_relay/envelope.py` `seal` | sink | a credential's fields sealed to the relay's key | `team_relay/commands.py` `relay_put` |
+| relay-seal | `team_relay/envelope.py` `seal` | sink | a credential's fields sealed to the relay's key | `team_relay/commands.py` `relay_put`, `relay_move` |
 | relay-open | `team_relay/envelope.py` `open_` | primitive | a credential's fields, opened by the relay only | none in the brain |
 | relay-key-make | `team_relay/keygen.py` `relay_keygen` | both | the relay's new private key | `team_relay/commands.py` `main` |
 | relay-railway | `team_relay/keygen.py` `set_railway_variable` | sink | the relay's private key sent to Railway's API | `team_relay/keygen.py` `relay_keygen` |
@@ -505,6 +505,7 @@ open.
 | `relay-enrol`, `relay-admit` | keychain-read, relay-keychain-read, a pull; may also relay-keychain-write | a relay key made when the computer has none |
 | `relay-init`, `relay-record`, `relay-status`, `relay-log`, `relay-disable`, `relay-enable`, `relay-delete`, `relay-serve`, `relay-connect` | keychain-read, a pull | signed administrator requests and relay.json; no value |
 | `relay-put` | keychain-read, window, relay-seal, hpke-seal, a pull | typed values sealed before they leave |
+| `relay-move` | keychain-read, open, hpke-open, relay-seal, hpke-seal, a pull | a sign-in only its owner's personal store held, read under the store's refresh lock with the local refresher switched off first, sealed to the relay; the relay's first refresh rotates its refresh token, which leaves the store's copy dead |
 | `relay-revoke` | keychain-read, token-endpoint, a pull; may also revoke-probe | the old refresh token sent once |
 | `relay-keygen` | relay-key-make, relay-railway, keychain-read, seal, hpke-seal, a pull | the recovery file and Railway's variable |
 

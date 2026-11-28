@@ -285,5 +285,65 @@ class Commands(unittest.TestCase):
         self.assertEqual(admin.rows[0]["state"], "serving")
 
 
+class Move(unittest.TestCase):
+    """relay-move: the local refresher is switched off before the sign-in leaves; the state moves on only
+    when the relay's first refresh rotated the refresh token."""
+
+    def setUp(self):
+        out = io.StringIO()
+        stack = contextlib.ExitStack()
+        stack.enter_context(contextlib.redirect_stdout(out))
+        self.addCleanup(stack.close)
+        self.out = out
+
+    def run_move(self, put_answer, held=None):
+        order = []
+        relay_key = X25519PrivateKey.generate()
+        admin = FakeAdmin([] if held is None else [held])
+        admin.admin_put = put_answer
+
+        def answer(action, args=None):
+            order.append(action)
+            if action == "put":
+                order.append(("sealed", envelope.open_(relay_key, "highlevel", 1, args["envelope"])))
+                return put_answer
+            if action == "advance":
+                return {"state": args["to"]}
+            return FakeAdmin.admin(admin, action, args)
+        admin.admin = answer
+        view = mock.Mock(records={"highlevel": {"provider": "highlevel"}}, relay_public=relay_key.public_key())
+        signin = mock.Mock(mine=True, journal_key="ghl#oauth_token_json @ repo/grant")
+        store = mock.Mock(config={"checkpoint_dir": "unused"})
+        store.open.return_value = store
+        store.get_record.return_value = {"client_id": "app55501-x"}
+        journal = mock.Mock()
+        journal.read.return_value = None
+        journal.lock.return_value = contextlib.nullcontext()
+        journal.set_disabled.side_effect = lambda key: order.append("disabled")
+        with mock.patch.object(client, "for_this_computer", return_value=(admin, (None, view, None))),                 mock.patch("secret_store.store.SecretStore", return_value=store),                 mock.patch("secret_store.oauth_ops.find", return_value=signin),                 mock.patch("secret_store.oauth_ops.read_shared", return_value={"company_id": "Comp55501"}),                 mock.patch("secret_store.oauth_ops.read_grant",
+                           return_value={"refresh_token": VALUE, "client_secret": "hl-secret-55501"}),                 mock.patch("secret_store.journal.Journal", return_value=journal):
+            code = commands.relay_move("highlevel", "ghl-agency-oauth", "oauth_token_json",
+                                       confirm=lambda _p: "highlevel")
+        return code, order
+
+    def test_rotated_moves_on_and_the_refresher_is_off_first(self):
+        code, order = self.run_move({"test": "passed", "state": "pending-revoke", "rotated": True})
+        self.assertEqual(code, 0)
+        self.assertLess(order.index("disabled"), order.index("put"))
+        sealed = next(item[1] for item in order if isinstance(item, tuple))
+        self.assertEqual((sealed["refresh_token"], sealed["company_id"]), (VALUE, "Comp55501"))
+        self.assertIn("advance", order)
+        self.assertNotIn(VALUE, self.out.getvalue())
+
+    def test_not_rotated_stops(self):
+        code, order = self.run_move({"test": "passed", "state": "pending-revoke", "rotated": False})
+        self.assertEqual(code, 1)
+        self.assertNotIn("advance", order)
+
+    def test_a_credential_the_relay_already_holds_is_never_moved_again(self):
+        with self.assertRaises(SecretStoreError):
+            self.run_move({}, held={"name": "highlevel", "revision": 3, "state": "serving"})
+
+
 if __name__ == "__main__":
     unittest.main()
