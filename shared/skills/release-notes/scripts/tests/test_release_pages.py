@@ -110,5 +110,15 @@ class TeamPage(unittest.TestCase):
         self.assertNotRegex(added, r"#[0-9a-fA-F]{3,6}\b")   # no colour outside the light and dark tokens
 
 
+class ReviewPoints(unittest.TestCase):
+    def test_a_sentence_with_a_pipe_under_a_table_is_not_a_row(self):
+        html = rp.note_body("| A | B |\n|---|---|\n| 1 | 2 |\nSee old | new and more | words here")
+        self.assertEqual(html.count("<tr>"), 2)
+        self.assertIn("See old", html.split("</table>")[1])
+
+    def test_a_date_that_is_not_a_date_is_escaped(self):
+        self.assertNotIn("<img", rp.day("2026-02-30<img src=x>"))
+
+
 if __name__ == "__main__":
     unittest.main()

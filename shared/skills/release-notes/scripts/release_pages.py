@@ -142,7 +142,8 @@ def note_body(v) -> str:
             continue
         flush()
         head, rows, i = cells(lines[i]), [], i + 2
-        while i < len(lines) and "|" in lines[i]:
+        while i < len(lines) and "|" in lines[i] and (
+                lines[i].lstrip().startswith("|") or len(cells(lines[i])) == len(head)):
             rows.append(cells(lines[i]))
             i += 1
         out.append(table(head, rows))
@@ -162,7 +163,7 @@ def day(iso: str) -> str:
     try:
         when = dt.date.fromisoformat(str(iso)[:10])
     except ValueError:
-        return str(iso)
+        return esc(iso)
     return when.strftime("%#d %B %Y") if os.name == "nt" else when.strftime("%-d %B %Y")
 
 
