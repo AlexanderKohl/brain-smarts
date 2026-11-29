@@ -10,7 +10,7 @@ metadata:
   status: active
   scope: core
   owner: brain-owner
-  version: 0.4.2
+  version: 0.4.3
   canonical_source: /shared/skills/release-notes
   script_paths:
     - /shared/skills/release-notes/scripts/release_notes.py
@@ -19,11 +19,12 @@ metadata:
     - /shared/skills/release-notes/scripts/release_link.py
     - /shared/skills/release-notes/scripts/release_pages.py
     - /shared/skills/release-notes/scripts/tests/test_release_notes.py
+    - /shared/skills/release-notes/scripts/tests/test_release_pages.py
   skill_refs:
     - /library/skills/ui-mockup
     - /shared/skills/owner-board
   created: 2026-09-25T13:31:04+10:00
-  updated: 2026-10-27T16:58:41+10:00
+  updated: 2026-11-29T21:47:58+10:00
 ---
 
 # Release Notes

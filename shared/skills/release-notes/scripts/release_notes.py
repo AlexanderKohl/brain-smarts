@@ -48,7 +48,7 @@ import release_fix  # noqa: E402
 import release_link  # noqa: E402
 import release_pages  # noqa: E402
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 VISIBILITY = ["undecided", "announce", "hold", "internal"]
 KINDS = ["added", "changed", "fixed", "removed"]
 KIND_ALIASES = {"new": "added"}   # the word people reach for first
