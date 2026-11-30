@@ -323,6 +323,9 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
     print("This window waits for their computer; leave it open. Their six words come back to you by message.")
     computer = invite.invite_member(opened, member, groups, display,
                                     **({"wait": wait} if wait is not None else {}))
+    if relay is not None:  # design 8.7: their setup leaves the computer's relay key; it is added here
+        print(f"Waiting for {member}/{computer}'s relay key (their setup sends it by itself).")
+        relay_join.admit_waiting(opened, member, computer, **({"wait": wait} if wait is not None else {}))
     print(f"Done: {member}/{computer} can read the entries of {', '.join(invite.groups_of(opened, member))}.")
     return 0
 

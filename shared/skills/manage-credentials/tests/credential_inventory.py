@@ -141,6 +141,8 @@ EXTERNAL_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
     ("urllib.request", "team_relay/client.py"): ("Request", "urlopen"),
     ("urllib.request", "team_relay/keygen.py"): ("Request", "urlopen"),
     ("urllib.request", "team_relay/revoke.py"): ("urlopen",),
+    ("http.server", "team_relay/page.py"): ("BaseHTTPRequestHandler", "ThreadingHTTPServer"),  # 127.0.0.1 only
+    ("urllib.parse", "team_relay/page.py"): ("parse_qs", "urlsplit"),
 }
 # Why a no-credential module may hold a data-carrying import: one line per row above whose module
 # is in NO_CREDENTIAL. The test requires a line for each.
@@ -183,6 +185,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("team_relay/commands.py", "relay_record"), ("team_relay/commands.py", "relay_revoke"),
         ("team_relay/commands.py", "relay_serve"), ("team_relay/commands.py", "relay_status"),
         ("team_relay/commands.py", "relay_switch"), ("team_relay/commands.py", "relay_test"),
+        ("team_relay/join.py", "admit_waiting"), ("team_relay/join.py", "join_relay"), ("team_relay/page.py", "serve"),
         ("team_relay/keygen.py", "relay_keygen")}),
     # input(): a typed confirmation (an entry name, a write id), never a value; setup_store.py takes the
     # pasted team fingerprint, which is public
@@ -417,9 +420,12 @@ DIRECT_CALLERS: dict[str, dict[tuple[str, str], str]] = {
     "credentials-main": {("vault_credentials.py", "<module>"): "the command line"},
     "words-window": {("secret_store/store.py", "_default_words_window"): "init and team-init"},
     "relay-keychain-read": {("team_relay/client.py", "for_this_computer"): "the transport's signing key",
+                            ("team_relay/join.py", "join_relay"): "this computer's public key, to see it admitted",
+                            ("team_relay/join.py", "leave_enrolment"): "this computer's key, for its enrolment",
                             ("team_relay/commands.py", "relay_admit"): "this computer's key, to admit it",
                             ("team_relay/commands.py", "relay_enrol"): "this computer's key, for its enrolment"},
     "relay-keychain-write": {("team_relay/commands.py", "relay_admit"): "made when this computer has none",
+                             ("team_relay/join.py", "leave_enrolment"): "made at a team join when it has none",
                              ("team_relay/commands.py", "relay_enrol"): "made when this computer has none"},
     "relay-seal": {("team_relay/commands.py", "relay_put"): "typed fields, sealed before they leave this computer",
                    ("team_relay/commands.py", "relay_move"): "a sign-in its owner alone held, sealed before it leaves"},
@@ -492,6 +498,11 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "secret_store/typed_write.py": "the typed plain and grant values of one write, and its record",
     "secret_store/share.py": "a shared login's values and kinds, read from the sharer's store, sealed to the other "
                              "member and opened by them",
+    "team_relay/assign.py": "no value: names, groups and states; listed here because its ticks sign policy and "
+                            "relay.json changes with the store key object (the stricter class)",
+    "team_relay/join.py": "this computer's relay key at a team join, made and stored; the enrolment it signs",
+    "team_relay/page.py": "no value: names, groups and states on 127.0.0.1; listed here because it holds the store "
+                          "key object that signs every tick (the stricter class)",
     "team_relay/client.py": "the relay signing key and the store key as objects that sign; requests and answers of "
                             "provider calls (business data, never a credential of the provider)",
     "team_relay/commands.py": "typed values from the window (relay-put), sealed before they leave; an old sign-in's "
@@ -623,6 +634,9 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
                          "answer is probed with the old access token while it is unexpired"),
         "relay-serve": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; a signed administrator request, no value"),
         "relay-status": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; names, states and flags, never a value"),
+        "relay-page": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay and brain-team-relay; "
+                       "serves names, groups and states on 127.0.0.1 and signs each tick; tests/test_team_relay_page.py "
+                       "drives its logic and its access checks"),
         "relay-test": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay; the relay tests a "
                        "credential it holds and no value leaves the relay; tests/test_team_relay.py drives the rest"),
     },

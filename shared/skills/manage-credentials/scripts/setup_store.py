@@ -19,6 +19,9 @@ command can simply be run again after an interruption. In order:
     repository to the configuration, take the team fingerprint from the administrator's message,
     request enrolment, show the six words to send back, and wait until the administrator's
     computer has enrolled and admitted this one (brain_secrets.py invite).
+ 8b. With --join, when the team has a credential relay: accept the read-only invitation to its relay
+    document, clone it, make this computer's relay key and leave its enrolment; the administrator's
+    invite adds it, and the team's shared app credentials then work through the relay.
  9. Restart the Vault Agent when it does not yet serve the store (and, with --join, the team store):
     on Windows the person quits it from its tray icon; on macOS and Linux this command stops it. On
     macOS a login item (~/Library/LaunchAgents) then starts it at every login.
@@ -444,7 +447,12 @@ class Setup:
         with self.step("Joining the team store (a words window opens: send its six words to the administrator)"):
             groups = invite.join_team(team, fingerprint, say=lambda text: self.say("    " + text))
             self.say(f"    You are in: {', '.join(groups)}")
-            return groups
+        from team_relay import document as relay_document
+        from team_relay import join as relay_join
+        with self.step("Joining the team credential relay (nothing to do: the administrator's computer adds you)"):
+            relay_join.join_relay(team, self.github, url, relay_document.clone_path(self.root),
+                                  say=lambda text: self.say("    " + text))
+        return groups
 
     def restart_agent(self, team: bool) -> None:
         def serving() -> bool:

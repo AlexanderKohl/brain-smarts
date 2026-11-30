@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.4.3
+  version: 0.5.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-11-29T07:50:07+10:00
+  updated: 2026-11-30T16:52:15+10:00
 ---
 
 # Credential Management
@@ -666,6 +666,15 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   refresh lock this computer's refresher is switched off for good and the client id and secret, the
   refresh token and the company id are sealed to the relay. HighLevel rotates the refresh token on the
   relay's first refresh, so the store's copy is dead from then on; that rotation is the revocation.
+- Joining is one command for a new member: `setup_store.py --join` (from the invitation message), once
+  the computer is enrolled and admitted, also accepts the read-only invitation to `brain-team-relay`,
+  clones it, makes the relay key and leaves its enrolment in the team repository; the administrator's
+  `invite` adds it to relay.json and sends that read-only invitation itself.
+- `relay-page` serves the assignment page on 127.0.0.1 on an administrator's computer: every relayed
+  credential with its state and who may use it, every person and group, and the people invited who
+  have not joined. A tick gives a person a credential (through the credential's own group), a group a
+  credential, or a person a group; each is signed here and pushed, and the relay serves it within a
+  minute, with nothing to do on the person's side.
 - `relay-status`, `relay-log`, `relay-disable`/`relay-enable` (`--credential` or `--person`, at once)
   and `relay-delete` are the administrator's tools; `relay-keygen` makes the relay's own key, writes its
   recovery file sealed to the personal recovery key and sets it in Railway.
