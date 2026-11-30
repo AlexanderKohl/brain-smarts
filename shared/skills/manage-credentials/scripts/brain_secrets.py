@@ -306,16 +306,29 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
     computer (setup_store.py --join), compare the words, enrol and admit."""
     from secret_store import invite
     import team_github
+    from team_relay import document as relay_document
+    from team_relay import join as relay_join
     github = github or team_github
     opened = store.open()
     invite.check_can_invite(opened, groups)
     url = opened._remote_url()
+    # Design 8.7: a team whose relay document is checked out here and holds relay.json has a relay; its
+    # read-only invitation goes out with the team one, so the member's single setup joins both. A clone
+    # that cannot be pulled stops the invite here, before anything is sent.
+    relay_clone = relay_document.clone_path()
+    relay = None
+    if (relay_clone / ".git").is_dir():
+        relay_document.pull(relay_clone)
+        relay = relay_document.read(relay_clone)
     try:
         github.invite(github.repository_of(url), member)
+        if relay is not None:
+            github.invite(relay_join.relay_repository(github.repository_of(url)), member, permission="pull")
     except github.GitHubError as error:
         print(f"Secrets store: {error}", file=sys.stderr)
         return 1
-    print(f"{member} is invited to the team repository on GitHub.\n")
+    print(f"{member} is invited to the team repository on GitHub"
+          + (" (and, read only, to its credential relay document)" if relay is not None else "") + ".\n")
     print(f"Send {member} this message (a message app is fine; nothing in it is secret):\n")
     print(f"  Team fingerprint: {opened._pinned}")
     print("  In your brain folder run:")

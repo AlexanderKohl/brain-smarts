@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import copy
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -27,6 +29,16 @@ FILE = "relay.json"
 FIELDS = frozenset({"schema", "type", "team_repository", "epoch", "previous", "policy_epoch", "relay",
                     "administrators", "computers", "credentials", "writer", "signature"})
 RELAYED_MESSAGE = "this credential is used through the team credential relay; ask an administrator"
+LOCK = "relay-change.lock"
+_held = threading.local()
+
+
+class Unchanged(Exception):
+    """Raised by a change that finds the document already as it wants it: nothing is written."""
+
+
+class Unconfirmed(SecretStoreError):
+    """A version may or may not have reached GitHub: it could not be reached to tell. Never undone."""
 
 
 def clone_path(brain_root: Path | None = None) -> Path:
@@ -43,12 +55,34 @@ def _git(clone: Path, *args: str, check: bool = True) -> subprocess.CompletedPro
     return result
 
 
+@contextlib.contextmanager
+def changing(clone: Path):
+    """One read-change-push of the clone at a time, across processes (an OS file lock, released if the
+    process dies); a thread that holds it may pull and write inside without taking it again."""
+    if getattr(_held, "clone", None) == str(clone) or not (clone / ".git").is_dir():
+        yield
+        return
+    from secret_store.repo import repo_lock
+    with repo_lock(clone / ".git" / LOCK):
+        _held.clone = str(clone)
+        try:
+            yield
+        finally:
+            _held.clone = None
+
+
 def pull(clone: Path) -> None:
+    """Make the clone exactly what GitHub holds. Every version is made here and pushed at once
+    (write), so nothing worth keeping is ever only local: a commit whose push failed, or a written
+    file never committed, is dropped rather than built on or pushed later."""
     if not (clone / ".git").is_dir():
         raise SecretStoreError(f"brain-team-relay is not checked out at {clone}")
-    if _git(clone, "ls-remote", "--heads", "origin", check=False).stdout.strip() == b"":
-        return  # the repository is still empty: relay-init makes its first commit
-    _git(clone, "pull", "--ff-only", "-q")
+    with changing(clone):
+        if _git(clone, "ls-remote", "--heads", "origin").stdout.strip() == b"":  # unreachable: raises
+            return  # the repository is still empty: relay-init makes its first commit
+        branch = _branch(clone)
+        _git(clone, "fetch", "-q", "origin")
+        _git(clone, "reset", "-q", "--hard", f"origin/{branch}")
 
 
 def read(clone: Path) -> dict | None:
@@ -112,13 +146,74 @@ def next_version(current: dict, policy: Any, signer: Ed25519PrivateKey, change: 
     return signed
 
 
+def change(clone: Path, policy: Any, signer: Ed25519PrivateKey, apply: Callable[[dict], None], message: str,
+           check: Callable[[dict], dict] | None = None) -> str | None:
+    """The one way a version after the first is made: under the lock, pull, verify what GitHub holds,
+    apply the change to it (apply checks against that fresh document and raises to refuse, or raises
+    Unchanged), sign, have the relay check it where it can, and write. Returns the commit, or None when
+    nothing needed to change."""
+    with changing(clone):
+        pull(clone)
+        current = read(clone)
+        if current is None:
+            raise SecretStoreError("brain-team-relay has no relay.json yet; run relay-init first")
+        verify(current, policy)
+        try:
+            new = next_version(current, policy, signer, apply)
+        except Unchanged:
+            return None
+        if check is not None:
+            answer = check(new)
+            if not answer.get("ok"):
+                raise SecretStoreError("the relay would refuse this relay.json: " + str(answer.get("error", "unknown")))
+        return write(clone, new, message)
+
+
 def write(clone: Path, doc: dict, message: str) -> str:
-    """Commit and push one version; returns the commit."""
-    (clone / FILE).write_bytes(canonical.dumps(doc))
-    _git(clone, "add", FILE)
-    _git(clone, "commit", "-q", "-m", message)
-    _git(clone, "push", "-q", "origin", "HEAD")
-    return _git(clone, "rev-parse", "HEAD").stdout.decode("ascii").strip()
+    """Commit and push one version on top of what the clone holds; returns the commit. Whether it landed
+    is decided by GitHub alone: after the push, the branch is fetched, and the version landed when the
+    commit is in the branch's history. If not, the clone goes back to the commit it had and then to
+    GitHub's branch, and SecretStoreError says nothing changed. If GitHub cannot be reached to tell,
+    Unconfirmed says so and the clone goes back to the commit it had."""
+    with changing(clone):
+        before = _git(clone, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.decode("ascii").strip()
+        branch = _branch(clone)
+        data = canonical.dumps(doc)
+        try:
+            (clone / FILE).write_bytes(data)
+            _git(clone, "add", FILE)
+            _git(clone, "commit", "-q", "-m", message)
+            commit = _git(clone, "rev-parse", "HEAD").stdout.decode("ascii").strip()
+            if _git(clone, "show", f"{commit}:{FILE}").stdout != data:
+                raise SecretStoreError("the clone changed under this write")
+        except (SecretStoreError, OSError):
+            _back(clone, before)
+            raise SecretStoreError("the change to relay.json could not be made; nothing changed") from None
+        _git(clone, "push", "-q", "origin", f"{commit}:refs/heads/{branch}", check=False)
+        if _git(clone, "fetch", "-q", "origin", check=False).returncode != 0:
+            _back(clone, before)
+            raise Unconfirmed("GitHub could not be reached to confirm the change to relay.json; it may have "
+                              "reached it: run relay-status before changing anything else")
+        if _git(clone, "merge-base", "--is-ancestor", commit, f"origin/{branch}", check=False).returncode == 0:
+            _git(clone, "reset", "-q", "--hard", f"origin/{branch}")
+            return commit
+        _back(clone, before)
+        _git(clone, "reset", "-q", "--hard", f"origin/{branch}", check=False)
+        raise SecretStoreError("the change to relay.json could not be pushed; nothing changed")
+
+
+def _back(clone: Path, before: str) -> None:
+    """The clone as it was before a write, without the network."""
+    if before:
+        _git(clone, "reset", "-q", "--hard", before, check=False)
+    else:  # the first version (relay-init): back to an empty branch and no file
+        _git(clone, "update-ref", "-d", "HEAD", check=False)
+        _git(clone, "rm", "-q", "--cached", "--ignore-unmatch", FILE, check=False)
+        (clone / FILE).unlink(missing_ok=True)
+
+
+def _branch(clone: Path) -> str:
+    return _git(clone, "symbolic-ref", "--short", "HEAD").stdout.decode("ascii").strip()  # also when unborn
 
 
 def relayed(credential: str, brain_root: Path | None = None) -> bool:

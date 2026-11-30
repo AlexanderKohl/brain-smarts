@@ -2,10 +2,12 @@
 administrator's computer serves it on 127.0.0.1 until it is stopped (Ctrl+C).
 
 Who can reach it: the address is 127.0.0.1 with a port the system picks, and the first visit needs
-the random token printed with the address, which then lives in a cookie of that origin only (HttpOnly,
-SameSite=Strict). Every change must also carry the token in a header, come from that same origin and
-name that same host, so another site, a rebound DNS name or another user's browser cannot use it. One
-change runs at a time. No value of any credential is read, held or shown: the page deals in names,
+the random token printed with the address. That token works once: the visit spends it and gets a
+different random session value in a cookie of that origin only (HttpOnly, SameSite=Strict), so the
+address left in the terminal or the browser's command line opens nothing afterwards. Every change must
+carry the cookie, a third random value in a header, which only the page's own origin can read (it comes
+with the state), come from that same origin and name that same host, so another site, a rebound DNS name
+or another local program cannot use it. One change runs at a time. No value of any credential is read, held or shown: the page deals in names,
 groups, states and public keys, and every change is signed with this computer's store key exactly as
 the relay-* commands sign them."""
 
@@ -27,6 +29,28 @@ HTML = Path(__file__).with_name("page.html")
 MAX_BODY = 10_000
 
 
+def _same(given: str, wanted: str) -> bool:
+    """A constant-time comparison that also takes text outside ASCII, which hmac refuses as str."""
+    return hmac.compare_digest(given.encode("utf-8", "surrogateescape"), wanted.encode("utf-8"))
+
+
+class Gate:
+    """The page's three random values: the one-time token of the printed address, the session cookie
+    it is exchanged for, and the value each change carries in its header."""
+
+    def __init__(self, token: str) -> None:
+        self.token, self.session, self.csrf = token, secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        self.spent = False
+        self.lock = threading.Lock()
+
+    def spend(self, given: str) -> bool:
+        with self.lock:
+            if self.spent or not _same(given, self.token):
+                return False
+            self.spent = True
+            return True
+
+
 class Page:
     """The page's state and actions, apart from HTTP so tests can drive them."""
 
@@ -41,8 +65,16 @@ class Page:
         with self.lock:
             return {"result": self.act(action), "state": self.load()}
 
+    def state(self) -> dict:
+        """Under the same lock as a change: a load resets the relay clone, which must never happen
+        between a change's commit and its push."""
+        with self.lock:
+            return self.load()
+
 
 def make_handler(page: Page, token: str) -> type:
+    gate = Gate(token)
+
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = "relay-page"
         sys_version = ""
@@ -56,7 +88,7 @@ def make_handler(page: Page, token: str) -> type:
         def _cookie_ok(self) -> bool:
             for part in self.headers.get("Cookie", "").split(";"):
                 name, _eq, value = part.strip().partition("=")
-                if name == "relay_page" and hmac.compare_digest(value, token):
+                if name == "relay_page" and _same(value, gate.session):
                     return True
             return False
 
@@ -81,9 +113,12 @@ def make_handler(page: Page, token: str) -> type:
                 return self._send(403, b"", "text/plain")
             parts = urllib.parse.urlsplit(self.path)
             given = urllib.parse.parse_qs(parts.query).get("t", [""])[0]
-            if parts.path == "/" and given and hmac.compare_digest(given, token):
-                # The page keeps the token for its own requests' header and drops it from the address bar.
-                cookie = f"relay_page={token}; HttpOnly; SameSite=Strict; Path=/"
+            if parts.path == "/" and given and not self._cookie_ok():
+                if not gate.spend(given):
+                    return self._send(403, b"This address has been used or is wrong; stop the command and "
+                                           b"run it again for a new one.", "text/plain")
+                # The page drops the token from the address bar; the cookie carries the session from here.
+                cookie = f"relay_page={gate.session}; HttpOnly; SameSite=Strict; Path=/"
                 return self._send(200, HTML.read_bytes(), "text/html; charset=utf-8", {"Set-Cookie": cookie})
             if not self._cookie_ok():
                 return self._send(403, b"Open the address the command printed.", "text/plain")
@@ -91,14 +126,14 @@ def make_handler(page: Page, token: str) -> type:
                 return self._send(200, HTML.read_bytes(), "text/html; charset=utf-8")
             if parts.path == "/api/state":
                 try:
-                    return self._json(200, page.load())
+                    return self._json(200, {**page.state(), "csrf": gate.csrf})
                 except (SecretStoreError, OSError) as error:
                     return self._json(500, {"error": str(error)})
             return self._send(404, b"", "text/plain")
 
         def do_POST(self) -> None:  # noqa: N802
             if not (self._host_ok() and self._cookie_ok() and self.headers.get("Origin") == self._origin()
-                    and hmac.compare_digest(self.headers.get("X-Relay-Page", ""), token)):
+                    and _same(self.headers.get("X-Relay-Page", ""), gate.csrf)):
                 return self._json(403, {"error": "refused"})
             if urllib.parse.urlsplit(self.path).path != "/api/assign":
                 return self._json(404, {"error": "no such action"})
@@ -107,7 +142,9 @@ def make_handler(page: Page, token: str) -> type:
                 return self._json(400, {"error": "malformed"})
             try:
                 action = json.loads(self.rfile.read(length))
-                return self._json(200, page.handle(action))
+                answer = page.handle(action)
+                answer["state"] = {**answer["state"], "csrf": gate.csrf}
+                return self._json(200, answer)
             except (ValueError, SecretStoreError, OSError) as error:
                 return self._json(400, {"error": str(error)})
 
@@ -147,15 +184,11 @@ def relay_page(opener: Callable[[str], Any] = webbrowser.open) -> int:
         document.pull(clone)
         return document.read(clone) or {}
 
-    def change_relay(change: Callable[[dict], None], message: str) -> str:
-        current = read_relay()
+    def change_relay(change: Callable[[dict], None], message: str) -> str | None:
+        """Under the clone's lock, against what GitHub holds; None when nothing needed to change."""
         team.open()
-        document.verify(current, team.policy)
-        new = document.next_version(current, team.policy, team._identity().ed25519, change)
-        answer = client.admin("check", {"document": new})
-        if not answer.get("ok"):
-            raise SecretStoreError("the relay would refuse this change: " + str(answer.get("error", "unknown")))
-        return document.write(clone, new, message)
+        return document.change(clone, team.policy, team._identity().ed25519, change, message,
+                               lambda new: client.admin("check", {"document": new}))
 
     assigner = assign.Assigner(team, change_relay, read_relay)
 

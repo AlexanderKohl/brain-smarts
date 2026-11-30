@@ -39,7 +39,7 @@
   <h2>Credentials and people</h2>
   <div class="scroll"><table id="people-table"></table></div>
   <p class="muted">A tick gives the person the credential through its own group. A dot (•) means they have it
-    through another group, or as an administrator.</p>
+    through another group. Being an administrator gives no use of a credential by itself.</p>
 
   <h2>Credentials and groups</h2>
   <div class="scroll"><table id="group-table"></table></div>
@@ -80,7 +80,9 @@ async function assign(action, box) {
   busy = false; render();
 }
 
-function token() { return sessionStorage.getItem("relay-page") || ""; }
+// The value each change carries in its header comes with the state, which only this page's own origin,
+// holding the cookie, can read; the address's one-time value is spent by the first visit.
+function token() { return (state && state.csrf) || ""; }
 
 function cell(tag, text, cls) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text;
   if (cls) el.className = cls; return el; }
@@ -93,9 +95,9 @@ function tick(checked, action, label) {
 }
 
 function stateCell(c) {
-  const label = c.ended ? "sign-in ended" : c.state === "serving" ? "serving"
-    : c.state === "not held" ? "not in the relay yet" : c.state.replace("-", " ");
-  return cell("td", label, "state " + (c.ended ? "ended" : c.state === "serving" ? "serving" : "waiting"));
+  const label = c.ended ? "sign-in ended" : c.uncertain ? "last refresh uncertain"
+    : c.state === "serving" ? "serving" : c.state === "not held" ? "not in the relay yet" : c.state.replace("-", " ");
+  return cell("td", label, "state " + (c.ended ? "ended" : c.state === "serving" && !c.uncertain ? "serving" : "waiting"));
 }
 
 function render() {
@@ -111,7 +113,7 @@ function render() {
       const td = cell("td", undefined, "tick");
       if (!p.joined) td.textContent = "–";
       else if (c.direct.includes(p.login)) td.append(tick(true, {kind: "person-credential", login: p.login, credential: c.name}, `${p.login} may use ${c.name}`));
-      else if (c.people.includes(p.login)) { td.textContent = "•"; td.title = "through another group or as an administrator"; }
+      else if (c.people.includes(p.login)) { td.textContent = "•"; td.title = "through another group"; }
       else td.append(tick(false, {kind: "person-credential", login: p.login, credential: c.name}, `${p.login} may use ${c.name}`));
       row.append(td);
     });
@@ -144,8 +146,7 @@ function render() {
 }
 
 (function start() {
-  const first = new URLSearchParams(location.search).get("t");
-  if (first) { sessionStorage.setItem("relay-page", first); history.replaceState(null, "", "/"); }
+  if (location.search) history.replaceState(null, "", "/");
   say("Reading the team store and the relay…");
   load();
 })();

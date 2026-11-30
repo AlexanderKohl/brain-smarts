@@ -55,21 +55,41 @@ class JoinTests(TeamCase):
         with mock.patch("team_relay.document.clone_path", fake.clone_path), \
                 mock.patch("team_relay.document.pull", fake.pull), mock.patch("team_relay.document.read", fake.read), \
                 mock.patch("team_relay.document.next_version", fake.next_version), \
-                mock.patch("team_relay.document.write", fake.write):
+                mock.patch("team_relay.document.write", fake.write),                 mock.patch("team_relay.document.verify"):
             join.admit_waiting(self.admin, "bob", "desktop", say=lambda _t: None, wait=1, sleep=lambda _s: None)
         public = keys.public_text(keys.load("bob", "desktop"))
         self.assertEqual(fake.doc["computers"], {"bob": {"desktop": public}})
         self.assertFalse((self.admin.open().clone / path).exists())
 
+    def test_a_relay_document_that_does_not_verify_is_not_signed(self):
+        path = join.leave_enrolment(self.member)
+        fake = FakeDocument()
+        with mock.patch("team_relay.document.clone_path", fake.clone_path),                 mock.patch("team_relay.document.pull", fake.pull), mock.patch("team_relay.document.read", fake.read),                 mock.patch("team_relay.document.write", fake.write):
+            with self.assertRaises(SecretStoreError):  # the stand-in is signed by nobody
+                join.admit_waiting(self.admin, "bob", "desktop", say=lambda _t: None, wait=1, sleep=lambda _s: None)
+        self.assertEqual(fake.written, [])
+        self.assertTrue((self.admin.open().clone / path).exists())  # left for the next invite
+
+    def test_the_member_does_not_take_an_unsigned_document_as_admission(self):
+        public = keys.public_text(keys.create_relay_key("bob", "laptop2"))
+        fake = FakeDocument()
+        fake.doc["computers"] = {"bob": {"laptop2": public}}
+        with mock.patch("team_relay.document.pull", fake.pull), mock.patch("team_relay.document.read", fake.read):
+            self.assertFalse(join.admitted(Path("unused"), "bob", "laptop2", public, self.member.open().policy))
+
     def test_an_enrolment_signed_by_another_key_is_refused(self):
         path = join.leave_enrolment(self.member)
         clone = self.admin.open().clone
-        doc = canonical.loads((clone / path).read_bytes())
-        doc["relay_key"] = keys.public_text(self._other_key())
-        (clone / path).write_bytes(canonical.dumps(doc))
+        # a whole enrolment for bob/desktop, signed by a store key that is not bob/desktop's
+        forged = keys.enrolment(self.admin.policy.repository, "bob", "desktop", self._other_key(), self._other_key())
+        (clone / path).write_bytes(canonical.dumps(forged))
+        said, ticks = [], iter(range(0, 100, 10))
         with mock.patch.object(self.admin, "open", return_value=self.admin):
             with self.assertRaises(SecretStoreError):
-                join.admit_waiting(self.admin, "bob", "desktop", say=lambda _t: None, wait=1, sleep=lambda _s: None)
+                join.admit_waiting(self.admin, "bob", "desktop", say=said.append, wait=15,
+                                   clock=lambda: next(ticks), sleep=lambda _s: None)
+        self.assertEqual(len([t for t in said if "was refused" in t]), 1)  # refused, said once, waited on
+        self.assertTrue((clone / path).exists())  # left in place
 
     def _other_key(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -88,6 +108,48 @@ class JoinTests(TeamCase):
         join.join_relay(self.member, github, "https://github.com/example-org/brain-team-secrets",
                         Path(self.root / "relay-clone"), say=said.append)
         self.assertIn("offers no credential relay", said[0])
+
+
+class InviteTests(unittest.TestCase):
+    """brain_secrets.py invite: with a relay document checked out, the read-only relay invitation goes
+    out with the team one and the member's relay key is admitted after their store enrolment; without
+    one, neither happens."""
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.mkdtemp()
+
+    def _run(self, has_relay: bool):
+        import brain_secrets
+        from team_relay import document, join as relay_join
+        calls = []
+        github = mock.Mock(GitHubError=RuntimeError, repository_of=lambda url: "example-org/brain-team-secrets")
+        github.invite.side_effect = lambda repo, member, **kw: calls.append(("invite", repo, kw.get("permission")))
+        opened = mock.Mock(_pinned="fingerprint")
+        opened._remote_url.return_value = "https://github.com/example-org/brain-team-secrets"
+        store = mock.Mock(open=lambda: opened)
+        clone = Path(self._tmp) / "brain-team-relay"
+        if has_relay:
+            (clone / ".git").mkdir(parents=True)
+        with mock.patch.object(document, "clone_path", lambda *_a: clone), \
+                mock.patch.object(document, "pull", lambda _c: calls.append(("pull",))), \
+                mock.patch.object(document, "read", lambda _c: {"computers": {}} if has_relay else None), \
+                mock.patch("secret_store.invite.check_can_invite"), \
+                mock.patch("secret_store.invite.invite_member", return_value="laptop"), \
+                mock.patch("secret_store.invite.groups_of", return_value=["shared"]), \
+                mock.patch.object(relay_join, "admit_waiting",
+                                  lambda *a, **k: calls.append(("admit",) + a[1:])), \
+                mock.patch("builtins.print"):
+            self.assertEqual(brain_secrets._invite(store, "carol", ["shared"], None, github=github), 0)
+        return calls
+
+    def test_a_team_with_a_relay_invites_read_only_and_admits_the_key(self):
+        self.assertEqual(self._run(True), [("pull",), ("invite", "example-org/brain-team-secrets", None),
+                                           ("invite", "example-org/brain-team-relay", "pull"),
+                                           ("admit", "carol", "laptop")])
+
+    def test_a_team_without_a_relay_sends_only_the_team_invitation(self):
+        self.assertEqual(self._run(False), [("invite", "example-org/brain-team-secrets", None)])
 
 
 if __name__ == "__main__":

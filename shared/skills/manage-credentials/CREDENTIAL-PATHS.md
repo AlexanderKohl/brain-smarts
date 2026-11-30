@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-11-21T14:31:20+10:00
-updated: 2026-11-30T16:52:15+10:00
+updated: 2026-11-30T18:26:58+10:00
 ---
 
 # Credential paths
@@ -168,7 +168,7 @@ e start or configure the agent. `mc/` is this skill's `scripts/`, `lib/` the ski
 | 57 | `team_relay/` relay keys, `relay-enrol`, `relay-admit`, `relay-init`, `relay-record` | a, b, d | the computer's relay signing key in the allowlisted keychain under its own service, never replaced silently; an enrolment is a public key signed by the store key; `relay.json` is signed by a relay administrator of the team policy and checked at the relay (`check`) before it is pushed | same | OK |
 | 58 | `team_relay/` `relay-put`, `relay-move`, `relay-test`, `relay-connect`, `relay-revoke`, `relay-serve`, `relay-status`, `relay-log`, `relay-disable`, `relay-enable`, `relay-delete`, `relay-keygen` | a, b, c, d | values typed into the masked window are sealed to the relay's key on this computer; a grant goes from the provider to the relay, never here; the old refresh token is sent once to Google's revocation endpoint and an uncertain answer probed with the old access token while it is unexpired; the relay's private key is sealed to the personal recovery key in its recovery file and sent to Railway's API, never printed; administrator requests are signed with the store key | same | OK |
 | 60 | `setup_store.py --join`, `brain_secrets.py invite`, `team_relay/join.py` | a, b, d | at a join, once enrolled and admitted: the read-only invitation to brain-team-relay accepted and cloned, the computer's relay key made, its enrolment (a public key signed by the store key) left as `requests/<id>.relay.json`; the administrator's invite checks it against the policy, adds it to relay.json and removes the file | same | OK |
-| 61 | `brain_secrets.py relay-page`, `team_relay/page.py`, `team_relay/assign.py` | b, d | 127.0.0.1 only, a random token in a SameSite cookie and a header, the same origin and host on every change; each tick is one signed policy change or relay.json version, checked at the relay; no value is read or shown | same | OK |
+| 61 | `brain_secrets.py relay-page`, `team_relay/page.py`, `team_relay/assign.py` | b, d | 127.0.0.1 only, a one-time address token exchanged for a separate session cookie (HttpOnly, SameSite=Strict) and a header value read only with the state, the same origin and host on every change; each tick is one signed policy change or relay.json version, checked at the relay; no value is read or shown | same | OK |
 | 59 | `team_relay/client.py` the relay transport, `lib/google-ads-access` relay mode | a | a connector's call signed with the relay key; no provider credential is sent from or received by this computer; while the relay answers credential-not-serving, the store's copy is still used | same | OK |
 
 Tests: rows 56 in `test_secret_store_share.py`; rows 57 to 59 in `test_team_relay.py` and `google-ads-access`'s

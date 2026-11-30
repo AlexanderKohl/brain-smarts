@@ -37,7 +37,12 @@ class FakeGitHub:
     def can_write(self, _repository):
         return self.writable
 
-    def accept(self, _repository):
+    def can_read(self, _repository):
+        return False  # these teams offer no credential relay; test_team_relay_join covers one that does
+
+    def accept(self, repository):
+        if repository.endswith("/brain-team-relay"):
+            return False
         if self.pending:
             self.accepted += 1
             self.writable = True

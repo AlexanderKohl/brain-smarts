@@ -88,30 +88,18 @@ def parser() -> argparse.ArgumentParser:
 
 # ---------------------------------------------------------------- the relay document
 
-def _team_and_document():
+def _change_document(client_check: Callable[[dict], dict] | None, change: Callable[[dict], None],
+                     message: str) -> str:
+    """Sign, check at the relay where it can be reached, commit and push the next relay.json, all under
+    the clone's lock and against what GitHub holds (document.change). An unchanged document is not
+    written; the current commit is returned."""
     from secret_store.team import TeamStore
 
     from . import document
     store = TeamStore().open()
     clone = document.clone_path()
-    document.pull(clone)
-    return store, clone, document.read(clone)
-
-
-def _change_document(client_check: Callable[[dict], dict] | None, change: Callable[[dict], None],
-                     message: str) -> str:
-    """Sign, check at the relay where it can be reached, commit and push the next relay.json."""
-    from . import document
-    store, clone, current = _team_and_document()
-    if current is None:
-        raise SecretStoreError("brain-team-relay has no relay.json yet; run relay-init first")
-    document.verify(current, store.policy)
-    new = document.next_version(current, store.policy, store._identity().ed25519, change)
-    if client_check is not None:
-        answer = client_check(new)
-        if not answer.get("ok"):
-            raise SecretStoreError("the relay would refuse this relay.json: " + str(answer.get("error", "unknown")))
-    return document.write(clone, new, message)
+    commit = document.change(clone, store.policy, store._identity().ed25519, change, message, client_check)
+    return commit or document._git(clone, "rev-parse", "HEAD").stdout.decode("ascii").strip()
 
 
 def _check_with(client: Any) -> Callable[[dict], dict]:
@@ -166,16 +154,21 @@ def relay_admit(enrolment: str | None, this_computer: bool) -> int:
 
 
 def relay_init(url: str, relay_key: str) -> int:
+    from secret_store.team import TeamStore
+
     from . import document
-    store, clone, current = _team_and_document()
-    if current is not None:
-        raise SecretStoreError("brain-team-relay already has a relay.json")
-    me = store._identity()
-    if me.person not in store.policy.doc["administrators"]:
-        raise SecretStoreError("only an administrator of the team store starts the relay document")
-    doc = document.first(store.policy, me.ed25519, url, relay_key, me.person)
-    document.verify(doc, store.policy)
-    commit = document.write(clone, doc, "The relay document: address, key and first administrator")
+    store = TeamStore().open()
+    clone = document.clone_path()
+    with document.changing(clone):  # the absence is checked and the first version written under one lock
+        document.pull(clone)
+        if document.read(clone) is not None:
+            raise SecretStoreError("brain-team-relay already has a relay.json")
+        me = store._identity()
+        if me.person not in store.policy.doc["administrators"]:
+            raise SecretStoreError("only an administrator of the team store starts the relay document")
+        doc = document.first(store.policy, me.ed25519, url, relay_key, me.person)
+        document.verify(doc, store.policy)
+        commit = document.write(clone, doc, "The relay document: address, key and first administrator")
     print(f"relay.json written (commit {commit[:12]}). Next: relay-admit --this-computer, then relay-record.")
     return 0
 

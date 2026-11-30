@@ -63,14 +63,18 @@ def leave_enrolment(team: Any) -> str:
     return path
 
 
-def admitted(clone: Path, person: str, computer: str, public: str) -> bool:
+def admitted(clone: Path, person: str, computer: str, public: str, policy: Any) -> bool:
+    """Whether relay.json, signed by an administrator of the team policy, names this key."""
     from . import document
     try:
         document.pull(clone)
-        doc = document.read(clone) or {}
+        doc = document.read(clone)
+        if doc is None:
+            return False
+        document.verify(doc, policy)
     except SecretStoreError:
         return False
-    return doc.get("computers", {}).get(person, {}).get(computer) == public
+    return doc["computers"].get(person, {}).get(computer) == public
 
 
 def join_relay(team: Any, github: Any, team_url: str, clone: Path, say: Callable[[str], None] = print,
@@ -82,7 +86,8 @@ def join_relay(team: Any, github: Any, team_url: str, clone: Path, say: Callable
     deadline = clock() + wait
     if not (github.can_read(repository) or github.accept(repository)):
         say("This team offers no credential relay to this account (no invitation to its relay document); "
-            "skipped.")
+            "skipped. If the team has one, ask the administrator to run the invite again, then run this "
+            "setup again.")
         return
     _clone(repository, clone)
     team.open()
@@ -91,13 +96,13 @@ def join_relay(team: Any, github: Any, team_url: str, clone: Path, say: Callable
         public = keys.public_text(keys.load(me.person, me.computer))
     except SecretStoreError:
         public = None
-    if public is not None and admitted(clone, me.person, me.computer, public):
+    if public is not None and admitted(clone, me.person, me.computer, public, team.policy):
         say("This computer can already use the team credential relay.")
         return
     leave_enrolment(team)
     public = keys.public_text(keys.load(me.person, me.computer))
     say("This computer's relay key is made; waiting for the administrator's computer to add it.")
-    while not admitted(clone, me.person, me.computer, public):
+    while not admitted(clone, me.person, me.computer, public, team.policy):
         if clock() > deadline:
             raise SecretStoreError("the administrator's computer did not add this computer to the relay in time; "
                                    "run the setup again")
@@ -110,30 +115,37 @@ def join_relay(team: Any, github: Any, team_url: str, clone: Path, say: Callable
 def admit_waiting(store: Any, login: str, computer: str, say: Callable[[str], None] = print,
                   poll: float = POLL, wait: float = WAIT, clock: Callable[[], float] = time.time,
                   sleep: Callable[[float], None] = time.sleep) -> None:
-    """Wait for login/computer's relay enrolment, check it, add the key to relay.json, remove the file."""
+    """Wait for login/computer's relay enrolment, check it, add the key to relay.json, remove the file.
+    A file at that path that does not verify for login/computer is left alone and the wait goes on, so
+    only a valid enrolment, or the deadline, ends it."""
     from . import document, keys
     path = request_path(login, computer)
     deadline = clock() + wait
+    refused = None
     while True:
         store.open()
         file = Path(store.clone) / path
         if file.exists():
-            break
+            try:
+                person, machine, public = keys.verify_enrolment(canonical.loads(file.read_bytes()), store.policy)
+                if (person, machine) != (login, computer):
+                    raise SecretStoreError("the relay enrolment names another computer than the one just enrolled")
+                break
+            except SecretStoreError as error:
+                if str(error) != refused:
+                    say(f"A relay enrolment for {login}/{computer} was refused ({error}); still waiting.")
+                    refused = str(error)
         if clock() > deadline:
-            raise SecretStoreError(f"no relay enrolment from {login}/{computer} came in time; they run the setup again")
+            raise SecretStoreError(f"no valid relay enrolment from {login}/{computer} came in time; "
+                                   "they run the setup again")
         sleep(poll)
-    person, machine, public = keys.verify_enrolment(canonical.loads(file.read_bytes()), store.policy)
-    if (person, machine) != (login, computer):
-        raise SecretStoreError("the relay enrolment names another computer than the one just enrolled")
-    clone = document.clone_path()
-    document.pull(clone)
-    current = document.read(clone)
-    if current is None:
-        raise SecretStoreError("brain-team-relay has no relay.json yet; run relay-init first")
-    if current["computers"].get(person, {}).get(machine) != public:
-        def change(doc: dict) -> None:
-            doc["computers"].setdefault(person, {})[machine] = public
-        document.write(clone, document.next_version(current, store.policy, store._identity().ed25519, change),
-                       f"Admit {person}/{machine} to the relay")
+
+    def admit(doc: dict) -> None:
+        if doc["computers"].get(person, {}).get(machine) == public:
+            raise document.Unchanged
+        doc["computers"].setdefault(person, {})[machine] = public
+    # Under the clone's lock, against the relay.json GitHub holds, verified before it is signed.
+    document.change(document.clone_path(), store.policy, store._identity().ed25519, admit,
+                    f"Admit {person}/{machine} to the relay")
     store._write(lambda: ({path: None}, "update"))
     say(f"{person}/{machine} can use the team credential relay from its next pull (within a minute).")

@@ -95,6 +95,49 @@ class RelayDocument(unittest.TestCase):
             self.assertFalse(document.relayed("meta", root))
 
 
+class DocumentSync(unittest.TestCase):
+    """A version whose push fails is neither read nor pushed later: the clone goes back to the remote."""
+
+    def git(self, cwd, *args):
+        import subprocess
+        subprocess.run(["git", "-C", str(cwd), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                        *args], check=True, capture_output=True)
+
+    def test_a_failed_push_leaves_the_clone_as_the_remote_holds_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote, clone = Path(tmp) / "remote.git", Path(tmp) / "clone"
+            self.git(tmp, "init", "-q", "--bare", "-b", "main", str(remote))
+            self.git(tmp, "clone", "-q", str(remote), str(clone))
+            self.git(clone, "config", "user.name", "Test")
+            self.git(clone, "config", "user.email", "test@example.com")
+            document.write(clone, {"epoch": 1}, "first")
+            self.git(clone, "remote", "set-url", "--push", "origin", str(Path(tmp) / "missing.git"))
+            with self.assertRaises(SecretStoreError):
+                document.write(clone, {"epoch": 2}, "second")
+            self.assertEqual(document.read(clone), {"epoch": 1})
+            # GitHub out of reach for fetching too: the clone still goes back, and pull says so
+            self.git(clone, "remote", "set-url", "origin", str(Path(tmp) / "missing.git"))
+            with self.assertRaises(SecretStoreError):
+                document.write(clone, {"epoch": 2}, "second")
+            self.assertEqual(document.read(clone), {"epoch": 1})
+            with self.assertRaises(SecretStoreError):
+                document.pull(clone)
+            self.git(clone, "remote", "set-url", "origin", str(remote))
+            self.git(clone, "remote", "set-url", "--push", "origin", str(remote))
+            document.pull(clone)
+            document.write(clone, {"epoch": 2, "again": True}, "second again")
+            self.assertEqual(document.read(clone), {"epoch": 2, "again": True})
+            # another computer pushed meanwhile: this write is refused, not stacked on a stale document
+            other = Path(tmp) / "other"
+            self.git(tmp, "clone", "-q", str(remote), str(other))
+            self.git(other, "config", "user.name", "Test")
+            self.git(other, "config", "user.email", "test@example.com")
+            document.write(other, {"epoch": 3, "other": True}, "from the other computer")
+            with self.assertRaises(SecretStoreError):
+                document.write(clone, {"epoch": 3, "mine": True}, "stale")
+            self.assertEqual(document.read(clone), {"epoch": 3, "other": True})  # now what GitHub holds
+
+
 class Transport(unittest.TestCase):
     def make(self, answers):
         sent = []

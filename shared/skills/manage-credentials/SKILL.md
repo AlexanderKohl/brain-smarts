@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.5.0
+  version: 0.5.1
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-11-30T16:52:15+10:00
+  updated: 2026-11-30T18:26:58+10:00
 ---
 
 # Credential Management
@@ -674,7 +674,13 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   credential with its state and who may use it, every person and group, and the people invited who
   have not joined. A tick gives a person a credential (through the credential's own group), a group a
   credential, or a person a group; each is signed here and pushed, and the relay serves it within a
-  minute, with nothing to do on the person's side.
+  minute, with nothing to do on the person's side. The printed address works once (a second visit
+  needs the command run again); a person uses a credential only through a group, administrators
+  included; a person tick that would also give the credential to others already in its own group is
+  refused. Every change to relay.json – a tick, an admission, a `relay-*` command – is one step under a
+  lock on the clone: pull, check against what GitHub holds, sign, push; it counts as made only when
+  GitHub's branch holds it, and a version that did not land is dropped from the clone. An enrolment or a
+  relay.json that does not verify is never signed or taken as admission.
 - `relay-status`, `relay-log`, `relay-disable`/`relay-enable` (`--credential` or `--person`, at once)
   and `relay-delete` are the administrator's tools; `relay-keygen` makes the relay's own key, writes its
   recovery file sealed to the personal recovery key and sets it in Railway.
