@@ -174,7 +174,7 @@ def write(clone: Path, doc: dict, message: str) -> str:
     is decided by GitHub alone: after the push, the branch is fetched, and the version landed when the
     commit is in the branch's history. If not, the clone goes back to the commit it had and then to
     GitHub's branch, and SecretStoreError says nothing changed. If GitHub cannot be reached to tell,
-    Unconfirmed says so and the clone goes back to the commit it had."""
+    Unconfirmed says so and the clone stays at the new version."""
     with changing(clone):
         before = _git(clone, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.decode("ascii").strip()
         branch = _branch(clone)
@@ -191,11 +191,12 @@ def write(clone: Path, doc: dict, message: str) -> str:
             raise SecretStoreError("the change to relay.json could not be made; nothing changed") from None
         _git(clone, "push", "-q", "origin", f"{commit}:refs/heads/{branch}", check=False)
         if _git(clone, "fetch", "-q", "origin", check=False).returncode != 0:
-            _back(clone, before)
+            # The clone stays at the new version: if it did land, this computer must not act on the old
+            # one (relayed() reads the clone without pulling); the next pull settles it either way.
             raise Unconfirmed("GitHub could not be reached to confirm the change to relay.json; it may have "
                               "reached it: run relay-status before changing anything else")
         if _git(clone, "merge-base", "--is-ancestor", commit, f"origin/{branch}", check=False).returncode == 0:
-            _git(clone, "reset", "-q", "--hard", f"origin/{branch}")
+            _git(clone, "reset", "-q", "--hard", f"origin/{branch}", check=False)  # landed, whatever this says
             return commit
         _back(clone, before)
         _git(clone, "reset", "-q", "--hard", f"origin/{branch}", check=False)

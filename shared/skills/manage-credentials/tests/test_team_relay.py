@@ -117,9 +117,9 @@ class DocumentSync(unittest.TestCase):
             self.assertEqual(document.read(clone), {"epoch": 1})
             # GitHub out of reach for fetching too: the clone still goes back, and pull says so
             self.git(clone, "remote", "set-url", "origin", str(Path(tmp) / "missing.git"))
-            with self.assertRaises(SecretStoreError):
+            with self.assertRaises(document.Unconfirmed):
                 document.write(clone, {"epoch": 2}, "second")
-            self.assertEqual(document.read(clone), {"epoch": 1})
+            self.assertEqual(document.read(clone), {"epoch": 2})  # kept until GitHub can say
             with self.assertRaises(SecretStoreError):
                 document.pull(clone)
             self.git(clone, "remote", "set-url", "origin", str(remote))

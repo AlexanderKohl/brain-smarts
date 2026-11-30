@@ -144,8 +144,8 @@ class InviteTests(unittest.TestCase):
         return calls
 
     def test_a_team_with_a_relay_invites_read_only_and_admits_the_key(self):
-        self.assertEqual(self._run(True), [("pull",), ("invite", "example-org/brain-team-secrets", None),
-                                           ("invite", "example-org/brain-team-relay", "pull"),
+        self.assertEqual(self._run(True), [("pull",), ("invite", "example-org/brain-team-relay", "pull"),
+                                           ("invite", "example-org/brain-team-secrets", None),
                                            ("admit", "carol", "laptop")])
 
     def test_a_team_without_a_relay_sends_only_the_team_invitation(self):

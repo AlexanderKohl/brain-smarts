@@ -320,10 +320,10 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
     if (relay_clone / ".git").is_dir():
         relay_document.pull(relay_clone)
         relay = relay_document.read(relay_clone)
-    try:
-        github.invite(github.repository_of(url), member)
+    try:  # the relay's read-only invitation first: if it fails, nothing has been sent
         if relay is not None:
             github.invite(relay_join.relay_repository(github.repository_of(url)), member, permission="pull")
+        github.invite(github.repository_of(url), member)
     except github.GitHubError as error:
         print(f"Secrets store: {error}", file=sys.stderr)
         return 1
