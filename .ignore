@@ -1,0 +1,5 @@
+# The memory and the skill library are separate repositories checked out here, so .gitignore
+# hides them. Search tools that honour .gitignore (ripgrep and the tools built on it) read this
+# file first: these lines bring both back into searches. Their own .gitignore files still apply.
+!/memory/
+!/library/
