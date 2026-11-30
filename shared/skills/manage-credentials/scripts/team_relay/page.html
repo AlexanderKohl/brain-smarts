@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team credentials</title>
+<style>
+  :root { --bg: #fafaf8; --fg: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc; --ok: #1f7a4d; --warn: #9a5b00;
+          --bad: #a3261c; --accent: #2b5fa8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #171716; --fg: #ecebe6; --muted: #a3a29b; --line: #34332f; --ok: #5cc28f; --warn: #e0a64a;
+            --bad: #ef7a6f; --accent: #8ab4f0; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 32px 0 8px; }
+  p.lead, .muted { color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; } .scroll { overflow-x: auto; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { font-weight: 600; font-size: 13px; color: var(--muted); }
+  td.tick, th.tick { text-align: center; }
+  .state { font-size: 13px; font-weight: 600; } .serving { color: var(--ok); } .waiting { color: var(--warn); }
+  .ended { color: var(--bad); }
+  .pill { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px;
+          font-size: 12px; color: var(--muted); margin: 0 4px 2px 0; }
+  #status { position: sticky; top: 0; background: var(--bg); padding: 8px 0; min-height: 22px; font-size: 14px; }
+  #status.err { color: var(--bad); }
+  code { font-size: 13px; background: var(--line); padding: 2px 6px; border-radius: 4px; }
+  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Team credentials</h1>
+  <p class="lead">Who may use the team's app credentials through the team credential relay. A tick is signed
+    on this computer and the relay serves it within a minute; the person's brain needs nothing more.
+    Individual logins are not here: their owners share them with <code>brain_secrets.py share</code>.</p>
+  <div id="status" role="status" aria-live="polite"></div>
+
+  <h2>Credentials and people</h2>
+  <div class="scroll"><table id="people-table"></table></div>
+  <p class="muted">A tick gives the person the credential through its own group. A dot (•) means they have it
+    through another group, or as an administrator.</p>
+
+  <h2>Credentials and groups</h2>
+  <div class="scroll"><table id="group-table"></table></div>
+
+  <h2>People and groups</h2>
+  <div class="scroll"><table id="member-table"></table></div>
+  <p class="muted">A group also opens the team store's entries kept in that group.</p>
+
+  <h2>Invite someone</h2>
+  <p>Run this in a terminal on this computer; it sends the GitHub invitations, waits for their computer and
+    shows the six words to compare. Their one command is in the message it prints.</p>
+  <p><code id="invite"></code></p>
+</main>
+<script>
+const statusBox = document.getElementById("status");
+let state = null, busy = false;
+
+function say(text, error) { statusBox.textContent = text; statusBox.className = error ? "err" : ""; }
+
+async function load() {
+  const answer = await fetch("/api/state", {credentials: "same-origin"});
+  const data = await answer.json();
+  if (!answer.ok) { say(data.error || "The state could not be read.", true); return; }
+  state = data; say(""); render();
+}
+
+async function assign(action, box) {
+  if (busy) { box.checked = !box.checked; return; }
+  busy = true; say("Signing and pushing…");
+  document.querySelectorAll("input[type=checkbox]").forEach(b => b.disabled = true);
+  try {
+    const answer = await fetch("/api/assign", {method: "POST", credentials: "same-origin",
+      headers: {"Content-Type": "application/json", "X-Relay-Page": token()}, body: JSON.stringify(action)});
+    const data = await answer.json();
+    if (!answer.ok) { say(data.error || "Refused.", true); box.checked = !box.checked; }
+    else { state = data.state; say(data.result === "changed" ? "Done: the relay serves it within a minute." : "No change was needed."); }
+  } catch (e) { say("The page could not reach its command; is it still running?", true); box.checked = !box.checked; }
+  busy = false; render();
+}
+
+function token() { return sessionStorage.getItem("relay-page") || ""; }
+
+function cell(tag, text, cls) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text;
+  if (cls) el.className = cls; return el; }
+
+function tick(checked, action, label) {
+  const box = document.createElement("input"); box.type = "checkbox"; box.checked = checked;
+  box.setAttribute("aria-label", label);
+  box.addEventListener("change", () => assign({...action, on: box.checked}, box));
+  return box;
+}
+
+function stateCell(c) {
+  const label = c.ended ? "sign-in ended" : c.state === "serving" ? "serving"
+    : c.state === "not held" ? "not in the relay yet" : c.state.replace("-", " ");
+  return cell("td", label, "state " + (c.ended ? "ended" : c.state === "serving" ? "serving" : "waiting"));
+}
+
+function render() {
+  const joined = state.people.filter(p => p.joined);
+  const people = document.getElementById("people-table"); people.replaceChildren();
+  const head = people.insertRow(); head.append(cell("th", "Credential"), cell("th", "State"));
+  state.people.forEach(p => head.append(cell("th", p.login + (p.joined ? "" : " (invited, not joined)"), "tick")));
+  state.credentials.forEach(c => {
+    const row = people.insertRow();
+    const name = cell("td"); name.append(cell("strong", c.name), document.createElement("br"),
+      cell("span", c.provider, "muted")); row.append(name, stateCell(c));
+    state.people.forEach(p => {
+      const td = cell("td", undefined, "tick");
+      if (!p.joined) td.textContent = "–";
+      else if (c.direct.includes(p.login)) td.append(tick(true, {kind: "person-credential", login: p.login, credential: c.name}, `${p.login} may use ${c.name}`));
+      else if (c.people.includes(p.login)) { td.textContent = "•"; td.title = "through another group or as an administrator"; }
+      else td.append(tick(false, {kind: "person-credential", login: p.login, credential: c.name}, `${p.login} may use ${c.name}`));
+      row.append(td);
+    });
+  });
+  const groups = document.getElementById("group-table"); groups.replaceChildren();
+  const ghead = groups.insertRow(); ghead.append(cell("th", "Credential"));
+  state.groups.forEach(g => ghead.append(cell("th", g, "tick")));
+  state.credentials.forEach(c => {
+    const row = groups.insertRow(); row.append(cell("td", c.name));
+    state.groups.forEach(g => { const td = cell("td", undefined, "tick");
+      td.append(tick(c.groups.includes(g), {kind: "credential-group", credential: c.name, group: g}, `group ${g} may use ${c.name}`));
+      row.append(td); });
+  });
+  const members = document.getElementById("member-table"); members.replaceChildren();
+  const mhead = members.insertRow(); mhead.append(cell("th", "Person"), cell("th", "Computers"));
+  state.groups.forEach(g => mhead.append(cell("th", g, "tick")));
+  state.people.forEach(p => {
+    const row = members.insertRow();
+    row.append(cell("td", p.login + (p.administrator ? " (administrator)" : "")));
+    const computers = cell("td");
+    if (!p.joined) computers.textContent = "invited, not joined";
+    p.computers.forEach(c => computers.append(cell("span", c.name + (c.relay ? "" : " (no relay key)"), "pill")));
+    row.append(computers);
+    state.groups.forEach(g => { const td = cell("td", undefined, "tick");
+      if (p.joined) td.append(tick(p.groups.includes(g), {kind: "person-group", login: p.login, group: g}, `${p.login} in ${g}`));
+      else td.textContent = "–";
+      row.append(td); });
+  });
+  document.getElementById("invite").textContent = state.invite_command;
+}
+
+(function start() {
+  const first = new URLSearchParams(location.search).get("t");
+  if (first) { sessionStorage.setItem("relay-page", first); history.replaceState(null, "", "/"); }
+  say("Reading the team store and the relay…");
+  load();
+})();
+</script>
+</body>
+</html>

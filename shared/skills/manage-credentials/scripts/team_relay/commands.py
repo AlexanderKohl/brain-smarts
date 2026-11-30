@@ -15,6 +15,7 @@ value. Every command that changes the relay or its document is an administrator'
   relay-serve --credential C                   administrator: serve, once the store copy is deleted
   relay-test --credential C                    administrator: test a credential waiting in pending-test again
   relay-status | relay-log [--person L] [--credential C] [--since DATE]
+  relay-page                                   administrator: the assignment page, on this computer only
   relay-disable | relay-enable (--credential C | --person L)
   relay-delete --credential C                  administrator: remove a credential from the relay"""
 
@@ -33,7 +34,7 @@ from secret_store.errors import SecretStoreError
 
 COMMANDS = ("relay-admit", "relay-connect", "relay-delete", "relay-disable", "relay-enable", "relay-enrol",
             "relay-init", "relay-keygen", "relay-log", "relay-move", "relay-put", "relay-record", "relay-revoke",
-            "relay-serve", "relay-status", "relay-test")
+            "relay-page", "relay-serve", "relay-status", "relay-test")
 CONNECT_WAIT = 300
 
 
@@ -74,6 +75,7 @@ def parser() -> argparse.ArgumentParser:
     revoke.add_argument("--old-field", default="oauth_token_json")
     revoke.add_argument("--group")
     sub.add_parser("relay-status")
+    sub.add_parser("relay-page")
     log = sub.add_parser("relay-log")
     for name in ("--person", "--credential", "--since"):
         log.add_argument(name)
@@ -460,6 +462,9 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
             return relay_serve(args.credential)
         if args.command == "relay-test":
             return relay_test(args.credential)
+        if args.command == "relay-page":
+            from .page import relay_page
+            return relay_page()
         if args.command == "relay-status":
             return relay_status()
         if args.command == "relay-log":

@@ -48,9 +48,12 @@ def state(repository: str, gh: Callable[..., Any] = _gh) -> str:
     return "empty" if _out(result) == "true" else "used"
 
 
-def invite(repository: str, member: str, gh: Callable[..., Any] = _gh) -> None:
-    """Invite member with write permission; nothing changes when they are a collaborator already."""
-    result = gh("api", "-X", "PUT", f"repos/{repository}/collaborators/{member}", "-f", "permission=push")
+def invite(repository: str, member: str, gh: Callable[..., Any] = _gh, permission: str = "push") -> None:
+    """Invite member (write permission, or "pull" for read only, as brain-team-relay's members are);
+    nothing changes when they are a collaborator already."""
+    if permission not in ("push", "pull"):
+        raise GitHubError("a team repository is shared for writing (push) or reading (pull) only")
+    result = gh("api", "-X", "PUT", f"repos/{repository}/collaborators/{member}", "-f", f"permission={permission}")
     if result.returncode != 0:
         raise GitHubError(f"gh could not invite {member} to {repository}: check the GitHub username, and that "
                           "this account administers the repository")
@@ -58,6 +61,19 @@ def invite(repository: str, member: str, gh: Callable[..., Any] = _gh) -> None:
 
 def can_write(repository: str, gh: Callable[..., Any] = _gh) -> bool:
     result = gh("api", f"repos/{repository}", "--jq", ".permissions.push")
+    return result.returncode == 0 and _out(result) == "true"
+
+
+def pending(repository: str, gh: Callable[..., Any] = _gh) -> list[str]:
+    """Logins with an invitation to repository that they have not accepted yet, sorted."""
+    result = gh("api", f"repos/{repository}/invitations", "--jq", ".[].invitee.login")
+    if result.returncode != 0:
+        raise GitHubError(f"gh could not list the invitations to {repository}")
+    return sorted({line.strip() for line in _out(result).splitlines() if line.strip()}, key=str.lower)
+
+
+def can_read(repository: str, gh: Callable[..., Any] = _gh) -> bool:
+    result = gh("api", f"repos/{repository}", "--jq", ".permissions.pull")
     return result.returncode == 0 and _out(result) == "true"
 
 

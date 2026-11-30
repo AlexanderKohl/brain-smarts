@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-11-21T14:31:20+10:00
-updated: 2026-11-29T07:19:07+10:00
+updated: 2026-11-30T16:52:15+10:00
 ---
 
 # Credential paths
@@ -167,6 +167,8 @@ e start or configure the agent. `mc/` is this skill's `scripts/`, `lib/` the ski
 | 56 | `brain_secrets.py share`, `share-accept`, `secret_store/share.py` | a, b, d | a member's own login (design team-credential-relay.md 8.6): read from the sharer's personal store, sealed to every computer the other member has in the team policy, in a share file of the team repository signed by the sharer's computer key; refused for an entry the relay document names, for oneself, for a member with no computer; accepted only when the file verifies against the policy and is addressed to this person, then written into the personal store under its name (or `--as`) and the file removed; prints entry and person names only; cannot be recalled once read | same | OK |
 | 57 | `team_relay/` relay keys, `relay-enrol`, `relay-admit`, `relay-init`, `relay-record` | a, b, d | the computer's relay signing key in the allowlisted keychain under its own service, never replaced silently; an enrolment is a public key signed by the store key; `relay.json` is signed by a relay administrator of the team policy and checked at the relay (`check`) before it is pushed | same | OK |
 | 58 | `team_relay/` `relay-put`, `relay-move`, `relay-test`, `relay-connect`, `relay-revoke`, `relay-serve`, `relay-status`, `relay-log`, `relay-disable`, `relay-enable`, `relay-delete`, `relay-keygen` | a, b, c, d | values typed into the masked window are sealed to the relay's key on this computer; a grant goes from the provider to the relay, never here; the old refresh token is sent once to Google's revocation endpoint and an uncertain answer probed with the old access token while it is unexpired; the relay's private key is sealed to the personal recovery key in its recovery file and sent to Railway's API, never printed; administrator requests are signed with the store key | same | OK |
+| 60 | `setup_store.py --join`, `brain_secrets.py invite`, `team_relay/join.py` | a, b, d | at a join, once enrolled and admitted: the read-only invitation to brain-team-relay accepted and cloned, the computer's relay key made, its enrolment (a public key signed by the store key) left as `requests/<id>.relay.json`; the administrator's invite checks it against the policy, adds it to relay.json and removes the file | same | OK |
+| 61 | `brain_secrets.py relay-page`, `team_relay/page.py`, `team_relay/assign.py` | b, d | 127.0.0.1 only, a random token in a SameSite cookie and a header, the same origin and host on every change; each tick is one signed policy change or relay.json version, checked at the relay; no value is read or shown | same | OK |
 | 59 | `team_relay/client.py` the relay transport, `lib/google-ads-access` relay mode | a | a connector's call signed with the relay key; no provider credential is sent from or received by this computer; while the relay answers credential-not-serving, the store's copy is still used | same | OK |
 
 Tests: rows 56 in `test_secret_store_share.py`; rows 57 to 59 in `test_team_relay.py` and `google-ads-access`'s
@@ -495,7 +497,8 @@ every word starting `relay-` to `team_relay/commands.py`. `team_relay/envelope.p
 | relay-recovery-open | `team_relay/keygen.py` `open_recovery` | primitive | the relay's private key from its recovery file | none yet (relay-restore is not built) |
 | revoke-probe | `team_relay/revoke.py` `http_status` | sink | an old access token sent to Google's token information endpoint | `team_relay/commands.py` `relay_revoke` |
 
-`team_relay/revoke.py` `google_revoke` is a reviewed caller of token-endpoint, `team_relay/keygen.py`
+`team_relay/join.py` `leave_enrolment` and `join_relay` are reviewed callers of relay-keychain-read, and
+`leave_enrolment` of relay-keychain-write. `team_relay/revoke.py` `google_revoke` is a reviewed caller of token-endpoint, `team_relay/keygen.py`
 `seal_recovery` of seal, `open_recovery` of open, and `secret_store/share.py` `share.build` of seal and `accept` of
 open.
 
@@ -503,7 +506,7 @@ open.
 |---|---|---|
 | `share`, `share-accept` (`brain_secrets.py`) | keychain-read, open, hpke-open, seal, hpke-seal; may also package | two members' stores: `test_secret_store_share.py` |
 | `relay-enrol`, `relay-admit` | keychain-read, relay-keychain-read, a pull; may also relay-keychain-write | a relay key made when the computer has none |
-| `relay-init`, `relay-record`, `relay-status`, `relay-test`, `relay-log`, `relay-disable`, `relay-enable`, `relay-delete`, `relay-serve`, `relay-connect` | keychain-read, a pull | signed administrator requests and relay.json; no value |
+| `relay-init`, `relay-page`, `relay-record`, `relay-status`, `relay-test`, `relay-log`, `relay-disable`, `relay-enable`, `relay-delete`, `relay-serve`, `relay-connect` | keychain-read, a pull | signed administrator requests and relay.json; no value |
 | `relay-put` | keychain-read, window, relay-seal, hpke-seal, a pull | typed values sealed before they leave |
 | `relay-move` | keychain-read, open, hpke-open, relay-seal, hpke-seal, a pull | a sign-in only its owner's personal store held, read under the store's refresh lock with the local refresher switched off first, sealed to the relay; the relay's first refresh rotates its refresh token, which leaves the store's copy dead |
 | `relay-revoke` | keychain-read, token-endpoint, a pull; may also revoke-probe | the old refresh token sent once |
@@ -516,6 +519,9 @@ scenarios' world does not have; `test_team_relay.py` runs their logic with a sta
 |---|---|
 | `secret_store/share.py` | a shared login's values and kinds |
 | `team_relay/__init__.py` | none: the package's description |
+| `team_relay/assign.py` | none: names, groups and states; its ticks sign with the store key object |
+| `team_relay/join.py` | this computer's relay key at a team join |
+| `team_relay/page.py` | none: names, groups and states on 127.0.0.1; holds the store key object that signs each tick |
 | `team_relay/client.py` | the signing keys as objects; requests and answers of provider calls, never a provider credential |
 | `team_relay/commands.py` | typed values (relay-put), sealed before they leave; an old sign-in's tokens (relay-revoke) |
 | `team_relay/document.py` | none of its own: public keys, records and signatures, signed with the store key object |
