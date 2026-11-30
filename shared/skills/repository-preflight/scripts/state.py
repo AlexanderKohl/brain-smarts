@@ -24,6 +24,11 @@ An entry is a `### ` heading and what follows it; in a section without such head
 paragraph that opens in bold (`**Checkpoint of ...`) after a blank line, and what follows it; in a
 section with neither, a top-level bullet that opens in bold (`- **24 November: ...`).
 
+An entry moves with `--keep`, `--move` or `--move-matching` only when its facts are filed
+(SMART-RULE-0019): its last non-empty line, a list marker and bold markers removed, reads
+`Facts filed: <paths>` or `Facts filed: none`. When one entry to be moved lacks it, nothing moves,
+nothing is written, each such entry is named, and the exit code is 1. `--section` is not checked.
+
 A section is a `## ` or `### ` heading and everything down to the next heading of its level or
 above. It is named by its heading's text, or by the start of it when no other heading starts so.
 
@@ -91,12 +96,13 @@ class Handover:
         body = text[m.end():end]
         starts = [h.start() for h in re.finditer(r"^### ", body, flags=re.M)]
         if not starts:
-            # a bold opening on the section's first line, or after a blank line
-            starts = [h.start() for h in re.finditer(r"^\*\*", body, flags=re.M)
+            # a bold opening on the section's first line, or after a blank line; a bold facts line
+            # ends the entry before it and never opens one
+            starts = [h.start() for h in re.finditer(r"^\*\*(?!Facts filed:)", body, flags=re.M)
                       if not body[:h.start()].strip() or re.search(r"\n[ \t]*\n\Z", body[:h.start()])]
         if not starts:
-            # a list of checkpoints: top-level bullets that open in bold
-            starts = [h.start() for h in re.finditer(r"^- \*\*", body, flags=re.M)]
+            # a list of checkpoints: top-level bullets that open in bold (a facts line excepted)
+            starts = [h.start() for h in re.finditer(r"^- \*\*(?!Facts filed:)", body, flags=re.M)]
         self.opening = body[:starts[0]] if starts else body
         self.entries = [body[a:b] for a, b in zip(starts, starts[1:] + [len(body)])]
 
@@ -149,6 +155,20 @@ def cut(text: str, spans: list[tuple[int, int, str]]) -> str:
 
 def first_line(entry: str) -> str:
     return entry.strip().splitlines()[0] if entry.strip() else ""
+
+
+FACTS_RULE = ("an entry moves only when its last line is `Facts filed: <paths>` or `Facts filed: none`, written once "
+              "what in it stays true is filed in knowledge (SMART-RULE-0019); nothing was moved or changed")
+
+
+def facts_filed(entry: str) -> bool:
+    """SMART-RULE-0019: the entry's last non-empty line, a list marker and bold markers removed, is
+    `Facts filed:` with something after the colon. The pointer an earlier move left is not the entry's."""
+    lines = [line.strip() for line in entry.splitlines() if line.strip() and line.strip() != POINTER]
+    if not lines:
+        return False
+    last = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", lines[-1]).replace("**", "")
+    return last.startswith("Facts filed:") and bool(last[len("Facts filed:"):].strip())
 
 
 def numbers(spec: str, count: int) -> set[int]:
@@ -228,6 +248,12 @@ def cmd_history(args: argparse.Namespace) -> int:
     if not move:
         print("nothing to move")
         return 0
+    unfiled = [i for i in sorted(move) if not facts_filed(section.entries[i - 1])]
+    if unfiled:  # refused before anything is written
+        for i in unfiled:
+            print(f"entry {i}: {first_line(section.entries[i - 1])[:110]}")
+        print(f"not moved: {FACTS_RULE}")
+        return 1
     when = args.now or now()
     moved = [section.entries[i - 1] for i in sorted(move)]
     section.entries = [e for i, e in enumerate(section.entries, 1) if i not in move]

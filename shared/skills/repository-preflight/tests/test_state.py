@@ -34,18 +34,22 @@ HEADED = FRONT + """## Handover
 ### Thread one, third checkpoint
 
 - newest of thread one
+- Facts filed: none
 
 ### Thread two, only checkpoint
 
 - thread two
+- Facts filed: none
 
 ### Thread one, second checkpoint
 
 - older
+- Facts filed: none
 
 ### Thread one, first checkpoint
 
 - oldest
+- Facts filed: none
 
 ## Handover prompt
 
@@ -59,7 +63,11 @@ BOLD = FRONT + """## Handover
 
 A plain paragraph that belongs to day two.
 
+Facts filed: none
+
 **Checkpoint of day one:** oldest.
+
+Facts filed: none
 """
 NOW = "2026-01-03T10:00:00+10:00"
 
@@ -114,7 +122,7 @@ class StateTest(unittest.TestCase):
         kept = path.read_text(encoding="utf-8")
         history = (tmp_path / state.HISTORY).read_text(encoding="utf-8")
         assert "day three" in kept and "day two" not in kept and "plain paragraph" not in kept
-        assert "**Checkpoint of day two:** older.\n\nA plain paragraph that belongs to day two.\n\n**Checkpoint of day one:**" in history
+        assert "**Checkpoint of day two:** older.\n\nA plain paragraph that belongs to day two.\n\nFacts filed: none\n\n**Checkpoint of day one:**" in history
 
     def test_line_endings_are_kept_and_every_character_is_in_one_of_the_two_files(self):
         tmp_path = Path(self.tmp.name)
@@ -222,7 +230,7 @@ class BulletEntriesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "STATE.md"
             path.write_text(FRONT + "## Handover\n\n- **Day three:** newest\n  - a detail of day three\n- **Day two:** older\n\n"
-                            "  A paragraph of day two.\n\n- **Day one:** oldest\n\n## Handover prompt\n\nRead it.\n",
+                            "  A paragraph of day two.\n- Facts filed: none\n\n- **Day one:** oldest\n- Facts filed: none\n\n## Handover prompt\n\nRead it.\n",
                             encoding="utf-8", newline="\n")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -232,7 +240,7 @@ class BulletEntriesTest(unittest.TestCase):
             history = (Path(tmp) / "STATE-HISTORY.md").read_text(encoding="utf-8")
             self.assertIn("- **Day three:** newest\n  - a detail of day three\n", text)
             self.assertNotIn("Day two", text)
-            self.assertIn("- **Day two:** older\n\n  A paragraph of day two.\n\n- **Day one:** oldest\n", history)
+            self.assertIn("- **Day two:** older\n\n  A paragraph of day two.\n- Facts filed: none\n\n- **Day one:** oldest\n", history)
             self.assertIn("## Handover prompt\n\nRead it.\n", text)
 
 
@@ -370,6 +378,107 @@ class SubjectsTest(unittest.TestCase):
         self.assertIn(state.POINTER, text)
         code, out = self.run_state("history", str(path), "--section", "Handover")
         self.assertEqual(code, 2, out)
+
+
+class FactsFiledTest(unittest.TestCase):
+    """SMART-RULE-0019: a handover entry moves to the history only once its facts are filed, and says where."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.path = self.dir / "STATE.md"
+
+    def state_of(self, *entries: str) -> bytes:
+        text = FRONT + "## Handover\n\n" + "".join(entries) + "## Handover prompt\n\nRead the entry.\n"
+        self.path.write_text(text, encoding="utf-8", newline="\n")
+        return self.path.read_bytes()
+
+    def history(self, *argv: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = state.main(["history", str(self.path), *argv, "--now", NOW])
+        return code, out.getvalue()
+
+    def assert_refused(self, before: bytes, code: int, out: str) -> None:
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.path.read_bytes(), before)  # byte for byte
+        self.assertFalse((self.dir / state.HISTORY).exists())
+        self.assertIn("Facts filed:", out)
+        self.assertIn("SMART-RULE-0019", out)
+
+    def test_an_entry_with_facts_filed_none_moves(self) -> None:
+        self.state_of("### New\n\n- now\n- Facts filed: none\n\n", "### Old\n\n- then\n\nFacts filed: none\n\n")
+        code, out = self.history("--keep", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("### Old\n\n- then\n\nFacts filed: none\n", (self.dir / state.HISTORY).read_text(encoding="utf-8"))
+        self.assertNotIn("### Old", self.path.read_text(encoding="utf-8"))
+
+    def test_a_bold_list_item_naming_paths_moves(self) -> None:
+        self.state_of("### New\n\n- now\n\n",
+                      "### Old\n\n- then\n- **Facts filed:** /memory/projects/example/KNOWLEDGE.md\n\n")
+        code, out = self.history("--move", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("- **Facts filed:** /memory/projects/example/KNOWLEDGE.md",
+                      (self.dir / state.HISTORY).read_text(encoding="utf-8"))
+
+    def test_an_entry_without_the_line_is_refused_and_nothing_changes(self) -> None:
+        before = self.state_of("### New\n\n- now\n\n", "### Old checkpoint\n\n- then\n\n")
+        code, out = self.history("--keep", "1")
+        self.assert_refused(before, code, out)
+        self.assertIn("entry 2: ### Old checkpoint", out)
+
+    def test_one_entry_without_the_line_stops_every_move(self) -> None:
+        before = self.state_of("### New\n\n- now\n\n", "### Filed\n\n- a\n- Facts filed: none\n\n",
+                               "### Not filed\n\n- b\n\n")
+        code, out = self.history("--move", "2-3")
+        self.assert_refused(before, code, out)
+        self.assertIn("entry 3: ### Not filed", out)
+        self.assertNotIn("entry 2:", out)
+
+    def test_a_facts_line_that_is_not_the_last_line_is_refused(self) -> None:
+        before = self.state_of("### New\n\n- now\n\n", "### Old\n\n- Facts filed: none\n- then\n\n")
+        self.assert_refused(before, *self.history("--keep", "1"))
+
+    def test_a_facts_line_with_nothing_after_the_colon_is_refused(self) -> None:
+        for line in ("- Facts filed:", "- **Facts filed:**", "Facts filed:   "):
+            before = self.state_of("### New\n\n- now\n\n", f"### Old\n\n- then\n{line}\n\n")
+            self.assert_refused(before, *self.history("--keep", "1"))
+
+    def test_move_matching_is_checked_too(self) -> None:
+        before = self.state_of("### New\n\n- now\n\n", "### Old checkpoint\n\n- then\n\n")
+        self.assert_refused(before, *self.history("--move-matching", "Old"))
+
+    def test_entries_that_stay_are_not_checked(self) -> None:
+        self.state_of("### New\n\n- now, no facts line yet\n\n", "### Old\n\n- then\n- Facts filed: none\n\n")
+        code, out = self.history("--keep", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("now, no facts line yet", self.path.read_text(encoding="utf-8"))
+
+    def test_the_pointer_a_move_left_is_not_the_entry_s_last_line(self) -> None:
+        self.state_of("### Second\n\n- b\n- Facts filed: none\n\n", "### First\n\n- a\n- Facts filed: none\n\n")
+        self.assertEqual(self.history("--keep", "1")[0], 0)  # the pointer now follows entry 1
+        text = self.path.read_text(encoding="utf-8").replace("## Handover\n\n", "## Handover\n\n### Third\n\n- c\n\n", 1)
+        self.path.write_text(text, encoding="utf-8", newline="\n")
+        code, out = self.history("--keep", "1")
+        self.assertEqual(code, 0, out)
+
+    def test_a_bold_facts_line_does_not_start_an_entry_of_its_own(self) -> None:
+        for body in ("**New:** now\n\n**Facts filed:** none\n\n**Old:** then\n\n**Facts filed:** none\n\n",
+                     "- **New:** now\n- **Facts filed:** none\n- **Old:** then\n- **Facts filed:** none\n\n"):
+            self.state_of(body)
+            self.assertEqual(len(state.Handover(self.path.read_text(encoding="utf-8")).entries), 2, body)
+            code, out = self.history("--keep", "1")
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("Old", self.path.read_text(encoding="utf-8"))
+            (self.dir / state.HISTORY).unlink()
+
+    def test_a_section_still_moves_without_a_facts_line(self) -> None:
+        self.path.write_text(FRONT + "## Earlier snapshots\n\n- then\n\n## Handover\n\n### New\n\n- now\n",
+                             encoding="utf-8", newline="\n")
+        code, out = self.history("--section", "Earlier snapshots")
+        self.assertEqual(code, 0, out)
+        self.assertIn("## Earlier snapshots\n\n- then\n", (self.dir / state.HISTORY).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

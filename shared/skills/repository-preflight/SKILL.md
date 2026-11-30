@@ -22,8 +22,10 @@ script_paths:
   - /shared/skills/repository-preflight/tests/test_ci_status.py
   - /shared/skills/repository-preflight/scripts/checks_b.py
   - /shared/skills/repository-preflight/tests/test_learning_views_check.py
+  - /shared/skills/repository-preflight/scripts/recall.py
+  - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-11-29T08:12:36+10:00
+updated: 2026-11-30T17:28:55+10:00
 owner: brain-owner
 ---
 
@@ -253,9 +255,16 @@ python shared/skills/repository-preflight/scripts/state.py since <STATE.md> [--f
   with neither, a top-level bullet that opens in bold.
 - `history` moves the entries not kept (`--keep`), or those named (`--move`, `--move-matching`), to
   `STATE-HISTORY.md` beside the state file, appended under the time of the move, and leaves one line
-  in the section saying where they went. Nothing is rewritten and nothing is deleted. With
+  in the section saying where they went. Nothing is rewritten and nothing is deleted. An entry moves
+  only once its facts are filed (`SMART-RULE-0019`): its last non-empty line, a list marker and bold
+  markers aside, is `Facts filed: <paths>` or `Facts filed: none`, written after what in it stays
+  true has gone to its knowledge. When an entry to be moved lacks that line, or has nothing after the
+  colon, nothing moves and nothing is written: the command names each such entry by number and
+  heading, says what the line must look like, and exits 1. File the facts, add the line and run it
+  again. A bold facts line never opens an entry of its own, and the pointer line an earlier move left
+  does not count as an entry's last line. Entries already in a history file are never checked. With
   `--section` it moves a whole `## ` or `### ` section that is history, from anywhere in the file;
-  repeat the option for several.
+  repeat the option for several; a section moved so is not checked for a facts line.
 - `subjects` keeps a node's knowledge by subject (CONTRACT §4). The plan names, for each subject, a
   file name, a title, one line saying what the file holds, and the headings of the sections that
   belong to it: `{"subjects": [{"name": "pricing", "title": "Pricing", "holds": "how a quote is
@@ -274,6 +283,37 @@ python shared/skills/repository-preflight/scripts/state.py since <STATE.md> [--f
   with the release note it names: what happened since the last checkpoint is in Git, so a checkpoint
   does not have to tell it again. `--repo` reads another repository, for a node whose work is
   committed elsewhere.
+
+## Searching the whole brain
+
+`scripts/recall.py` is the search `SMART-RULE-0003` names: an agent runs it before telling the owner
+that something cannot be done or is not known, before asking the owner for a fact, and before handing
+the owner a step to do by hand.
+
+```bash
+python shared/skills/repository-preflight/scripts/recall.py <term> [<term> ...] [--any] [--max N] [--root PATH] [--raw]
+```
+
+- **Where it looks:** the brain root – the mechanics, with `/library/` and `/memory/` inside it – and
+  the `brain/` folder of every project repository a pointer node names, listed by the preflight's own
+  `repository_checkouts`. It walks the folders itself and honours no ignore file, so the memory and
+  the library are searched although `.gitignore` hides them from search tools. It reads `.md`, `.txt`,
+  `.json`, `.yaml` and `.yml` files of at most 2,000,000 bytes, history (`STATE-HISTORY.md`) and
+  handover (`HANDOVER-*.md`) files included. It always skips `.git`, `node_modules`, `temp`, `dist`,
+  `build`, `__pycache__`, `boards/` and any folder holding a `CONTRACT.md` of its own (a session copy
+  of the brain), and skips `raw/` folders unless `--raw` is given. An absent memory or library, or a
+  project repository not checked out, is said in one line and the rest is searched.
+- **What is a hit:** a line holding every term, whatever the case; with `--any`, at least one.
+- **Output:** plain text, one block per file: its path from the brain root (a project repository's as
+  `<repository>:brain/...`), then per hit the line number, the nearest Markdown heading above it and
+  an excerpt of at most 240 characters around the first term found. Files come by kind, the most
+  authoritative first – knowledge, skill instructions and notes, rules, `STATE.md`, handover files,
+  state history, logs, tasks, everything else – and inside a kind alphabetically by path. At most 40
+  hits are shown (`--max`). A file too large or that cannot be read is named in a line near the end
+  and never stops the search. The last line gives the hits shown, the hits in all and the files
+  searched, and when more exist, suggests adding a term; with none it reads `no match in N files`.
+- **Exit codes:** 0 with hits, 1 with none, 2 on a usage error (no term, an empty term, `--max`
+  below 1, no brain root). It writes nothing, uses no network and no credential.
 
 ## Cleanup: at every finish, and once a week
 
