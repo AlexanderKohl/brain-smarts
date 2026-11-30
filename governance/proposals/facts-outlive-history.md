@@ -4,14 +4,14 @@ title: Facts outlive the history they were written in
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: implemented
 owner: brain-owner
 created: 2026-11-30T16:35:39+10:00
-updated: 2026-11-30T16:35:39+10:00
+updated: 2026-11-30T18:38:04+10:00
 rule_id: null
-accepted_by: null
-accepted_at: null
-implemented_at: null
+accepted_by: brain-owner
+accepted_at: 2026-11-30T17:14:38+10:00
+implemented_at: 2026-11-30T18:38:04+10:00
 previous_contract_version: 3.9.0
 new_contract_version: 3.9.0
 target_files:
@@ -167,8 +167,8 @@ before and after: the share answered without asking the owner is the measure.
 
 ## Acceptance
 
-Not yet requested.
+Accepted by the owner on 30 November 2026, answering the direct question that named this proposal, after the plain-language summary and the exact wording of both amendments had been shown in the same reply. The owner's record of it is kept in the owner's memory.
 
 ## Implementation record
 
-None.
+Applied by script on 30 November 2026 from the wording in this file: the third bullet of `SMART-RULE-0003` and the three sentences in `SMART-RULE-0019`. The core files and the rule packs were regenerated, `recall.py` and the facts-filed check of `state.py history` were built with their tests in the same piece of work, and the full preflight passed. The contract stays 3.9.0.
