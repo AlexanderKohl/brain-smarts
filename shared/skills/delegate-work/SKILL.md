@@ -10,7 +10,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/delegation.py
   - /shared/skills/delegate-work/scripts/results.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-11-29T08:12:36+10:00
+updated: 2026-11-30T16:45:35+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -404,6 +404,14 @@ handing work over, not only before committing.
 - **Workers cannot see the model name reliably.** Record the host's completion report.
 - **Measure from the host's completion report** unless a transcript logger is in use that
   attributes subagent turns for that host.
+- **Packet text passed through a shell loses dollar figures.** Bash expands `$2` in "$25m", so
+  the worker reads "5m". Pass the objective and facts as a list of arguments from a Python
+  script that calls `delegation.main([...])`, never through a shell command line (as of
+  2026-11-03). Source: STATE-HISTORY.md, entry "Conductor checkpoint of 3 November 2026, 12:56".
+- **Parallel workers share one host scratch folder.** A log or output file named only for its
+  content (`test.log`) is overwritten by the next worker; name it per worker (`W02-test.log`), or
+  keep it in the run folder as the worker brief says (as of 2026-10-27). Source:
+  STATE-HISTORY.md, entry "Checkpoint of 27 October 2026, 08:50".
 
 ## Lessons for the conductor role
 
