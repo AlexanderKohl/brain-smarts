@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-11-29T08:12:36+10:00
+updated: 2026-11-30T17:23:02+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -93,6 +93,7 @@ full index):
 
 - Read and prompt with only the minimum context relevant to the current task; avoid loading unrelated files, restating unchanged context, or repeating information already available elsewhere.
 - Structure nodes, files and skills so related content can be read independently in small, targeted pieces; split large or mixed-purpose files where that measurably improves token efficiency and response time.
+- **Reading less is never knowing less.** Before telling the owner that something cannot be done, that the agent has no access, or that a fact is not known, and before asking the owner for a fact or handing the owner a step to do by hand, the agent searches the brain for it: `python shared/skills/repository-preflight/scripts/recall.py <terms>` searches the memory, the skill library and every node's knowledge, state, history and handover files, in the brain and in the project repositories, in one command. When the search finds the answer, the agent uses it and does not ask; when it finds nothing, the reply says so in a line.
 
 ## SMART-RULE-0009 – Logical checkpoint commits
 
