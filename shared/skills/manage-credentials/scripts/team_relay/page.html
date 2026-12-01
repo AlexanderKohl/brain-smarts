@@ -115,6 +115,8 @@ function render() {
       else if (c.direct.includes(p.login)) td.append(tick(true, {kind: "person-credential", login: p.login, credential: c.name}, `${p.login} may use ${c.name}`));
       else if (c.people.includes(p.login)) { td.textContent = "•"; td.title = "through another group"; }
       else td.append(tick(false, {kind: "person-credential", login: p.login, credential: c.name}, `${p.login} may use ${c.name}`));
+      if (c.per_person && c.people.includes(p.login)) td.append(document.createElement("br"),
+        cell("span", c.connected.includes(p.login) ? "connected" : "not connected", "muted"));
       row.append(td);
     });
   });

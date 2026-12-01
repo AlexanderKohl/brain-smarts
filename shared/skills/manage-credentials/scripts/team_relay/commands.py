@@ -17,7 +17,12 @@ value. Every command that changes the relay or its document is an administrator'
   relay-status | relay-log [--person L] [--credential C] [--since DATE]
   relay-page                                   administrator: the assignment page, on this computer only
   relay-disable | relay-enable (--credential C | --person L)
-  relay-delete --credential C                  administrator: remove a credential from the relay"""
+  relay-delete --credential C                  administrator: remove a credential from the relay
+  relay-account --credential C --person L (--account ADDRESS | --remove)   administrator: the one account a
+                                               person may connect to a per-person credential (design 16, D1)
+  relay-revoke-grant --credential C --person L administrator: end a person's own grant at the provider
+  relay-signin --credential C                  a member: connect your own account (design 16.3)
+  relay-signout --credential C                 a member: disconnect it, revoked at the provider (16.5)"""
 
 from __future__ import annotations
 
@@ -32,9 +37,17 @@ from typing import Any, Callable
 from secret_store import canonical
 from secret_store.errors import SecretStoreError
 
-COMMANDS = ("relay-admit", "relay-connect", "relay-delete", "relay-disable", "relay-enable", "relay-enrol",
-            "relay-init", "relay-keygen", "relay-log", "relay-move", "relay-put", "relay-record", "relay-revoke",
-            "relay-page", "relay-serve", "relay-status", "relay-test")
+COMMANDS = ("relay-account", "relay-admit", "relay-connect", "relay-delete", "relay-disable", "relay-enable",
+            "relay-enrol", "relay-init", "relay-keygen", "relay-log", "relay-move", "relay-put", "relay-record",
+            "relay-revoke", "relay-revoke-grant", "relay-page", "relay-serve", "relay-signin", "relay-signout",
+            "relay-status", "relay-test")
+SIGNIN_WAIT = 300
+# What a member is told before their first sign-in (design 16.9, D5); they type yes to go on.
+DISCLOSURE = ("Your own account will be connected to the team credential relay. The relay keeps your sign-in, "
+              "not your computer, and uses it only for your own brain's calls. Whoever runs the relay (its "
+              "administrator, with the relay's server and database) could read the mail, calendar and files "
+              "this sign-in reaches. You can disconnect at any time with relay-signout, or by removing the "
+              "app in your account's security settings.")
 CONNECT_WAIT = 300
 
 
@@ -76,6 +89,19 @@ def parser() -> argparse.ArgumentParser:
     revoke.add_argument("--group")
     sub.add_parser("relay-status")
     sub.add_parser("relay-page")
+    account = sub.add_parser("relay-account")
+    account.add_argument("--credential", required=True)
+    account.add_argument("--person", required=True)
+    which = account.add_mutually_exclusive_group(required=True)
+    which.add_argument("--account")
+    which.add_argument("--remove", action="store_true")
+    revoke_grant = sub.add_parser("relay-revoke-grant")
+    revoke_grant.add_argument("--credential", required=True)
+    revoke_grant.add_argument("--person", required=True)
+    signin = sub.add_parser("relay-signin")
+    signin.add_argument("--credential", required=True)
+    signin.add_argument("--yes", action="store_true", help="the notice was read; do not ask")
+    sub.add_parser("relay-signout").add_argument("--credential", required=True)
     log = sub.add_parser("relay-log")
     for name in ("--person", "--credential", "--since"):
         log.add_argument(name)
@@ -179,8 +205,11 @@ def relay_record(credential: str, file: str | None, remove: bool) -> int:
     def change(doc: dict) -> None:
         if remove:
             doc["credentials"].pop(credential, None)
-        else:
-            doc["credentials"][credential] = record
+            return
+        old = doc["credentials"].get(credential) or {}
+        if record.get("per_person") and "accounts" not in record and "accounts" in old:
+            record["accounts"] = old["accounts"]  # a record file holds no person's account (relay-account does)
+        doc["credentials"][credential] = record
     client = _admin_client()
     commit = _change_document(_check_with(client), change,
                               f"{'Remove' if remove else 'Set'} the relay record of {credential}")
@@ -395,6 +424,11 @@ def relay_status() -> int:
     waiting = sorted(set(status["records"]) - {c["name"] for c in status["credentials"]})
     if waiting:
         print("Records with no credential at the relay yet: " + ", ".join(waiting))
+    for g in status.get("grants", []):
+        flags = [f for f, on in (("ended", g["ended"]), ("uncertain refresh", g["uncertain"]),
+                                 ("not in the team since " + str(g["missing_since"]), g["missing_since"])) if on]
+        print(f"{g['credential']} for {g['person']} ({g['account']}): {g['state']}"
+              + (f" ({', '.join(flags)})" if flags else ""))
     for kind, name in status["switches"]:
         print(f"Switched off: {kind} {name}")
     return 0
@@ -416,6 +450,85 @@ def relay_switch(on: bool, credential: str | None, person: str | None) -> int:
     _admin_client().admin("enable" if on else "disable", {"kind": kind, "name": name})
     print(f"{kind} {name} is switched {'on' if on else 'off'} at the relay.")
     return 0
+
+
+def relay_account(credential: str, person: str, account: str | None) -> int:
+    """Name, or with None remove, the one account person may connect to a per-person credential (16.2,
+    D1); the relay refuses any other account at its callback."""
+    def change(doc: dict) -> None:
+        record = doc["credentials"].get(credential)
+        if record is None or not record.get("per_person"):
+            raise SecretStoreError(f"relay.json has no per-person record {credential}")
+        accounts = dict(record.get("accounts") or {})
+        if account is None:
+            accounts.pop(person, None)
+        else:
+            accounts[person] = account
+        record["accounts"] = dict(sorted(accounts.items()))
+    client = _admin_client()
+    commit = _change_document(_check_with(client), change, f"Account of {person} for {credential}")
+    print(f"{person}'s account for {credential} is {'removed' if account is None else 'set'} "
+          f"(commit {commit[:12]}).")
+    return 0
+
+
+def relay_revoke_grant(credential: str, person: str, confirm: Callable[[str], str] | None = None) -> int:
+    if (confirm or input)(f"Type {person} to end {person}'s own sign-in to {credential}: ").strip() != person:
+        print("Nothing was changed.")
+        return 1
+    result = _admin_client().admin("revoke-grant", {"credential": credential, "person": person})
+    return _said_revoked(result["revoked"], f"{person}'s sign-in to {credential}")
+
+
+def _said_revoked(outcome: str, what: str) -> int:
+    print({"done": f"{what} is revoked at the provider and removed from the relay.",
+           "not-sent": f"The provider could not be reached; nothing changed. Run the command again.",
+           "refused": f"The provider refused the revocation; nothing changed.",
+           "uncertain": f"The provider's answer was lost: {what} is switched off at the relay, but may still be "
+                        "valid at the provider. Remove the app in the account's security settings, or run the "
+                        "command again."}.get(outcome, f"Revocation: {outcome}."))
+    return 0 if outcome == "done" else 1
+
+
+def _member_client():
+    from .client import for_this_computer
+    client, _context = for_this_computer()
+    return client
+
+
+def relay_signin(credential: str, agreed: bool, opener: Callable[[str], Any] = webbrowser.open,
+                 confirm: Callable[[str], str] | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
+    """Connect this person's own account (16.3). The one-time address is opened in the browser and never
+    logged; it is printed once, to this terminal only, when no browser opens."""
+    client = _member_client()
+    before = client.signin_status(credential)
+    if not agreed:
+        print(DISCLOSURE)
+        if (confirm or input)("Type yes to go on: ").strip().lower() != "yes":
+            print("Nothing was changed.")
+            return 1
+    start = client.signin(credential)
+    print(f"Sign in with {before.get('account') or 'the account assigned to you'}.")
+    if opener(start["start"]):
+        print("The sign-in is open in your browser.")
+    else:
+        print("Open this address in your browser within five minutes; it works once: " + start["start"])
+    waited = 0
+    while waited < SIGNIN_WAIT:
+        sleep(5)
+        waited += 5
+        now = client.signin_status(credential)
+        if now.get("state") == "serving" and now.get("revision") != before.get("revision"):
+            print(f"Connected: your brain now uses {now.get('account')} through the relay for {credential}.")
+            return 0
+    print("No finished sign-in was seen in five minutes. If the page said the account was not the one assigned "
+          "to you, ask an administrator; otherwise run relay-signin again.")
+    return 1
+
+
+def relay_signout(credential: str) -> int:
+    result = _member_client().signout(credential)
+    return _said_revoked(result["revoked"], f"your sign-in to {credential}")
 
 
 def relay_delete(credential: str, confirm: Callable[[str], str] | None = None) -> int:
@@ -466,6 +579,14 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
             return relay_switch(args.command == "relay-enable", args.credential, args.person)
         if args.command == "relay-delete":
             return relay_delete(args.credential, confirm)
+        if args.command == "relay-account":
+            return relay_account(args.credential, args.person, None if args.remove else args.account)
+        if args.command == "relay-revoke-grant":
+            return relay_revoke_grant(args.credential, args.person, confirm)
+        if args.command == "relay-signin":
+            return relay_signin(args.credential, args.yes, confirm=confirm)
+        if args.command == "relay-signout":
+            return relay_signout(args.credential)
     except (SecretStoreError, OSError, ValueError) as error:
         print(f"Team credential relay: {error}", file=sys.stderr)
         return 1

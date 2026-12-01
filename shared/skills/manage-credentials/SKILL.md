@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.5.3
+  version: 0.6.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-11-30T20:03:16+10:00
+  updated: 2026-12-01T16:11:11+10:00
 ---
 
 # Credential Management
@@ -686,6 +686,16 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
 - `relay-status`, `relay-log`, `relay-disable`/`relay-enable` (`--credential` or `--person`, at once)
   and `relay-delete` are the administrator's tools; `relay-keygen` makes the relay's own key, writes its
   recovery file sealed to the personal recovery key and sets it in Railway.
+- A per-person credential (Google Workspace) shares one client, and each member connects their own
+  account, used for their own brain's calls only. The administrator enters the client with `relay-put`,
+  gives the record's group as usual, and names the one account each person may connect with
+  `relay-account --credential C --person L --account ADDRESS`. The member then runs
+  `relay-signin --credential C`: after the notice of what the relay's operator could read (typed yes),
+  the browser opens a one-time address, the member signs in, and the relay refuses any other account
+  than the one named. `relay-signout --credential C` revokes the member's own grant at the provider;
+  `relay-revoke-grant --credential C --person L` is the administrator's; `relay-disable --person L` also
+  stops a sign-in. A person removed from the team policy loses their grants at the relay a day later.
+  The page shows who has connected.
 
 A connector in relay mode (`google-ads-access` first) passes the method, URL, headers, body and a token
 selector to `team_relay/client.py`; the relay adds the credential and filters the answer. When the relay

@@ -23,6 +23,8 @@ def state(store: Any, doc: dict, relay_status: dict | None, invited: list[str]) 
     groups = policy["groups"]
     admins = set(policy["administrators"])
     states = {c["name"]: c for c in (relay_status or {}).get("credentials", [])}
+    serving = {(g["credential"], g["person"]) for g in (relay_status or {}).get("grants", [])
+               if g["state"] == "serving" and not g["ended"] and not g["uncertain"]}
     credentials = []
     for name in sorted(doc.get("credentials", {}), key=str.lower):
         record = doc["credentials"][name]
@@ -35,7 +37,10 @@ def state(store: Any, doc: dict, relay_status: dict | None, invited: list[str]) 
                             "ended": bool(row and row["ended"]),
                             "uncertain": bool(row and row["uncertain"] and not row["ended"]),
                             "people": people,
-                            "direct": sorted(groups.get(name, []), key=fold)})
+                            "direct": sorted(groups.get(name, []), key=fold),
+                            # design 16: each person connects their own account; who has, by login
+                            "per_person": bool(record.get("per_person")),
+                            "connected": sorted((p for p in people if (name, p) in serving), key=fold)})
     relay_computers = doc.get("computers", {})
     people = []
     for person in sorted(policy["people"], key=fold):

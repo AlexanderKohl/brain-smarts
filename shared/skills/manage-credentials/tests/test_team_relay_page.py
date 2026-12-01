@@ -42,6 +42,18 @@ class State(unittest.TestCase):
                          [("alice", True), ("bob", True), ("carol", False)])
         self.assertTrue(data["people"][1]["computers"][0]["relay"])
 
+    def test_who_has_connected_their_own_account(self):
+        store = team_store({"mail": ["alice", "bob"]})
+        relay = {"computers": {}, "credentials": {"google-workspace": {"provider": "google-workspace",
+                                                                       "groups": ["mail"], "per_person": True}}}
+        status = {"credentials": [{"name": "google-workspace", "state": "serving", "ended": False, "uncertain": False}],
+                  "grants": [{"credential": "google-workspace", "person": "bob", "state": "serving", "ended": False,
+                              "uncertain": False},
+                             {"credential": "google-workspace", "person": "alice", "state": "serving", "ended": True,
+                              "uncertain": False}]}
+        row = assign.state(store, relay, status, [])["credentials"][0]
+        self.assertEqual((row["per_person"], row["connected"]), (True, ["bob"]))  # an ended grant is not connected
+
 
 class Ticks(unittest.TestCase):
     def setUp(self):

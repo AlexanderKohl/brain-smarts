@@ -186,14 +186,19 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("team_relay/commands.py", "relay_serve"), ("team_relay/commands.py", "relay_status"),
         ("team_relay/commands.py", "relay_switch"), ("team_relay/commands.py", "relay_test"),
         ("team_relay/join.py", "admit_waiting"), ("team_relay/join.py", "join_relay"), ("team_relay/page.py", "serve"),
-        ("team_relay/keygen.py", "relay_keygen")}),
+        ("team_relay/keygen.py", "relay_keygen"),
+        # per-person grants (design 16): outcomes and names; relay_signin prints its one-time sign-in address
+        # once, to the member's own terminal, only when no browser opens
+        ("team_relay/commands.py", "_said_revoked"), ("team_relay/commands.py", "relay_account"),
+        ("team_relay/commands.py", "relay_revoke_grant"), ("team_relay/commands.py", "relay_signin")}),
     # input(): a typed confirmation (an entry name, a write id), never a value; setup_store.py takes the
     # pasted team fingerprint, which is public
     "input": frozenset({("brain_secrets.py", "_delete"), ("brain_secrets.py", "_unfinished"), ("vault_credentials.py", "main"),
                         ("setup_store.py", "Setup.__init__"),
                         # a credential's name typed again before a revocation or a removal at the relay
                         ("team_relay/commands.py", "relay_delete"), ("team_relay/commands.py", "relay_move"),
-                        ("team_relay/commands.py", "relay_revoke")}),
+                        ("team_relay/commands.py", "relay_revoke"), ("team_relay/commands.py", "relay_revoke_grant"),
+                        ("team_relay/commands.py", "relay_signin")}),  # a login typed again; yes to the notice
     # sys.stdin.read: a value piped in (vault_credentials.py put --stdin)
     "stdin-read": frozenset({("vault_credentials.py", "_secret_value")}),
     # os.environ[...] =, del, update, pop, setdefault, clear, os.putenv, os.unsetenv
@@ -608,6 +613,9 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
     # the team credential relay's commands (team_relay/commands.py): every one talks to the deployed relay or
     # pushes brain-team-relay, which no scenario has; the stand-in tests are in tests/test_team_relay.py
     "team_relay/commands.py": {
+        "relay-account": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for "
+                          "brain-team-relay; tests/test_team_relay_grants.py drives its logic; names the one account a "
+                          "person may connect (design 16, D1), checked at the relay and pushed; no value"),
         "relay-admit": (("keychain-read", "relay-keychain-read") + _PULL, ("relay-keychain-write",), None,
                         "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; reads an enrolment or this computer's relay key, signs relay.json and pushes it"),
         "relay-connect": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; opens the browser at a one-time address; "
@@ -632,6 +640,15 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
         "relay-revoke": (("keychain-read", "token-endpoint") + _PULL, ("revoke-probe",), None,
                          "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; the old refresh token sent once to Google's revocation endpoint; an uncertain "
                          "answer is probed with the old access token while it is unexpired"),
+        "relay-revoke-grant": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay; a signed "
+                               "administrator request: the relay sends the person's refresh token to the provider's "
+                               "revocation endpoint; no value reaches this computer; tests/test_team_relay_grants.py"),
+        "relay-signin": (("relay-keychain-read",) + _PULL, _NONE, None, "needs the deployed relay; a member's request "
+                         "signed with the relay key; the browser opens a one-time address and the grant goes from the "
+                         "provider to the relay, never to this computer; tests/test_team_relay_grants.py"),
+        "relay-signout": (("relay-keychain-read",) + _PULL, _NONE, None, "needs the deployed relay; a member's request "
+                          "signed with the relay key; the relay revokes the member's own grant; no value here; "
+                          "tests/test_team_relay_grants.py"),
         "relay-serve": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; a signed administrator request, no value"),
         "relay-status": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; names, states and flags, never a value"),
         "relay-page": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay and brain-team-relay; "

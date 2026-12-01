@@ -111,6 +111,24 @@ class RelayClient:
                                      self.relay_key)
         return list(answer.get("locations") or [])
 
+    def _member(self, path: str, credential: str) -> dict:
+        """A member's own request about their own grant of a per-person credential (design 16.3, 16.5):
+        signed with the relay key, naming no person, so it can only ever be about this computer's."""
+        if self.relay_key is None:
+            raise SecretStoreError("this computer has no relay key; run brain_secrets.py relay-enrol")
+        _status, answer = self._post(path, {"credential": credential, **self._stamp()}, self.relay_key)
+        return answer
+
+    def signin(self, credential: str) -> dict:
+        """A one-time sign-in address at the relay, bound to this computer's person, valid five minutes."""
+        return self._member("/v1/signin", credential)
+
+    def signin_status(self, credential: str) -> dict:
+        return self._member("/v1/signin/status", credential)
+
+    def signout(self, credential: str) -> dict:
+        return self._member("/v1/signout", credential)
+
     def admin(self, action: str, args: dict | None = None) -> dict:
         if self.store_key is None:
             raise SecretStoreError("administrator requests are signed with this computer's store key")
