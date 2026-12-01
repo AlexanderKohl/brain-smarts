@@ -9,7 +9,7 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.5.2
+  version: 0.5.3
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
   updated: 2026-11-30T20:03:16+10:00
@@ -669,7 +669,9 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
 - Joining is one command for a new member: `setup_store.py --join` (from the invitation message), once
   the computer is enrolled and admitted, also accepts the read-only invitation to `brain-team-relay`,
   clones it, makes the relay key and leaves its enrolment in the team repository; the administrator's
-  `invite` adds it to relay.json and sends that read-only invitation itself.
+  `invite` adds it to relay.json and sends that invitation itself: read only where the repository belongs
+  to an organisation, write where it belongs to a person (GitHub allows nothing else there; the relay
+  still takes only relay.json commits an administrator signed).
 - `relay-page` serves the assignment page on 127.0.0.1 on an administrator's computer: every relayed
   credential with its state and who may use it, every person and group, and the people invited who
   have not joined. A tick gives a person a credential (through the credential's own group), a group a

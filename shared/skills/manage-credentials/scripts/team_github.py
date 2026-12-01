@@ -48,15 +48,29 @@ def state(repository: str, gh: Callable[..., Any] = _gh) -> str:
     return "empty" if _out(result) == "true" else "used"
 
 
+def _error(result: Any) -> str:
+    raw = result.stderr if getattr(result, "stderr", None) else b""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    return " ".join(text.split())[:300]
+
+
 def invite(repository: str, member: str, gh: Callable[..., Any] = _gh, permission: str = "push") -> None:
     """Invite member (write permission, or "pull" for read only, as brain-team-relay's members are);
-    nothing changes when they are a collaborator already."""
+    nothing changes when they are a collaborator already. A repository on a person's account cannot
+    give read only (GitHub answers 422), so there "pull" becomes write: the relay still takes only
+    relay.json commits an administrator signed."""
     if permission not in ("push", "pull"):
         raise GitHubError("a team repository is shared for writing (push) or reading (pull) only")
+    if permission == "pull":
+        owner = gh("api", f"repos/{repository}", "--jq", ".owner.type")
+        if owner.returncode == 0 and _out(owner) == "User":
+            permission = "push"
     result = gh("api", "-X", "PUT", f"repos/{repository}/collaborators/{member}", "-f", f"permission={permission}")
     if result.returncode != 0:
-        raise GitHubError(f"gh could not invite {member} to {repository}: check the GitHub username, and that "
-                          "this account administers the repository")
+        detail = _error(result)
+        raise GitHubError(f"gh could not invite {member} to {repository}"
+                          + (f": GitHub said: {detail}" if detail else
+                             ": check the GitHub username, and that this account administers the repository"))
 
 
 def can_write(repository: str, gh: Callable[..., Any] = _gh) -> bool:
