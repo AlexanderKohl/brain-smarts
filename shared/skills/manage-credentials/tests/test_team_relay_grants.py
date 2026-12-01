@@ -109,7 +109,7 @@ class SignIn(unittest.TestCase):
 class Revocation(unittest.TestCase):
     def test_each_outcome_is_said(self):
         for outcome, code, words in (("done", 0, "revoked at the provider"), ("not-sent", 1, "could not be reached"),
-                                     ("refused", 1, "refused the revocation"), ("uncertain", 1, "Remove the app")):
+                                     ("refused", 1, "switched off at the relay"), ("uncertain", 1, "Remove the app")):
             with mock.patch.object(commands, "_member_client", return_value=FakeMember([{}], revoked=outcome)):
                 self.assertEqual(run(commands.relay_signout, "google-workspace")[0], code)
                 self.assertIn(words, run(commands.relay_signout, "google-workspace")[1])

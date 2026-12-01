@@ -494,7 +494,9 @@ def relay_revoke_grant(credential: str, person: str, confirm: Callable[[str], st
 def _said_revoked(outcome: str, what: str) -> int:
     print({"done": f"{what} is revoked at the provider and removed from the relay.",
            "not-sent": f"The provider could not be reached; nothing changed. Run the command again.",
-           "refused": f"The provider refused the revocation; nothing changed.",
+           "refused": f"The provider refused the revocation: {what} is switched off at the relay, but may still be "
+                      "valid at the provider. Remove the app in the account's security settings, or run the "
+                      "command again.",
            "uncertain": f"The provider's answer was lost: {what} is switched off at the relay, but may still be "
                         "valid at the provider. Remove the app in the account's security settings, or run the "
                         "command again."}.get(outcome, f"Revocation: {outcome}."))
