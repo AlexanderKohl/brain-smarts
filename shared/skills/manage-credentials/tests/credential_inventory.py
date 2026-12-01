@@ -111,7 +111,8 @@ EXTERNAL_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
     ("socket", "secret_store/store_ops.py"): ("gethostname",),
     ("socket", "token_relay_store.py"): ("gethostname",),
     ("ssl", "token_endpoint.py"): ("create_default_context",),
-    ("subprocess", "child_process.py"): ("CREATE_NO_WINDOW", "DEVNULL", "Popen", "STDOUT", "run"),
+    ("subprocess", "child_process.py"): ("CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "DETACHED_PROCESS", "DEVNULL",
+                                         "Popen", "STDOUT", "run"),
     ("subprocess", "secret_store/repo.py"): ("CompletedProcess", "PIPE"),
     ("subprocess", "secret_store/store.py"): (),  # annotations only: its git and gh go through child_process.py
     ("subprocess", "secret_store/team.py"): (),  # annotations only: its git and gh go through child_process.py
@@ -147,8 +148,9 @@ EXTERNAL_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
 # Why a no-credential module may hold a data-carrying import: one line per row above whose module
 # is in NO_CREDENTIAL. The test requires a line for each.
 NO_CREDENTIAL_EXTERNAL: dict[tuple[str, str], str] = {
-    ("subprocess", "child_process.py"): "starts git and gh with CREATE_NO_WINDOW; their arguments and input pass "
-                                        "through unread: names, paths and sealed bytes",
+    ("subprocess", "child_process.py"): "starts git and gh with CREATE_NO_WINDOW, and the tray restarting itself "
+                                        "detached; their arguments and input pass through unread: names, paths and "
+                                        "sealed bytes",
     (_EXC, "secret_store/policy.py"): "InvalidSignature: a signature check, no key material",
     (_EXC, "secret_store/signing.py"): "InvalidSignature: a signature check",
     (_ED, "secret_store/checkpoint.py"): "key types for annotations; the signing key object is used, never its bytes",
@@ -516,6 +518,8 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
                             "probe",
 }
 NO_CREDENTIAL: dict[str, str] = {  # module -> why none does
+    "agent_update.py": "skill versions and file hashes; the tray's self-check and restart through child_process.py, "
+                       "with arguments only; the agent's in-flight count and begun refreshes looked at, never read",
     "child_process.py": "starts git and gh without a console window; reads nothing that passes through",
     "migration_lock.py": "a lock file with a process id, a time and a command name",
     "secret_store/__init__.py": "re-exports the error class",

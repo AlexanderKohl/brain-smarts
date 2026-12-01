@@ -15,6 +15,7 @@ from multiprocessing.connection import Client, Listener
 from pathlib import Path
 from typing import Any
 
+import agent_update
 import portable_vault
 from portable_vault import CredentialError, PortableVault, default_vault_path, refuse_migrated
 from vault_agent_runtime import (
@@ -295,11 +296,11 @@ class VaultAgent:
                 raise CredentialError(f"Unsupported broker operation: {operation}")
             return {"ok": True, "id": request_id, "result": result}
         except CredentialError as exc:
-            message = str(exc)
-            code = "locked" if "locked" in message.lower() else "error"
+            code = "locked" if "locked" in str(exc).lower() else "error"
+            message = agent_update.hint(str(exc), self._store is not None)
             return {"ok": False, "id": request_id, "error": message, "code": code}
         except SecretStoreError as exc:
-            return {"ok": False, "id": request_id, "error": str(exc), "code": "error"}
+            return {"ok": False, "id": request_id, "error": agent_update.hint(str(exc), self._store is not None), "code": "error"}
 
     def _refuse_when_stale(self, operation: Any) -> None:
         """Round-9 plan, row M2: a vault-backed agent checks the store switch on every credential

@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.5.3
+  version: 0.6.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-11-30T20:03:16+10:00
+  updated: 2026-12-01T15:17:39+10:00
 ---
 
 # Credential Management
@@ -206,6 +206,31 @@ pythonw shared\skills\manage-credentials\scripts\vault_tray.py
 Tray menu: Unlock… / Lock / Status… / Quit. After reboot/login the Startup shortcut (and the logon task, when one could be registered) starts the tray app automatically.
 
 A start that finds the agent's lock busy retries for 10 seconds before it concludes another agent is running. When a healthy agent already answers, the second tray ends quietly with no dialog. Every other start failure is shown with its real cause. The tray has no console, so each start, quiet exit and failure is also written to `%USERPROFILE%\.portable-ai-brain\vault-agent\tray.log` (never secret material; the file is cut back once it passes 64 KiB). When the icon is missing after login, read that file first.
+
+**A newer skill on disk (from 0.6.0).** The tray runs for days, so the rules it loaded at start can fall
+behind the skill on disk: a store commit a newer version allows (a new request file, a new record) is
+refused by the running agent while a fresh process accepts it. The tray looks at `metadata.version`
+every minute (`scripts/agent_update.py`). It acts on a newer version only once it has been seen on two
+looks in a row and `VERSION-LEDGER.json` records it with the fingerprint of the files as they are, so
+a checkout still being written is never started. It then runs `vault_tray.py --self-check` in a child
+process (every module imports, those the store loads only when used included, and the agent is built
+as a start builds it; no keychain, repository, lock, pipe or credential is opened), and:
+
+- with the secrets store on, the agent holds no passphrase, so the tray restarts itself on the new
+  code, with the arguments it was started with, but only while the agent is idle: no request in
+  flight and no sign-in refresh between its begin and its end (a restart there would leave that
+  sign-in uncertain). Busy, it waits for a later look. The agent is fenced in the same step as the
+  look, then shut down, then the new tray starts; nothing is asked of the owner;
+- with the vault (store off), a restart would drop the unlock, so it only shows a tray message once:
+  quit the tray, start it again and unlock it;
+- when the self-check fails, the running agent stays as it is, the message and `tray.log` name why,
+  and the same files are not tried again; a change to them is.
+
+Until then, a refusal from an agent behind the skill on disk says so: it names both versions and what
+will really happen (a restart only where a tray that restarts itself runs and the new version
+starts). `vault_agent.py serve` on macOS and Linux has no tray and does not restart itself: restart
+it. A computer whose own checkout is behind (another person's newer version wrote the commit) is not
+helped by this: bring that brain up to date (`sync.py`), and its tray follows within a few minutes.
 
 ### On macOS and Linux
 
