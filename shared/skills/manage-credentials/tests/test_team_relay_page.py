@@ -44,15 +44,18 @@ class State(unittest.TestCase):
 
     def test_who_has_connected_their_own_account(self):
         store = team_store({"mail": ["alice", "bob"]})
-        relay = {"computers": {}, "credentials": {"google-workspace": {"provider": "google-workspace",
-                                                                       "groups": ["mail"], "per_person": True}}}
+        accounts = {"alice": "alice@example.com", "bob": "bob@example.com"}
+        relay = {"computers": {}, "credentials": {"google-workspace": {
+            "provider": "google-workspace", "groups": ["mail"], "per_person": True, "accounts": accounts}}}
         status = {"credentials": [{"name": "google-workspace", "state": "serving", "ended": False, "uncertain": False}],
                   "grants": [{"credential": "google-workspace", "person": "bob", "state": "serving", "ended": False,
-                              "uncertain": False},
+                              "uncertain": False, "account": "Bob@example.com"},
                              {"credential": "google-workspace", "person": "alice", "state": "serving", "ended": True,
-                              "uncertain": False}]}
+                              "uncertain": False, "account": "alice@example.com"}]}
         row = assign.state(store, relay, status, [])["credentials"][0]
         self.assertEqual((row["per_person"], row["connected"]), (True, ["bob"]))  # an ended grant is not connected
+        accounts["bob"] = "bob.new@example.com"  # a grant made for an account no longer assigned is not either
+        self.assertEqual(assign.state(store, relay, status, [])["credentials"][0]["connected"], [])
 
 
 class Ticks(unittest.TestCase):

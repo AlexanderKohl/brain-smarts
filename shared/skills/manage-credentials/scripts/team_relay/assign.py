@@ -23,8 +23,13 @@ def state(store: Any, doc: dict, relay_status: dict | None, invited: list[str]) 
     groups = policy["groups"]
     admins = set(policy["administrators"])
     states = {c["name"]: c for c in (relay_status or {}).get("credentials", [])}
+    def assigned(grant: dict) -> str:
+        record = doc.get("credentials", {}).get(grant["credential"]) or {}
+        return str((record.get("accounts") or {}).get(grant["person"]) or "").lower()
+    # connected: serving, and made for the account the relay document assigns that person now (16.12)
     serving = {(g["credential"], g["person"]) for g in (relay_status or {}).get("grants", [])
-               if g["state"] == "serving" and not g["ended"] and not g["uncertain"]}
+               if g["state"] == "serving" and not g["ended"] and not g["uncertain"]
+               and assigned(g) and assigned(g) == str(g.get("account") or "").lower()}
     credentials = []
     for name in sorted(doc.get("credentials", {}), key=str.lower):
         record = doc["credentials"][name]

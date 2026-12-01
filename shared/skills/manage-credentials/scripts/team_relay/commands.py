@@ -454,7 +454,15 @@ def relay_switch(on: bool, credential: str | None, person: str | None) -> int:
 
 def relay_account(credential: str, person: str, account: str | None) -> int:
     """Name, or with None remove, the one account person may connect to a per-person credential (16.2,
-    D1); the relay refuses any other account at its callback."""
+    D1); the relay refuses any other account at its callback. The checks the relay's record parser makes
+    run here first, so a document the relay would refuse is never pushed."""
+    import re
+    from secret_store.policy import NAME
+    if not NAME.fullmatch(person):
+        raise SecretStoreError(f"{person!r} is not a login the team policy can hold")
+    if account is not None and not re.fullmatch(r"[A-Za-z0-9._%+-]{1,128}@[A-Za-z0-9.-]{1,126}\.[A-Za-z]{2,24}", account):
+        raise SecretStoreError(f"{account!r} is not an e-mail address")
+
     def change(doc: dict) -> None:
         record = doc["credentials"].get(credential)
         if record is None or not record.get("per_person"):
@@ -463,6 +471,9 @@ def relay_account(credential: str, person: str, account: str | None) -> int:
         if account is None:
             accounts.pop(person, None)
         else:
+            taken = [p for p, a in accounts.items() if p != person and a.lower() == account.lower()]
+            if taken:
+                raise SecretStoreError(f"{account} is already {taken[0]}'s account; each person needs their own")
             accounts[person] = account
         record["accounts"] = dict(sorted(accounts.items()))
     client = _admin_client()

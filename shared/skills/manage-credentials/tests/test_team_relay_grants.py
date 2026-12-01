@@ -145,6 +145,13 @@ class Accounts(unittest.TestCase):
         run(commands.relay_account, "google-workspace", "bob", None)
         self.assertEqual(self.doc["credentials"]["google-workspace"]["accounts"], {"carol": "carol@example.com"})
 
+    def test_what_the_relay_would_refuse_is_never_signed(self):
+        for person, account in (("bob/x", "bob@example.com"), ("carol", "not-an-address"),
+                                ("carol", "BOB@example.com")):  # bob's address, in other case
+            with self.assertRaises(SecretStoreError):
+                commands.relay_account("google-workspace", person, account)
+        self.assertEqual(self.doc["credentials"]["google-workspace"]["accounts"], {"bob": "bob@example.com"})
+
     def test_only_a_per_person_record_takes_accounts(self):
         with self.assertRaises(SecretStoreError):
             commands.relay_account("google-ads", "bob", "bob@example.com")
