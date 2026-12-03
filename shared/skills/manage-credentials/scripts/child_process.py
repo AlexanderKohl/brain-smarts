@@ -28,3 +28,14 @@ def run(command: Any, **options: Any) -> subprocess.CompletedProcess:
 def popen(command: Any, **options: Any) -> subprocess.Popen:
     """subprocess.Popen, with NO_WINDOW added to creationflags."""
     return subprocess.Popen(command, **_flags(options))
+
+
+def popen_detached(command: Any, **options: Any) -> subprocess.Popen:
+    """A child that outlives this process (the tray restarting itself, agent_update.py): its own
+    process group, no console, standard streams closed. The caller keeps the returned object."""
+    streams = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+               "close_fds": True}
+    if sys.platform == "win32":
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        return subprocess.Popen(command, creationflags=flags, **streams, **options)
+    return subprocess.Popen(command, start_new_session=True, **streams, **options)

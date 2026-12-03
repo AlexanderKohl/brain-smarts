@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import sys
 import threading
 import time
 from ctypes import wintypes
 from typing import Any
 
+import agent_update
 from portable_vault import CredentialError, default_vault_path
 from secret_store.errors import SecretStoreError
 from vault_agent import AgentAlreadyRunning, VaultAgent, build_agent
-from vault_agent_runtime import NotPrivate, log_tray, prepare_runtime_dir
+from vault_agent_runtime import NotPrivate, ipc_address, log_tray, prepare_runtime_dir
 from vault_broker_client import broker_available
 
 user32 = ctypes.windll.user32
@@ -416,6 +418,8 @@ class VaultTrayApp:
         self._icon: Any = None
         self._stop = threading.Event()
         self._another_agent = False
+        self.relaunch_args: list[str] = []  # main sets them: a restart on a newer skill passes them on
+        self._relaunched: Any = None  # the new tray's process object, kept so it is not collected
 
     def _unlocked(self) -> bool:
         return bool(self.agent.status().get("unlocked"))
@@ -540,6 +544,52 @@ class VaultTrayApp:
         self._stop.set()
         icon.stop()
 
+    def _notify(self, message: str) -> None:
+        """A tray balloon, never a blocking dialog: the update watcher runs on its own thread."""
+        log_tray(message)
+        try:
+            if self._icon is not None:
+                self._icon.notify(message, "Portable Vault")
+        except Exception:  # noqa: BLE001 - a balloon the platform cannot show is only logged
+            pass
+
+    def _restart_on_update(self, newer: str) -> bool:
+        """Only when the agent is idle (agent_update.fence_if_idle; False: tried again at a later
+        look): the agent stops (it holds no passphrase in store mode) and its waiting accept is woken,
+        so the old process holds no lock or pipe instance; then a new tray starts on the code on disk;
+        then the icon stops, which lets the main thread end (run waits for this thread first). A
+        failure is shown last, after the icon is gone (plan R21)."""
+        if self._stop.is_set() or not agent_update.fence_if_idle(self.agent):
+            return False
+        failure = None
+        try:
+            try:
+                self.agent.shutdown()
+                self.agent._wake_accept(ipc_address())
+            except Exception as exc:  # noqa: BLE001 - the agent is fenced either way; the new tray starts
+                log_tray(f"stopping for credential skill {newer}: {type(exc).__name__}")
+            try:
+                self._relaunched = agent_update.relaunch(self.relaunch_args)
+            except Exception as exc:  # noqa: BLE001
+                failure = exc
+        finally:
+            self._stop.set()
+            if self._icon is not None:
+                self._icon.stop()
+        if failure is not None:
+            log_tray(f"restart on credential skill {newer} failed: {failure}")
+            _show_error(f"The Vault Agent stopped to load credential skill {newer}, but the new one did "
+                        f"not start ({failure}). Start the Portable Vault tray again.")
+            return False
+        return True
+
+    def _watch_updates(self) -> Any:
+        return agent_update.UpdateWatcher(
+            restarts=lambda: self.agent._store is not None,  # vault mode would lose the typed unlock
+            restart=self._restart_on_update, notify=self._notify, log=log_tray, stop=self._stop,
+            check=lambda: agent_update.self_check(self.relaunch_args),
+        ).start()
+
     def _menu(self) -> Any:
         return self.pystray.Menu(
             self.pystray.MenuItem(
@@ -590,9 +640,15 @@ class VaultTrayApp:
             self._title(),
             self._menu(),
         )
+        watcher = self._watch_updates()
         self._icon.run(setup=self._icon_ready)
+        # The watcher may be the thread that stopped the icon, still showing a failed restart: the
+        # process ends only after it. Its loop ends at once on _stop; the wait is bounded.
+        self._stop.set()
+        watcher.join(timeout=agent_update.SELF_CHECK_SECONDS + 60)
         try:
-            self.agent.shutdown()  # directly, as in _do_quit
+            if not self.agent._stopping:  # a restart on a newer skill has already shut it down
+                self.agent.shutdown()  # directly, as in _do_quit
         except Exception:
             pass
         return 0
@@ -606,18 +662,41 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Start locked without asking to unlock",
     )
+    parser.add_argument(
+        "--self-check",
+        action="store_true",
+        help="Check that this code and the store configuration load, then exit; reads no credential",
+    )
     return parser
+
+
+def self_check(vault: str | None) -> int:
+    """What a newer skill must pass before a running tray restarts on it (agent_update.py): the
+    modules import, also those the store imports only when used, the tray's dependencies load, and
+    the agent is built as a start builds it, from the same arguments. Building reads the store's
+    configuration and constructs objects in memory; no keychain, repository, lock, pipe or
+    credential is opened."""
+    import importlib
+
+    for module in ("migration_lock", "secret_store.replace_ops", "secret_store.team", "secret_store.typed_write"):
+        importlib.import_module(module)
+    _require_tray_deps()
+    build_agent(vault or default_vault_path())
+    return 0
 
 
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
+    if args.self_check:
+        return self_check(args.vault)
     try:
         app = VaultTrayApp(args.vault)
     except SecretStoreError as exc:  # a malformed configuration: the tray does not start
         log_tray(f"start refused: {exc}")
         _show_error(f"The Vault Agent cannot start: the secrets-store configuration is not usable: {exc}")
         return 2
+    app.relaunch_args = [arg for arg in sys.argv[1:] if arg != "--self-check"]
     return app.run(prompt_on_start=not args.no_prompt)
 
 

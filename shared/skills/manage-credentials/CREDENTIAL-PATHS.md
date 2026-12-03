@@ -134,7 +134,7 @@ e start or configure the agent. `mc/` is this skill's `scripts/`, `lib/` the ski
 | 23 | `mc/vault_agent.py` `get_json`, `get_access_token`, `set_json` | a, b | store backend; a vault backend refuses | marker refuses | OK |
 | 24 | `vault_agent.py` `get_fields`, `set_text` | a, b | store backend; a vault backend refuses | no marker check; the scrubbed record holds no token | GAP (low), store off only |
 | 25 | `vault_agent.py` serve, status, unlock, lock | e | `build_agent`; a malformed configuration exits 2 | vault agent | OK |
-| 26 | `mc/vault_tray.py`, `install_vault_agent_login.ps1` | e | built by `build_agent`: serves the store, no unlock window; a malformed configuration stops it | vault agent | OK |
+| 26 | `mc/vault_tray.py`, `install_vault_agent_login.ps1` | e | built by `build_agent`: serves the store, no unlock window; a malformed configuration stops it. A newer recorded skill on disk (`agent_update.py`): `--self-check` in a child builds the agent in memory only, then, while the agent is idle, the tray restarts itself detached with the same arguments | vault agent | OK |
 | 27 | `broker_backend.vault_request` list, get-fields, get-json, verify-copy | a | refused with the store on unless the migration lock is held | scrubbed records | OK |
 | 28 | `broker_backend.vault_request` scrub, clear-marker, restore-static, restore-marked-static | b | only while a live migration lock is held; each restore checks its whole request before one write: restore-static refuses a marked name, restore-marked-static takes only marked names, neither a sign-in-shaped value | same | OK |
 | 29 | `broker_backend.StoreBackend` get and set | a, b | refresher full record, others the access token | – | OK |
@@ -201,7 +201,7 @@ whether a Python string, a dictionary or the canonical bytes before encryption o
 
 Every external module the scripts import, and nothing else, is one of: `PIL`, `__future__`, `argparse`, `atexit`,
 `base64`, `binascii`, `contextlib`, `copy`, `cryptography`, `ctypes`, `dataclasses`, `datetime`, `errno`, `fcntl`,
-`functools`, `getpass`, `hashlib`, `hmac`, `http`, `importlib` (`setup_store.py`: installed package versions, read through `importlib.metadata`), `json`, `keyring`, `math`, `msvcrt`, `multiprocessing`, `os`,
+`functools`, `getpass`, `hashlib`, `hmac`, `http`, `importlib` (`setup_store.py`: installed package versions, read through `importlib.metadata`; `vault_tray.py` `self_check`: the store's lazily imported modules, by name), `json`, `keyring`, `math`, `msvcrt`, `multiprocessing`, `os`,
 `pathlib`, `pystray`, `re`, `secrets`, `shutil`, `socket`, `ssl`, `stat`, `struct`, `subprocess`, `sys`,
 `tempfile`, `threading`, `time`, `tkinter`, `types`, `typing`, `urllib`, `warnings`. An import of any other fails
 the test (`logging` and every HTTP client library among them).
@@ -230,11 +230,11 @@ Symbols are written as the import name followed by the attribute path used, thre
 | `keyring` | `secret_store/keys.py`: get_keyring |
 | `msvcrt` | `secret_store/fileio.py`, `secret_store/repo.py`, `vault_agent.py`: LK_NBLCK, LK_UNLCK, locking. `vault_credentials.py`: get_osfhandle |
 | `multiprocessing` | `vault_agent.py`: AuthenticationError |
-| `multiprocessing.connection` | `vault_agent.py`: Client (one connection without a key, to end a waiting accept after `_keep_state` shut the agent down), Listener. `vault_broker_client.py`: Client |
+| `multiprocessing.connection` | `vault_agent.py`: Client (one connection without a key, to end a waiting accept after `_keep_state`, a stop signal or the tray's restart on a newer skill shut the agent down), Listener. `vault_broker_client.py`: Client |
 | `shutil` | `migrate_to_store.py`: copyfile (the backup, a byte copy of ciphertext). `secret_store/recovery_package.py`, `secret_store/team.py`: rmtree |
 | `socket` | `secret_store/store_ops.py`, `token_relay_store.py`: gethostname |
 | `ssl` | `token_endpoint.py`: create_default_context |
-| `subprocess` | `child_process.py`: CREATE_NO_WINDOW, Popen, run (every `git` and `gh` the skill starts, without a console window; plan R23). `secret_store/repo.py`: CompletedProcess, PIPE (its `git` calls and the one launch of `git commit` go through `child_process.py`). `secret_store/store.py`, `secret_store/team.py`: none (annotations only). `token_relay_backend.py`: TimeoutExpired. `vault_credentials.py`, `vaultctl.py`: run (the person's own command, in the person's console) |
+| `subprocess` | `child_process.py`: CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS, DEVNULL, Popen, STDOUT, run (every `git` and `gh` the skill starts, without a console window; plan R23; and the tray restarting itself on a newer skill, detached, through `popen_detached`). `secret_store/repo.py`: CompletedProcess, PIPE (its `git` calls and the one launch of `git commit` go through `child_process.py`). `secret_store/store.py`, `secret_store/team.py`: none (annotations only). `token_relay_backend.py`: TimeoutExpired. `vault_credentials.py`, `vaultctl.py`: run (the person's own command, in the person's console) |
 | `tempfile` | `portable_vault.py`: gettempdir, mkstemp. `secret_store/recovery_package.py`: TemporaryDirectory, mkstemp. `vault_agent_runtime.py`: mkstemp |
 | `tkinter` | `secret_window.py`: BooleanVar, Button, Checkbutton, Entry, Frame, Label, TclError, Tk |
 | `urllib.parse` | `token_endpoint.py`: urlencode, urlsplit. `token_relay_backend.py`: quote |
@@ -243,8 +243,8 @@ Symbols are written as the import name followed by the attribute path used, thre
 Where a module of the no-credential table holds one of these imports, the test requires a reason: `policy.py`,
 `checkpoint.py` and `signing.py` take key types and `InvalidSignature` for signatures and public keys, never the
 cipher or key bytes; `fileio.py` takes the lock calls and the write-through move; `child_process.py` starts
-`git` and `gh` with `CREATE_NO_WINDOW`, and their arguments and input (names, paths and sealed bytes) pass through
-it unread.
+`git` and `gh` with `CREATE_NO_WINDOW`, and the tray restarting itself detached, and their arguments and input
+(names, paths and sealed bytes) pass through it unread.
 
 ### Forms that need no import
 
@@ -468,6 +468,7 @@ Through these none does:
 
 | Module | Why | Imports from a credential module (exempt, with the names) |
 |---|---|---|
+| `agent_update.py` | skill versions and file hashes; the tray's self-check and restart through `child_process.py`, with arguments only; the agent's in-flight count and begun refreshes looked at, never read | none |
 | `child_process.py` | starts `git` and `gh` without a console window; reads nothing that passes through | none |
 | `migration_lock.py` | a lock file with a process id, a time and a command name | `portable_vault.py`: CredentialError; `vault_agent_runtime.py`: _pid_is_running (a process-id check; reads no state file) |
 | `secret_store/__init__.py` | re-exports the error class | none |
