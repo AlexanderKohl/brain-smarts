@@ -12,6 +12,7 @@ import contextlib
 import copy
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -24,6 +25,8 @@ from secret_store import canonical, hpke, keys, signing
 from secret_store.errors import SecretStoreError
 from secret_store.policy import object_hash
 from secret_store.store_ops import find_brain_root, project_repos_root
+
+from .client import RelayUnreachable
 
 FILE = "relay.json"
 FIELDS = frozenset({"schema", "type", "team_repository", "epoch", "previous", "policy_epoch", "relay",
@@ -164,9 +167,56 @@ def change(clone: Path, policy: Any, signer: Ed25519PrivateKey, apply: Callable[
             return None
         if check is not None:
             answer = check(new)
-            if not answer.get("ok"):
-                raise SecretStoreError("the relay would refuse this relay.json: " + str(answer.get("error", "unknown")))
+            if answer.get("ok") is not True:
+                code = answer.get("code")
+                raise SecretStoreError("the relay would refuse this relay.json" + (f" ({code})" if code else "")
+                                       + ": " + str(answer.get("error", "unknown")))
         return write(clone, new, message)
+
+
+CHECK_DEADLINE = 90  # seconds from the first check for the relay to pull the newest policy (relay R0 2.6)
+CHECK_POLL = 5
+CHECK_REQUEST = 30  # one request's transport time-out at most; never past the deadline
+
+
+class RelayCheck:
+    """The relay's check of a proposed relay.json, waiting for the relay to pull the newest policy.
+
+    check(doc, timeout) and status(timeout) are signed administrator requests. When the relay answers
+    exactly policy-behind (the document names a policy epoch it has not pulled yet), its signed status
+    is polled every 5 seconds until it holds that epoch, within 90 seconds of the first check, and the
+    document is checked once more; that answer is the one that counts. Any other answer is returned at
+    once, so a real refusal is never retried or hidden."""
+
+    def __init__(self, check: Callable[[dict, float], dict], status: Callable[[float], dict],
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
+        self.check, self.status, self.clock, self.sleep = check, status, clock, sleep
+
+    def __call__(self, doc: dict) -> dict:
+        deadline = self.clock() + CHECK_DEADLINE
+
+        def left() -> float:
+            return deadline - self.clock()
+
+        answer = self.check(doc, min(CHECK_REQUEST, CHECK_DEADLINE))
+        if answer.get("code") != "policy-behind":
+            return answer
+        held, named = answer.get("held"), answer.get("named")
+        while not (isinstance(held, int) and isinstance(named, int) and held >= named):
+            if left() <= 0:
+                raise SecretStoreError(f"the relay still serves policy epoch {held}, this change names {named}; "
+                                       "try again in a minute")
+            self.sleep(min(CHECK_POLL, left()))
+            if left() <= 0:
+                continue
+            try:
+                held = self.status(min(CHECK_REQUEST, left())).get("policy_epoch", held)
+            except RelayUnreachable:
+                continue  # no answer in time: polled again until the deadline
+        if left() <= 0:
+            raise SecretStoreError(f"the relay still serves policy epoch {held}, this change names {named}; "
+                                   "try again in a minute")
+        return self.check(doc, min(CHECK_REQUEST, left()))
 
 
 def write(clone: Path, doc: dict, message: str) -> str:

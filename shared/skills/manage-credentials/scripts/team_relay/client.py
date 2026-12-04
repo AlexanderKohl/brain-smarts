@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import secrets
 import time
 import urllib.error
@@ -23,6 +24,7 @@ from secret_store import canonical
 from secret_store.errors import SecretStoreError
 
 TIMEOUT = 100  # above the relay's 90-second provider time-out, so the relay's answer arrives first
+_VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 
 class RelayRefused(SecretStoreError):
@@ -66,13 +68,13 @@ class RelayClient:
         self.url, self.person, self.computer = url.rstrip("/"), person, computer
         self.relay_key, self.store_key, self.opener = relay_key, store_key, opener
 
-    def _post(self, path: str, doc: dict, key: Ed25519PrivateKey) -> tuple[int, dict]:
+    def _post(self, path: str, doc: dict, key: Ed25519PrivateKey, timeout: float = TIMEOUT) -> tuple[int, dict]:
         raw = canonical.dumps(doc)
         request = urllib.request.Request(self.url + path, data=raw, method="POST", headers={
             "Content-Type": "application/json",
             "Relay-Signature": base64.b64encode(key.sign(raw)).decode("ascii")})
         try:
-            status, body = self.opener(request, TIMEOUT)
+            status, body = self.opener(request, timeout)
         except (urllib.error.URLError, OSError, TimeoutError):
             raise RelayUnreachable(f"the team credential relay cannot be reached at {self.url}") from None
         try:
@@ -129,12 +131,30 @@ class RelayClient:
     def signout(self, credential: str) -> dict:
         return self._member("/v1/signout", credential)
 
-    def admin(self, action: str, args: dict | None = None) -> dict:
+    def admin(self, action: str, args: dict | None = None, timeout: float = TIMEOUT) -> dict:
+        """One administrator request; timeout bounds this request's transport (relay R0 2.6)."""
         if self.store_key is None:
             raise SecretStoreError("administrator requests are signed with this computer's store key")
         _status, answer = self._post("/v1/admin", {"action": action, "args": args or {}, **self._stamp()},
-                                     self.store_key)
+                                     self.store_key, timeout)
         return answer
+
+
+def relay_version(status: dict) -> tuple[int, int, int] | None:
+    """The relay's version from its signed status (relay 0.6.0 and newer), or None when it names none."""
+    match = _VERSION.fullmatch(str(status.get("version", "")))
+    return None if match is None else (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def require_relay(status: dict, minimum: str) -> None:
+    """Refuse a command that needs a newer relay than the one deployed. A relay that names no version
+    is older than every minimum (it is 0.5.3 or older)."""
+    have, need = relay_version(status), relay_version({"version": minimum})
+    if need is None:
+        raise ValueError(f"not a version: {minimum}")
+    if have is None or have < need:
+        shown = status.get("version") if have is not None else "0.5.3 or older"
+        raise SecretStoreError(f"the relay is {shown}; this command needs {minimum} or newer: deploy brain-relay first")
 
 
 def for_this_computer(admin: bool = False) -> tuple[RelayClient, Any]:

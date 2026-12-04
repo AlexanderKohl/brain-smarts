@@ -397,5 +397,119 @@ class Move(unittest.TestCase):
             self.run_move({}, held={"name": "highlevel", "revision": 3, "state": "serving"})
 
 
+class FakeTime:
+    def __init__(self):
+        self.now = 0.0
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+BEHIND = (200, {"ok": False, "code": "policy-behind", "held": 2, "named": 3})
+
+
+def status_at(epoch):
+    return 200, {"policy_epoch": epoch, "relay_epoch": 1, "credentials": [], "records": [], "switches": []}
+
+
+class CheckWaitsForThePolicy(unittest.TestCase):
+    """Relay R0 2.6: a change right after a policy change waits for the relay to pull it, 90 seconds
+    at most; only the exact policy-behind answer waits, and the last check must say ok."""
+
+    def change(self, script):
+        clock, timeouts, actions = FakeTime(), [], []
+
+        def opener(request, timeout):
+            timeouts.append(timeout)
+            actions.append(canonical.loads(request.data)["action"])
+            answer = script.pop(0) if script else "hang"
+            if answer == "hang":  # a relay that never answers: the request waits its whole time-out
+                clock.now += timeout
+                raise TimeoutError("no answer")
+            return answer[0], json.dumps(answer[1]).encode()
+        relay = client.RelayClient("https://relay.example.com", "alice", "laptop",
+                                   store_key=Ed25519PrivateKey.generate(), opener=opener)
+        check = document.RelayCheck(lambda doc, t: relay.admin("check", {"document": doc}, timeout=t),
+                                    lambda t: relay.admin("status", timeout=t), clock=clock.clock, sleep=clock.sleep)
+        written = []
+        with mock.patch.object(document, "changing", lambda clone: contextlib.nullcontext()),                 mock.patch.object(document, "pull"), mock.patch.object(document, "verify"),                 mock.patch.object(document, "read", return_value={"epoch": 1}),                 mock.patch.object(document, "next_version", return_value={"epoch": 2, "policy_epoch": 3}),                 mock.patch.object(document, "write", side_effect=lambda c, doc, m: written.append(doc) or "c0ffee"):
+            try:
+                result = document.change(Path("clone"), None, None, lambda d: None, "change", check)
+            except SecretStoreError as error:
+                result = error
+        return result, written, clock.now, timeouts, actions
+
+    def test_behind_then_ok_is_written_after_one_poll(self):
+        result, written, _now, _t, actions = self.change([BEHIND, status_at(3), (200, {"ok": True})])
+        self.assertEqual((result, len(written), actions), ("c0ffee", 1, ["check", "status", "check"]))
+
+    def test_a_relay_that_stays_behind_writes_nothing_within_the_deadline(self):
+        for script in ([BEHIND] + [status_at(2)] * 40, [BEHIND]):  # behind; then a relay that never answers
+            result, written, now, timeouts, _a = self.change(script)
+            self.assertIsInstance(result, SecretStoreError)
+            self.assertIn("still serves policy epoch 2, this change names 3", str(result))
+            self.assertEqual(written, [])
+            self.assertLess(now, 95)
+            self.assertLessEqual(max(timeouts), 30)
+
+    def test_a_refusal_after_the_catch_up_is_raised_and_nothing_written(self):
+        for refusal, code in (((200, {"ok": False, "code": "bad-signature", "error": "x"}), "bad-signature"),
+                              ((200, {"ok": False, "code": "wrong-predecessor", "error": "x"}), "wrong-predecessor"),
+                              ((200, {"ok": False, "code": "not-newest-admin", "error": "x"}), "not-newest-admin"),
+                              ((503, {"refused": "policy-invalid", "message": "x"}), "policy-invalid")):
+            result, written, _now, _t, _a = self.change([BEHIND, status_at(3), refusal])
+            self.assertIsInstance(result, SecretStoreError)
+            self.assertIn(code, str(result))
+            self.assertEqual(written, [])
+
+    def test_a_refusal_at_the_first_check_is_not_retried(self):
+        result, written, _now, _t, actions = self.change([(200, {"ok": False, "code": "bad-signature", "error": "x"})])
+        self.assertIn("bad-signature", str(result))
+        self.assertEqual((written, actions), ([], ["check"]))
+
+    def test_a_relay_that_overshoots_the_named_epoch_is_written(self):
+        result, written, _now, _t, _a = self.change([BEHIND, status_at(4), (200, {"ok": True})])
+        self.assertEqual((result, len(written)), ("c0ffee", 1))
+
+
+class RelayVersionGate(unittest.TestCase):
+    """Relay R0 2.5: a command that needs a newer relay refuses an older one before it does anything."""
+
+    def test_equal_and_newer_pass_older_and_missing_refuse(self):
+        for version in ("0.6.0", "0.6.1", "0.10.0", "1.0.0"):
+            client.require_relay({"version": version}, "0.6.0")
+        with self.assertRaises(SecretStoreError) as caught:
+            client.require_relay({"version": "0.5.9"}, "0.6.0")
+        self.assertIn("the relay is 0.5.9; this command needs 0.6.0 or newer: deploy brain-relay first",
+                      str(caught.exception))
+        for status in ({}, {"version": None}, {"version": "abc"}):
+            with self.assertRaises(SecretStoreError):
+                client.require_relay(status, "0.6.0")
+
+    def test_relay_status_names_the_relay_version(self):
+        admin = mock.Mock()
+        admin.admin.return_value = {"version": "0.6.0", "commit": "abc123def456", "policy_epoch": 3,
+                                    "relay_epoch": 7, "credentials": [], "records": [], "switches": []}
+        out = io.StringIO()
+        with mock.patch.object(commands, "_admin_client", return_value=admin), contextlib.redirect_stdout(out):
+            commands.relay_status()
+        self.assertIn("relay 0.6.0 (abc123def456)", out.getvalue())
+
+    def test_relay_status_while_invalid_names_both_served_commits(self):
+        admin = mock.Mock()
+        admin.admin.return_value = {"version": "0.6.0", "commit": "abc123def456", "state": "invalid",
+                                    "policy_commit": "p0licy", "relay_commit": "re1ay", "policy_epoch": 3,
+                                    "relay_epoch": 7, "credentials": [], "records": [], "switches": []}
+        out = io.StringIO()
+        with mock.patch.object(commands, "_admin_client", return_value=admin), contextlib.redirect_stdout(out):
+            commands.relay_status()
+        self.assertIn("policy-invalid", out.getvalue())
+        self.assertIn("p0licy in brain-team-secrets", out.getvalue())
+        self.assertIn("re1ay in brain-team-relay", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

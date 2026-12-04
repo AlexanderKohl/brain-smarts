@@ -100,5 +100,9 @@ def loads(data: bytes | str) -> Any:
     try:
         return json.loads(data, object_pairs_hook=_pairs, parse_float=_refuse_float,
                           parse_int=_int, parse_constant=_refuse_constant)
-    except json.JSONDecodeError:
+    except SecretStoreError:
+        raise
+    except RecursionError:
+        raise SecretStoreError("JSON nested too deeply") from None
+    except ValueError:  # json.JSONDecodeError, and int() past Python's digit limit
         raise SecretStoreError("JSON could not be parsed") from None

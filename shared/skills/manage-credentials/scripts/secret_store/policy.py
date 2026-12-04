@@ -123,7 +123,8 @@ class Policy:
             _require(isinstance(a, dict) and (set(a) == {"group", "kind"} or (
                          set(a) == {"group", "kind", "provider"} and a.get("kind") in ("oauth", "grant")
                          and _name(a["provider"]))) and isinstance(a["group"], str)
-                     and a["group"] in groups and a["kind"] in ASSIGNABLE_KINDS, f"assignment {oid} malformed")
+                     and a["group"] in groups and isinstance(a["kind"], str) and a["kind"] in ASSIGNABLE_KINDS,
+                     f"assignment {oid} malformed")
         refreshers = doc["refreshers"]
         _require(isinstance(refreshers, dict), "refreshers malformed")
         self.oauth_refresher: dict[str, str] = {}

@@ -129,7 +129,11 @@ def _change_document(client_check: Callable[[dict], dict] | None, change: Callab
 
 
 def _check_with(client: Any) -> Callable[[dict], dict]:
-    return lambda doc: client.admin("check", {"document": doc})
+    """The relay's check of a proposed relay.json; when the relay has not pulled the policy the document
+    names yet, it is waited for, 90 seconds at most (relay R0 2.6)."""
+    from .document import RelayCheck
+    return RelayCheck(lambda doc, timeout: client.admin("check", {"document": doc}, timeout=timeout),
+                      lambda timeout: client.admin("status", timeout=timeout))
 
 
 def _admin_client():
@@ -416,6 +420,14 @@ def relay_test(credential: str) -> int:
 def relay_status() -> int:
     client = _admin_client()
     status = client.admin("status")
+    if status.get("version"):
+        print(f"relay {status['version']} ({status.get('commit') or 'unknown'})")
+    else:
+        print("relay 0.5.3 or older (it names no version)")
+    if status.get("state") == "invalid":
+        print("The relay refuses every call (policy-invalid): a version after the served one does not verify. "
+              f"Served: policy.json at {status.get('policy_commit')} in brain-team-secrets, relay.json at "
+              f"{status.get('relay_commit')} in brain-team-relay. Reset the branch that moved to its served commit.")
     print(f"Policy epoch {status['policy_epoch']}, relay document epoch {status['relay_epoch']}.")
     for c in status["credentials"]:
         flags = [f for f, on in (("ended", c["ended"]), ("uncertain refresh", c["uncertain"])) if on]

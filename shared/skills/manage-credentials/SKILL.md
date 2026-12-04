@@ -9,7 +9,7 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.7.0
+  version: 0.7.1
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
   updated: 2026-12-04T07:40:00+10:00
@@ -710,7 +710,27 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   relay.json that does not verify is never signed or taken as admission.
 - `relay-status`, `relay-log`, `relay-disable`/`relay-enable` (`--credential` or `--person`, at once)
   and `relay-delete` are the administrator's tools; `relay-keygen` makes the relay's own key, writes its
-  recovery file sealed to the personal recovery key and sets it in Railway.
+  recovery file sealed to the personal recovery key and sets it in Railway. `relay-status` first names
+  the relay's version and commit (`relay 0.6.0 (abc123def456)`); a relay that names none is 0.5.3 or
+  older, and a command that needs a newer relay refuses it with "deploy brain-relay first".
+- A change to relay.json right after a team policy change (`team-groups`, then `relay-record` at once)
+  waits for the relay to pull the new policy: when the relay answers that it does not hold the policy
+  the change names yet, its status is asked every 5 seconds for up to 90 seconds, the change is checked
+  once more and written only when that check passes. Any other refusal stops the change at once, and
+  nothing is written.
+- **When the relay refuses every call with `policy-invalid` after a bad relay.json or policy version.**
+  `relay-status` still answers while the relay is invalid (nothing else does) and names the last
+  served commits: `policy_commit` for `policy.json` in `brain-team-secrets`, `relay_commit` for
+  `relay.json` in `brain-team-relay`. The relay verifies every version of each file on the branch, so a
+  bad version stays bad whatever is committed after it, a revert or a commit restoring the file
+  included: only a fully valid history heals. An administrator therefore resets the branch of the
+  repository that moved to its served commit, `git push --force origin <served-commit>:main` in that
+  clone (administrator only), and then makes the corrective version with the usual command. The served
+  commit stays on the branch, as its head: only versions the relay never served are removed. A reset to
+  any commit older than the served one is refused by the relay (it never goes back behind what it
+  served), and no invalid version is skipped. A relay restarted while invalid has no served pair to
+  show; read the served commits before restarting it. This recovery also applies to a version signed by a key that
+  the newest team policy no longer holds as an administrator's (`not-newest-admin`).
 - A per-person credential (Google Workspace) shares one client, and each member connects their own
   account, used for their own brain's calls only. The administrator enters the client with `relay-put`,
   gives the record's group as usual, and names the one account each person may connect with

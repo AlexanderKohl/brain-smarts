@@ -6,7 +6,7 @@
       "part": "whole file"
     },
     "secret_store/canonical.py": {
-      "sha256": "fd52be2f169a7d579e040273032be1f43071e4a87af8d0202c3310fffd2a5432",
+      "sha256": "80907dae85b0202a68cf5194a780fca06e374bf9597d0b6d936d7235e017aef7",
       "part": "whole file"
     },
     "secret_store/errors.py": {
@@ -26,7 +26,7 @@
       "part": "whole file"
     },
     "secret_store/policy.py": {
-      "sha256": "1bd57d7fa6194cbce952387cdb70e453226ddd158d4dbf912c3836e787917e2e",
+      "sha256": "2c2ef6c6fde6857770be7efc1ef82d4bccc0fe6378764432c7840196b7868f79",
       "part": "whole file"
     },
     "secret_store/signing.py": {
