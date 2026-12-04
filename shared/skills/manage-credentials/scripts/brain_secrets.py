@@ -33,6 +33,7 @@
   brain_secrets.py share --entry E --with LOGIN   share one of your own logins with another member
   brain_secrets.py share-accept [--file PATH] [--as NAME]    list the logins shared with you, or take one
   brain_secrets.py relay-...                      the team credential relay (team_relay/commands.py)
+  brain_secrets.py admin-page                     the local credential admin page (relay-page is an alias)
 
 --group selects the team repository. Values are typed only into the masked window and the
 enrolment and recovery words are shown only in a local window, never on the command line or in
@@ -49,6 +50,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 _GROUPED = ("list", "put", "get-check", "delete", "handover-release", "handover-accept", "supersede",
             "replace-signin")
 WORDS_FIELD = "Recovery words"
+PAGE_COMMANDS = ("admin-page", "relay-page")  # design credential-admin-page.md 1.8: relay-page is an alias
+EVENTS = ("invitation", "signin-disclosure", "rotate-after-removal")  # design 1.1: the three typed events
+
+
+def print_event(kind: str, params: dict) -> None:
+    """Today's terminal text of a typed event (design 1.1): the default of the event hook, so the
+    terminal shows what it showed before the hook existed. Every parameter is a name, never a value."""
+    if kind == "invitation":
+        print(f"Send {params['login']} this message (a message app is fine; nothing in it is secret):\n")
+        print(f"  Team fingerprint: {params['fingerprint']}")
+        print("  In your brain folder run:")
+        print(f"  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {params['address']}\n")
+    elif kind == "rotate-after-removal":
+        print("Removed and re-keyed. Change these provider secrets: " + (", ".join(params["secrets"]) or "none") + ".")
+    elif kind == "signin-disclosure":
+        from team_relay import commands as relay_commands
+        relay_commands.print_event(kind, params)
+    else:
+        raise ValueError(f"unknown event {kind!r}")
+
+
+def _word_count() -> str:
+    """The number of enrolment words, in words (enrol.WORD_COUNT)."""
+    from secret_store import enrol
+    return {4: "four", 5: "five", 6: "six"}.get(enrol.WORD_COUNT, str(enrol.WORD_COUNT))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -301,9 +327,10 @@ def _unfinished(store, apply_id, discard_id, confirm) -> int:
     return 0
 
 
-def _invite(store, member: str, groups: list[str], display, github=None, wait=None) -> int:
-    """Administrator: check, invite on GitHub, print the message to send, then wait for the member's
-    computer (setup_store.py --join), compare the words, enrol and admit."""
+def _invite(store, member: str, groups: list[str], display, github=None, wait=None, confirm=None,
+            say=print, event=None) -> int:
+    """Administrator: check, invite on GitHub, give the message to send (the invitation event), then wait
+    for the member's computer (setup_store.py --join), compare the words, enrol and admit."""
     from secret_store import invite
     import team_github
     from team_relay import document as relay_document
@@ -329,21 +356,19 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
         return 1
     print(f"{member} is invited to the team repository on GitHub"
           + (" (and, read only, to its credential relay document)" if relay is not None else "") + ".\n")
-    print(f"Send {member} this message (a message app is fine; nothing in it is secret):\n")
-    print(f"  Team fingerprint: {opened._pinned}")
-    print("  In your brain folder run:")
-    print(f"  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {url}\n")
-    print("This window waits for their computer; leave it open. Their six words come back to you by message.")
-    computer = invite.invite_member(opened, member, groups, display,
-                                    **({"wait": wait} if wait is not None else {}))
+    (event or print_event)("invitation", {"login": member, "fingerprint": opened._pinned, "address": url})
+    print(f"This window waits for their computer; leave it open. Their {_word_count()} words come back to you "
+          "by message.")
+    waiting = {"wait": wait} if wait is not None else {}
+    computer = invite.invite_member(opened, member, groups, display, confirm=confirm, say=say, **waiting)
     if relay is not None:  # design 8.7: their setup leaves the computer's relay key; it is added here
         print(f"Waiting for {member}/{computer}'s relay key (their setup sends it by itself).")
-        relay_join.admit_waiting(opened, member, computer, **({"wait": wait} if wait is not None else {}))
+        relay_join.admit_waiting(opened, member, computer, say=say, **waiting)
     print(f"Done: {member}/{computer} can read the entries of {', '.join(invite.groups_of(opened, member))}.")
     return 0
 
 
-def _add_computer(store, display, wait=None) -> int:
+def _add_computer(store, display, wait=None, confirm=None, say=print) -> int:
     """One of the person's computers: print the personal fingerprint, then wait for the new computer's
     request (setup_store.py), compare the words and enrol it in the personal store."""
     from secret_store import invite
@@ -354,7 +379,8 @@ def _add_computer(store, display, wait=None) -> int:
     print("  python shared\\skills\\manage-credentials\\scripts\\setup_store.py")
     print(f"and paste this personal fingerprint when it asks: {opened._pinned}\n")
     print("This window waits for the new computer; leave it open.")
-    computer = invite.invite_member(opened, person, [GROUP], display, **({"wait": wait} if wait is not None else {}))
+    computer = invite.invite_member(opened, person, [GROUP], display, confirm=confirm, say=say,
+                                    **({"wait": wait} if wait is not None else {}))
     print(f"Done: {person}/{computer} is enrolled in your personal store.")
     return 0
 
@@ -384,7 +410,19 @@ def _share(args, team_factory=None, personal_factory=None) -> int:
         return 1
 
 
-def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=None, display=None) -> int:
+def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=None, display=None, say=print,
+         event=None) -> int:
+    """Run one command. The hooks (design credential-admin-page.md 1.1): ask opens the masked window,
+    confirm answers a command's own typed prompt, display shows the words window, say takes the progress
+    lines of a waiting command, event takes the three typed events (print_event, today's text, when None)."""
+    words = sys.argv[1:] if argv is None else list(argv)
+    if words and words[0] in PAGE_COMMANDS:  # before any skill import: the launcher proves them first (1.5)
+        if len(words) > 1:
+            print(f"{words[0]} takes no arguments.", file=sys.stderr)
+            return 2
+        from admin_page import launch
+        code = launch.main()
+        return 0 if code is None else code
     from secret_store import SecretStoreError, enrol, handover
     from secret_store import team as team_ops
     from secret_store.store import EMPTY_JSON, SecretStore
@@ -392,14 +430,13 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
         from portable_vault import CredentialError
     except ImportError:  # pragma: no cover - the vault ships beside this script
         CredentialError = SecretStoreError
-    words = sys.argv[1:] if argv is None else list(argv)
     if "--version" in words:  # SMART-RULE-0026: the build identity, before a subcommand is required
         import skill_version
         print(skill_version.identity("--verbose" in words))
         return 0
     if words and words[0].startswith("relay-"):  # the team credential relay keeps its own commands
         from team_relay import commands as relay_commands
-        return relay_commands.main(words, ask=ask, confirm=confirm)
+        return relay_commands.main(words, ask=ask, confirm=confirm, say=say, event=event or print_event)
     args = _parser().parse_args(argv)
     if args.command in ("share", "share-accept"):
         return _share(args)
@@ -465,10 +502,11 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
                       f"brain_secrets.py enrol-approve{flag} --request {rid}")
             else:
                 enrol.prove(store, args.request, display=display)
-                print("Challenge answered. Compare the six words in the window with the approver's screen; "
+                print(f"Challenge answered. Compare the {_word_count()} words in the window with the approver's screen; "
                       f"the approver then runs enrol-approve{flag} --request {args.request} again.")
         elif args.command == "enrol-approve":
-            if enrol.approve_step(store, args.request, display=display) == "answered":
+            if enrol.approve_step(store, args.request, display=display, confirm=confirm or input,
+                                  say=say) == "answered":
                 print(f"Request answered. On the new computer run: brain_secrets.py enrol-request "
                       f"{'--team ' if args.team else ''}--request {args.request}")
             else:
@@ -478,9 +516,9 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
             print("Team trust root fingerprint (compare it on screen when a member joins):")
             print(store.init_team(args.owner))
         elif args.command == "invite":
-            return _invite(store, args.login, args.group, display)
+            return _invite(store, args.login, args.group, display, confirm=confirm or input, say=say, event=event)
         elif args.command == "add-computer":
-            return _add_computer(store, display)
+            return _add_computer(store, display, confirm=confirm or input, say=say)
         elif args.command == "team-admit":
             team_ops.admit(store.open(), args.login, args.group)
             print(f"Admitted {args.login} to " + ", ".join(args.group) + ".")
@@ -497,7 +535,8 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
                 print(f"{args.login} is now in: " + (", ".join(args.group) or "no group") + ".")
         elif args.command == "team-remove":
             names = team_ops.remove(store.open(), args.login, args.computer)
-            print("Removed and re-keyed. Change these provider secrets: " + (", ".join(names) or "none") + ".")
+            (event or print_event)("rotate-after-removal", {"login": args.login, "secrets": list(names),
+                                                             **({"computer": args.computer} if args.computer else {})})
         elif args.command == "handover-release":
             handover.release(store.open(), args.entry, args.to, group)
             print(f"Released {args.entry} to {args.to}; this computer no longer refreshes it. On an administrator's "

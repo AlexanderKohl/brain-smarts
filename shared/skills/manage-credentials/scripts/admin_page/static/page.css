@@ -1,0 +1,87 @@
+:root {
+  --ink: #1d2430; --muted: #5d6675; --line: #d9dee6; --bg: #f5f7fa; --card: #ffffff;
+  --accent: #1f5fbf; --good: #1d7a46; --warn: #a15c00; --bad: #b00020; --grey: #8a919c;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+.top { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line);
+       display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; }
+.brand { font-weight: 600; font-size: 16px; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; }
+nav button { border: 1px solid transparent; background: none; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+             font: inherit; color: var(--ink); }
+nav button:hover { background: var(--bg); }
+nav button.on { border-color: var(--line); background: var(--bg); font-weight: 600; }
+.status { margin-left: auto; color: var(--muted); font-size: 13px; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px 16px 200px; }
+h1 { font-size: 20px; margin: 4px 0 12px; }
+h2 { font-size: 16px; margin: 20px 0 8px; }
+h3 { font-size: 14px; margin: 12px 0 6px; }
+p { margin: 6px 0; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.card.pick { cursor: pointer; }
+.card.pick:hover { border-color: var(--accent); }
+.card.chosen { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(31, 95, 191, 0.2); }
+.card.greyed { opacity: 0.5; cursor: not-allowed; }
+.card .icon { display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; border-radius: 50%;
+              background: var(--bg); border: 1px solid var(--line); font-weight: 700; margin-right: 6px; }
+.card .title { font-weight: 600; }
+.card .means { color: var(--muted); font-size: 13px; margin-top: 6px; }
+.note { background: #fff8e6; border: 1px solid #f0dca8; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.later { background: #eef3fb; border: 1px solid #cfdcf2; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.bad { color: var(--bad); }
+.good { color: var(--good); }
+.warn { color: var(--warn); }
+table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: var(--bg); font-weight: 600; font-size: 13px; }
+tr.row { cursor: pointer; }
+tr.row:hover td { background: #f0f4fb; }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); font-size: 12px;
+        margin: 1px 2px 1px 0; background: var(--bg); white-space: nowrap; }
+.pill.serving { color: var(--good); border-color: #b5dcc4; }
+.pill.ended { color: var(--bad); border-color: #efb4bf; }
+.pill.uncertain { color: var(--warn); border-color: #ecd09a; }
+.pill.unknown, .pill.disabled { color: var(--grey); }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; align-items: center; }
+input[type=text], select, textarea { font: inherit; padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px;
+                                     background: #fff; color: var(--ink); }
+textarea { width: 100%; min-height: 140px; font-family: Consolas, monospace; font-size: 12px; }
+input[readonly] { background: var(--bg); }
+button.act, .actions button { font: inherit; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--line);
+                              background: #fff; cursor: pointer; margin: 2px 4px 2px 0; }
+button.act:hover, .actions button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.cmd { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; }
+.cmd code { flex: 1; display: block; background: #1d2430; color: #e9eef6; padding: 6px 8px; border-radius: 5px;
+            font: 12px/1.4 Consolas, monospace; word-break: break-all; }
+pre.event { background: var(--card); border: 1px solid var(--line); padding: 8px; border-radius: 6px; white-space: pre-wrap;
+            font: 12px/1.45 Consolas, monospace; margin: 6px 0; }
+.grid2 { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; }
+.grid2 .k { color: var(--muted); }
+.job { position: fixed; right: 16px; bottom: 16px; width: 440px; max-height: 70vh; overflow: auto; z-index: 10;
+       background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.15);
+       padding: 12px 14px; }
+.job .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.job ol { margin: 6px 0; padding-left: 18px; }
+.job .prompt { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.job .prompt input { width: 100%; margin: 6px 0; }
+.dialog { position: fixed; inset: 0; background: rgba(20, 26, 36, 0.35); z-index: 20; display: flex; align-items: flex-start;
+          justify-content: center; padding-top: 8vh; }
+.dialog[hidden] { display: none; }
+.dialog .box { background: var(--card); border-radius: 10px; padding: 16px 18px; width: 560px; max-width: 94vw; max-height: 84vh;
+               overflow: auto; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); }
+.dialog label { display: block; margin: 10px 0 2px; font-weight: 600; }
+.dialog .help { color: var(--muted); font-size: 12px; }
+.dialog input[type=text] { width: 100%; }
+.steps { display: flex; gap: 6px; margin-bottom: 10px; }
+.steps span { padding: 3px 9px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-size: 12px; }
+.steps span.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.tick { cursor: pointer; width: 16px; height: 16px; }
+.counts td, .counts th { text-align: center; }
+.counts td:first-child, .counts th:first-child { text-align: left; }

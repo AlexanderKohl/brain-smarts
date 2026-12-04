@@ -1,11 +1,10 @@
-"""The assignment page (design team-credential-relay.md, 8.7): what it shows, what a tick changes, and
-who can reach it: 127.0.0.1 only, the token, the same origin and host on every change. The team store
-and the relay are stand-ins; every name is fictional."""
+"""The relay assignment (design team-credential-relay.md, 8.7): what it shows and what a tick changes,
+and the tick code team_relay/page.py keeps for the credential admin page (design
+credential-admin-page.md 1.8 row 1D); who can reach the ticks is tested on the admin page's listener in
+tests/test_admin_page_server.py. The team store and the relay are stand-ins; every name is fictional."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
-import http.client
 import json
 import sys
-import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,71 +151,43 @@ class Ticks(unittest.TestCase):
             self.assigner.person_credential("carol", "highlevel", True)
 
 
-class Access(unittest.TestCase):
-    def setUp(self):
-        self.acted = []
-        self.page = page.Page(lambda: {"credentials": []}, lambda action: self.acted.append(action) or "changed")
-        self.token = "fictional-token-55501"
-        import http.server
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), page.make_handler(self.page, self.token))
-        self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+class TickCheck(unittest.TestCase):
+    """What team_relay/page.py keeps (design credential-admin-page.md 1.8 row 1D): the tick check and
+    dispatch the admin page's POST /api/assign reuses; its listener is tests/test_admin_page_server.py."""
 
-    def request(self, method, path, headers=None, body=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        conn.request(method, path, body=body, headers=headers or {})
-        answer = conn.getresponse()
-        return answer.status, answer.getheaders(), answer.read()
+    def test_only_the_three_ticks_with_good_names(self):
+        self.assertEqual(page.check({"kind": "person-group", "login": "bob", "group": "shared", "on": True}),
+                         {"kind": "person-group", "on": True, "login": "bob", "group": "shared"})
+        for bad in ({"kind": "export-everything"}, None, [], {"kind": "person-group", "login": "bob", "group": "x"},
+                    {"kind": "person-group", "login": "bob", "group": "shared", "on": "yes"},
+                    {"kind": "person-group", "login": "b ob", "group": "shared", "on": True},
+                    {"kind": "person-group", "login": "bob", "group": "shared", "on": True, "extra": 1},
+                    {"kind": "credential-group", "login": "bob", "group": "shared", "on": True}):
+            with self.assertRaises(SecretStoreError):
+                page.check(bad)
 
-    def open_page(self):
-        """The first visit: spends the address's token; returns the session cookie and the header value."""
-        status, headers, _body = self.request("GET", f"/?t={self.token}")
-        self.assertEqual(status, 200)
-        cookie = dict(headers)["Set-Cookie"].split(";", 1)[0]
-        status, _h, body = self.request("GET", "/api/state", {"Cookie": cookie})
-        self.assertEqual(status, 200)
-        return cookie, json.loads(body)["csrf"]
+    def test_act_calls_the_assigner_for_its_tick(self):
+        calls = []
+        fake = SimpleNamespace(**{name: (lambda *a, n=name: calls.append((n, *a)) or "changed")
+                                  for name in ("credential_group", "person_credential", "person_group")})
+        self.assertEqual(page.act(fake, {"kind": "credential-group", "credential": "hl", "group": "ops", "on": False}),
+                         "changed")
+        page.act(fake, {"kind": "person-credential", "login": "bob", "credential": "hl", "on": True})
+        page.act(fake, {"kind": "person-group", "login": "bob", "group": "ops", "on": True})
+        self.assertEqual(calls, [("credential_group", "hl", "ops", False), ("person_credential", "bob", "hl", True),
+                                 ("person_group", "bob", "ops", True)])
+        with self.assertRaises(SecretStoreError):
+            page.act(fake, {"kind": "export-everything"})
 
-    def good(self, **changes):
-        if not hasattr(self, "session"):
-            self.session = self.open_page()
-        cookie, csrf = self.session
-        headers = {"Cookie": cookie, "Origin": f"http://127.0.0.1:{self.port}",
-                   "X-Relay-Page": csrf, "Content-Type": "application/json"}
-        headers.update(changes)
-        return {k: v for k, v in headers.items() if v is not None}
-
-    def test_the_token_opens_the_page_and_sets_the_cookie(self):
-        self.assertEqual(self.request("GET", "/")[0], 403)
-        self.assertEqual(self.request("GET", "/?t=wrong")[0], 403)
-        self.assertEqual(self.request("GET", "/?t=fictional-t%C3%B6k%C3%A9n")[0], 403)  # text outside ASCII too
-        status, headers, _body = self.request("GET", f"/?t={self.token}")
-        self.assertEqual(status, 200)
-        cookie = dict(headers)["Set-Cookie"]
-        self.assertIn("HttpOnly", cookie)
-        self.assertIn("SameSite=Strict", cookie)
-        self.assertNotIn(self.token, cookie)
-        session = cookie.split(";", 1)[0]
-        state = json.loads(self.request("GET", "/api/state", {"Cookie": session})[2])
-        self.assertNotIn(self.token, state["csrf"])
-        # the address is spent: it opens nothing a second time, and the token is no cookie value
-        self.assertEqual(self.request("GET", f"/?t={self.token}")[0], 403)
-        self.assertEqual(self.request("GET", "/api/state", {"Cookie": f"relay_page={self.token}"})[0], 403)
-
-    def test_a_change_needs_cookie_header_origin_and_host(self):
-        body = json.dumps({"kind": "person-group", "login": "bob", "group": "shared", "on": True})
-        self.assertEqual(self.request("POST", "/api/assign", self.good(), body)[0], 200)
-        for bad in ({"Origin": "https://evil.example.net"}, {"X-Relay-Page": "wrong"}, {"Cookie": None},
-                    {"Origin": None}, {"Host": "localhost"}, {"X-Relay-Page": self.token},
-                    {"Cookie": f"relay_page={self.token}"}):
-            self.assertEqual(self.request("POST", "/api/assign", self.good(**bad), body)[0], 403, bad)
-        self.assertEqual(len(self.acted), 1)
-
-    def test_an_unknown_action_is_refused(self):
-        body = json.dumps({"kind": "export-everything"})
-        self.assertEqual(self.request("POST", "/api/assign", self.good(), body)[0], 400)
+    def test_only_an_administrator_gets_an_assigner(self):
+        team = team_store({"shared": []})
+        team._identity = lambda: SimpleNamespace(person="bob")
+        with mock.patch("team_relay.client.for_this_computer", lambda admin=False: (None, (team, None, None))):
+            with self.assertRaisesRegex(SecretStoreError, "only an administrator"):
+                page.for_this_computer()
+        team._identity = lambda: SimpleNamespace(person="alice")
+        with mock.patch("team_relay.client.for_this_computer", lambda admin=False: (None, (team, None, None))):
+            self.assertIsInstance(page.for_this_computer(), assign.Assigner)
 
 
 if __name__ == "__main__":

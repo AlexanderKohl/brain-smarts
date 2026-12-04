@@ -1,0 +1,383 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "admin_page/schemas/code.json",
+  "title": "Registered codes and typed events of the admin page",
+  "description": "Generated from admin_page/codes.py (REGISTRY and EVENTS); a check compares the two. Every code the browser receives is one of $defs.code; any other value is sent as unregistered, without the original. Events are rendered by the page into fixed text.",
+  "x-groups": {
+    "lifecycle": [
+      "approve",
+      "cancelled",
+      "finished",
+      "invitations-in-effect",
+      "no-window",
+      "prompt",
+      "refused",
+      "started",
+      "unregistered",
+      "window-open"
+    ],
+    "request": [
+      "bad-field",
+      "bad-header",
+      "bad-host",
+      "bad-origin",
+      "bad-request",
+      "body-too-large",
+      "job-running",
+      "no-job",
+      "no-spool",
+      "not-allowed",
+      "not-found",
+      "not-waiting",
+      "rate-limited",
+      "session-ended",
+      "unknown-form",
+      "wrong-prompt"
+    ],
+    "load": [
+      "clone-unavailable",
+      "not-administrator",
+      "relay-not-reachable",
+      "relay-refused",
+      "remote-refused",
+      "store-not-configured",
+      "store-unavailable",
+      "verify-failed"
+    ],
+    "event_kinds": [
+      "invitation",
+      "rotate-after-removal",
+      "signin-disclosure"
+    ],
+    "exceptions": [
+      "AdministratorStep",
+      "BrokerLocked",
+      "BrokerUnavailable",
+      "ConnectionError",
+      "CredentialError",
+      "FileNotFoundError",
+      "GitHubError",
+      "Held",
+      "IntegrityError",
+      "JSONDecodeError",
+      "KeyError",
+      "MovedHead",
+      "NoWindow",
+      "OSError",
+      "PermissionError",
+      "RefusedCommit",
+      "RelayRefused",
+      "RelayUnreachable",
+      "RuleRefusal",
+      "RuntimeError",
+      "Saved",
+      "SecretStoreError",
+      "SetupError",
+      "StaleAgentError",
+      "SystemExit",
+      "TimeoutError",
+      "TokenEndpointError",
+      "TypeError",
+      "Unconfirmed",
+      "UnicodeDecodeError",
+      "ValueError"
+    ],
+    "commit_refusals": [
+      "checkpoint-chain",
+      "commit-attributes",
+      "commit-empty",
+      "commit-file",
+      "commit-path",
+      "commit-shape",
+      "completeness",
+      "index-content",
+      "oauth-fields",
+      "object-assignment",
+      "object-authority",
+      "object-chain",
+      "object-content",
+      "object-id-path",
+      "object-readers",
+      "object-repository",
+      "object-retired",
+      "object-shape",
+      "object-tombstone",
+      "policy-checkpoint",
+      "policy-transition",
+      "record-shape",
+      "refresher-move",
+      "release",
+      "supersession",
+      "trust-root",
+      "unclassified"
+    ]
+  },
+  "$defs": {
+    "code": {
+      "type": "string",
+      "enum": [
+        "AdministratorStep",
+        "BrokerLocked",
+        "BrokerUnavailable",
+        "ConnectionError",
+        "CredentialError",
+        "FileNotFoundError",
+        "GitHubError",
+        "Held",
+        "IntegrityError",
+        "JSONDecodeError",
+        "KeyError",
+        "MovedHead",
+        "NoWindow",
+        "OSError",
+        "PermissionError",
+        "RefusedCommit",
+        "RelayRefused",
+        "RelayUnreachable",
+        "RuleRefusal",
+        "RuntimeError",
+        "Saved",
+        "SecretStoreError",
+        "SetupError",
+        "StaleAgentError",
+        "SystemExit",
+        "TimeoutError",
+        "TokenEndpointError",
+        "TypeError",
+        "Unconfirmed",
+        "UnicodeDecodeError",
+        "ValueError",
+        "approve",
+        "bad-field",
+        "bad-header",
+        "bad-host",
+        "bad-origin",
+        "bad-request",
+        "body-too-large",
+        "cancelled",
+        "checkpoint-chain",
+        "clone-unavailable",
+        "commit-attributes",
+        "commit-empty",
+        "commit-file",
+        "commit-path",
+        "commit-shape",
+        "completeness",
+        "finished",
+        "index-content",
+        "invitation",
+        "invitations-in-effect",
+        "job-running",
+        "no-job",
+        "no-spool",
+        "no-window",
+        "not-administrator",
+        "not-allowed",
+        "not-found",
+        "not-waiting",
+        "oauth-fields",
+        "object-assignment",
+        "object-authority",
+        "object-chain",
+        "object-content",
+        "object-id-path",
+        "object-readers",
+        "object-repository",
+        "object-retired",
+        "object-shape",
+        "object-tombstone",
+        "policy-checkpoint",
+        "policy-transition",
+        "prompt",
+        "rate-limited",
+        "record-shape",
+        "refresher-move",
+        "refused",
+        "relay-not-reachable",
+        "relay-refused",
+        "release",
+        "remote-refused",
+        "rotate-after-removal",
+        "session-ended",
+        "signin-disclosure",
+        "started",
+        "store-not-configured",
+        "store-unavailable",
+        "supersession",
+        "trust-root",
+        "unclassified",
+        "unknown-form",
+        "unregistered",
+        "verify-failed",
+        "window-open",
+        "wrong-prompt"
+      ]
+    },
+    "job_code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/code"
+        },
+        "reason": {
+          "$ref": "#/$defs/code"
+        },
+        "exit_code": {
+          "type": "integer"
+        }
+      }
+    },
+    "refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "description": "The body of a refused request (400 or 403): one registered code.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/code"
+        }
+      }
+    },
+    "event": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/event_invitation"
+        },
+        {
+          "$ref": "#/$defs/event_rotate-after-removal"
+        },
+        {
+          "$ref": "#/$defs/event_signin-disclosure"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "unregistered"
+            }
+          }
+        }
+      ]
+    },
+    "event_invitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "params"
+      ],
+      "properties": {
+        "kind": {
+          "const": "invitation"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "login",
+            "fingerprint",
+            "address"
+          ],
+          "properties": {
+            "login": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_][A-Za-z0-9_-]{0,127})$"
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{4}( [0-9a-f]{4}){15})$"
+            },
+            "address": {
+              "type": "string",
+              "pattern": "^((https://github\\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?/?|git@github\\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?))$"
+            }
+          }
+        }
+      }
+    },
+    "event_signin-disclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "params"
+      ],
+      "properties": {
+        "kind": {
+          "const": "signin-disclosure"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "credential"
+          ],
+          "properties": {
+            "credential": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_][A-Za-z0-9_-]{0,127})$"
+            }
+          }
+        }
+      }
+    },
+    "event_rotate-after-removal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "params"
+      ],
+      "properties": {
+        "kind": {
+          "const": "rotate-after-removal"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "login",
+            "secrets",
+            "computer"
+          ],
+          "properties": {
+            "login": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_-]{1,128})$"
+            },
+            "secrets": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "pattern": "^((?=[^#]*[^ #])[A-Za-z0-9 _.,:/@()+-]{1,128}(#(?=[^#]*[^ #])[A-Za-z0-9 _.,:/@()+-]{1,128}){0,2})$"
+              }
+            },
+            "computer": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([A-Za-z0-9_-]{1,128})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "$ref": "#/$defs/job_code"
+}

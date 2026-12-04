@@ -47,6 +47,8 @@ class MemberRequests(unittest.TestCase):
 
 
 class FakeMember:
+    url = "https://relay.example.com"  # the relay's own address (view.url): a sign-in address must lie under it
+
     def __init__(self, statuses, revoked="done"):
         self.statuses, self.revoked, self.signins = list(statuses), revoked, 0
 

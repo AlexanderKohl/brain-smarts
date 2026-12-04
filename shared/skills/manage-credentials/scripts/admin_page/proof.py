@@ -1,0 +1,248 @@
+"""The launch proof of the credential admin page (design credential-admin-page.md 1.5): every path the
+page's process runs or reads code and configuration from is writable only by this user, SYSTEM and
+Administrators, and no path on the way to it is a link.
+
+prove(required) checks each required path strictly and every ancestor of it for the rights that would
+let someone else replace what lies below. It returns one line per problem, each naming the path, the
+reason and the repair; an empty list is the proof. Standard library only, and no other module of the
+skill: the launcher runs it before any skill import. Nothing is changed.
+
+Strict (a required path): no allow entry for anyone but this user, SYSTEM, Administrators or
+TrustedInstaller grants a right that changes the object or what it holds (write or append data, add a
+file or a folder, delete a child, delete, change the access list or the owner, generic write or all);
+the owner is one of them; the path is not a reparse point (a link or a junction). An ancestor: the same
+for the owner and links, and no other account may delete a child, delete or rename the ancestor itself,
+or change its access list or owner. Adding a new file or folder to an ancestor is allowed there, since
+it cannot replace an existing entry (the drive root grants it to every signed-in user by default).
+Deny entries are not credited and inherit-only entries do not apply to the object itself; app package
+and capability entries are passed over (APP_CONTAINER_PREFIXES).
+
+POSIX: owner root or this user; a required path writable by group or others refuses; an ancestor
+writable by group or others refuses unless its sticky bit is set; a symbolic link anywhere refuses.
+Access lists beyond the mode (POSIX ACLs, the macOS extended list) are not read: a known limit.
+"""
+from __future__ import annotations
+
+import functools
+import os
+import stat
+from pathlib import Path
+from typing import Any, Iterable
+
+SYSTEM, ADMINISTRATORS = "S-1-5-18", "S-1-5-32-544"
+TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+CREATOR_OWNER, OWNER_RIGHTS = "S-1-3-0", "S-1-3-4"
+# App package (S-1-15-2) and capability (S-1-15-3) SIDs: Windows grants through them only to an app
+# container process whose own user and groups pass the ordinary check as well, so they open nothing to
+# another account (the user's AppData carries one with full access by default).
+APP_CONTAINER_PREFIXES = ("S-1-15-2-", "S-1-15-3-")
+
+FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_DELETE_CHILD = 0x2, 0x4, 0x40
+DELETE, WRITE_DAC, WRITE_OWNER = 0x10000, 0x40000, 0x80000
+GENERIC_ALL, GENERIC_WRITE = 0x10000000, 0x40000000
+STRICT_RIGHTS = (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER
+                 | GENERIC_ALL | GENERIC_WRITE)
+ANCESTOR_RIGHTS = FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL
+REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
+
+_ALLOW, _DENY, _ALLOW_CALLBACK, _DENY_CALLBACK = 0, 1, 9, 10
+_INHERIT_ONLY = 0x08
+_SE_FILE_OBJECT, _OWNER_INFO, _DACL_INFO = 1, 0x1, 0x4
+_SE_DACL_PRESENT = 0x0004
+
+REPAIR_RIGHTS = ("remove that right (icacls on the path or the folder it inherits from), or move the folder to "
+                 "one only you, SYSTEM and Administrators can change")
+REPAIR_LINK = "replace the link or junction with a real folder or file"
+
+
+class Unreadable(Exception):
+    """The security of a path could not be read; the path counts as not proved."""
+
+
+def prove(required: Iterable[str | os.PathLike]) -> list[str]:
+    """Problems found on the required paths and their ancestors, one line per path; [] is the proof."""
+    strict: dict[str, Path] = {}
+    for item in required:
+        path = Path(os.path.abspath(os.fspath(item)))  # absolute, links not resolved: they must be seen
+        strict.setdefault(os.path.normcase(str(path)), path)
+    above: dict[str, Path] = {}
+    for path in strict.values():
+        for parent in path.parents:
+            key = os.path.normcase(str(parent))
+            if key not in strict:
+                above.setdefault(key, parent)
+    problems = [line for path in strict.values() for line in _check(path, True)]
+    return problems + [line for path in above.values() for line in _check(path, False)]
+
+
+def _check(path: Path, strict: bool) -> list[str]:
+    where = "" if strict else " (a folder above a required path)"
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return [f"{path}{where}: it does not exist. Repair: create it, or start from where it exists"]
+    except OSError as exc:
+        return [f"{path}{where}: it cannot be read ({exc.strerror}). Repair: check the path and its rights"]
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & REPARSE_POINT:
+        return [f"{path}{where}: it is a link or junction. Repair: {REPAIR_LINK}"]
+    try:
+        reasons = _windows(path, strict) if os.name == "nt" else _posix(info, strict)
+    except Unreadable as exc:
+        reasons = [f"its owner and access list cannot be read ({exc})"]
+    return [f"{path}{where}: {'; '.join(reasons)}. Repair: {REPAIR_RIGHTS}"] if reasons else []
+
+
+def _posix(info: os.stat_result, strict: bool) -> list[str]:
+    reasons = []
+    if info.st_uid not in (0, os.geteuid()):
+        reasons.append(f"its owner is user id {info.st_uid}, not this user or root")
+    writable = stat.S_IMODE(info.st_mode) & 0o022
+    if writable and (strict or not info.st_mode & stat.S_ISVTX):
+        reasons.append("its group or other users may write to it")
+    return reasons
+
+
+# -- Windows ---------------------------------------------------------------------------------------
+def _bind(function: Any, restype: Any, *argtypes: Any) -> Any:
+    function.restype, function.argtypes = restype, argtypes
+    return function
+
+
+@functools.lru_cache(maxsize=None)
+def _api() -> Any:
+    import ctypes
+    from ctypes import wintypes as w
+    from types import SimpleNamespace
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    p, out = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+
+    class AclSize(ctypes.Structure):
+        _fields_ = [("AceCount", w.DWORD), ("AclBytesInUse", w.DWORD), ("AclBytesFree", w.DWORD)]
+
+    class AceHead(ctypes.Structure):  # ACE_HEADER and the access mask; the SID starts at byte 8
+        _fields_ = [("AceType", ctypes.c_ubyte), ("AceFlags", ctypes.c_ubyte), ("AceSize", ctypes.c_ushort),
+                    ("Mask", w.DWORD)]
+
+    return SimpleNamespace(
+        AclSize=AclSize, AceHead=AceHead,
+        GetCurrentProcess=_bind(kernel32.GetCurrentProcess, w.HANDLE),
+        CloseHandle=_bind(kernel32.CloseHandle, w.BOOL, w.HANDLE),
+        LocalFree=_bind(kernel32.LocalFree, p, p),
+        OpenProcessToken=_bind(advapi32.OpenProcessToken, w.BOOL, w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)),
+        GetTokenInformation=_bind(advapi32.GetTokenInformation, w.BOOL, w.HANDLE, ctypes.c_int, p, w.DWORD,
+                                  ctypes.POINTER(w.DWORD)),
+        ConvertSidToStringSidW=_bind(advapi32.ConvertSidToStringSidW, w.BOOL, p, ctypes.POINTER(w.LPWSTR)),
+        LookupAccountSidW=_bind(advapi32.LookupAccountSidW, w.BOOL, w.LPCWSTR, p, w.LPWSTR,
+                                ctypes.POINTER(w.DWORD), w.LPWSTR, ctypes.POINTER(w.DWORD), ctypes.POINTER(w.DWORD)),
+        GetNamedSecurityInfoW=_bind(advapi32.GetNamedSecurityInfoW, w.DWORD, w.LPCWSTR, ctypes.c_int, w.DWORD, out,
+                                    out, out, out, out),
+        GetSecurityDescriptorControl=_bind(advapi32.GetSecurityDescriptorControl, w.BOOL, p, ctypes.POINTER(w.WORD),
+                                           ctypes.POINTER(w.DWORD)),
+        GetAclInformation=_bind(advapi32.GetAclInformation, w.BOOL, p, p, w.DWORD, ctypes.c_int),
+        GetAce=_bind(advapi32.GetAce, w.BOOL, p, w.DWORD, out),
+    )
+
+
+def _sid_text(sid: int) -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    api, text = _api(), wintypes.LPWSTR()
+    if not api.ConvertSidToStringSidW(sid, ctypes.byref(text)) or not text.value:
+        raise Unreadable(f"ConvertSidToStringSidW, Windows error {ctypes.get_last_error()}")
+    try:
+        return text.value
+    finally:
+        api.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+
+
+def _sid_name(sid: int, text: str) -> str:
+    """DOMAIN\\name for a SID when Windows knows it, with the SID; the SID alone otherwise."""
+    import ctypes
+    from ctypes import wintypes
+
+    name, domain = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+    name_size, domain_size, use = wintypes.DWORD(256), wintypes.DWORD(256), wintypes.DWORD()
+    if _api().LookupAccountSidW(None, sid, name, ctypes.byref(name_size), domain, ctypes.byref(domain_size),
+                                ctypes.byref(use)) and name.value:
+        return f"{domain.value}\\{name.value} ({text})" if domain.value else f"{name.value} ({text})"
+    return text
+
+
+@functools.lru_cache(maxsize=None)
+def current_user_sid() -> str:
+    """The user SID of this process's token (never an environment variable)."""
+    import ctypes
+    from ctypes import wintypes
+
+    api, token = _api(), wintypes.HANDLE()
+    if not api.OpenProcessToken(api.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+        raise Unreadable(f"OpenProcessToken, Windows error {ctypes.get_last_error()}")
+    try:
+        needed = wintypes.DWORD(0)
+        api.GetTokenInformation(token, 1, None, 0, ctypes.byref(needed))  # TokenUser, size only
+        if not needed.value:
+            raise Unreadable(f"GetTokenInformation, Windows error {ctypes.get_last_error()}")
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not api.GetTokenInformation(token, 1, buffer, needed, ctypes.byref(needed)):
+            raise Unreadable(f"GetTokenInformation, Windows error {ctypes.get_last_error()}")
+        return _sid_text(ctypes.c_void_p.from_buffer(buffer).value)
+    finally:
+        api.CloseHandle(token)
+
+
+def trusted_sids() -> frozenset[str]:
+    return frozenset({current_user_sid(), SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER})
+
+
+def _windows(path: Path, strict: bool) -> list[str]:
+    import ctypes
+    from ctypes import wintypes
+
+    api, trusted = _api(), trusted_sids()
+    owner, dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    code = api.GetNamedSecurityInfoW(str(path), _SE_FILE_OBJECT, _OWNER_INFO | _DACL_INFO, ctypes.byref(owner), None,
+                                     ctypes.byref(dacl), None, ctypes.byref(descriptor))
+    if code != 0:
+        raise Unreadable(f"Windows error {code}")
+    try:
+        reasons = []
+        control, revision = wintypes.WORD(), wintypes.DWORD()
+        if not api.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+            raise Unreadable(f"GetSecurityDescriptorControl, Windows error {ctypes.get_last_error()}")
+        if not owner.value:
+            reasons.append("it has no owner")
+        else:
+            owner_sid = _sid_text(owner.value)
+            if owner_sid not in trusted:
+                reasons.append(f"its owner is {_sid_name(owner.value, owner_sid)}, who may change its access list")
+        if not control.value & _SE_DACL_PRESENT or not dacl.value:
+            return reasons + ["it has no access list, which lets everyone change it"]
+        size = api.AclSize()
+        if not api.GetAclInformation(dacl, ctypes.byref(size), ctypes.sizeof(size), 2):  # AclSizeInformation
+            raise Unreadable(f"GetAclInformation, Windows error {ctypes.get_last_error()}")
+        rights = STRICT_RIGHTS if strict else ANCESTOR_RIGHTS
+        for index in range(size.AceCount):
+            ace = ctypes.c_void_p()
+            if not api.GetAce(dacl, index, ctypes.byref(ace)) or not ace.value:
+                raise Unreadable(f"GetAce, Windows error {ctypes.get_last_error()}")
+            head = api.AceHead.from_address(ace.value)
+            if head.AceType in (_DENY, _DENY_CALLBACK) or head.AceFlags & _INHERIT_ONLY:
+                continue
+            if head.AceType not in (_ALLOW, _ALLOW_CALLBACK):
+                reasons.append(f"its access list holds an entry of type {head.AceType}, which the proof does not read")
+                continue
+            sid = _sid_text(ace.value + 8)
+            if sid.startswith(APP_CONTAINER_PREFIXES):
+                continue  # an app package or capability SID grants only beside the user's own access check
+            if sid in trusted or sid == CREATOR_OWNER or (sid == OWNER_RIGHTS and not any(
+                    "its owner is" in reason for reason in reasons)):
+                continue
+            if head.Mask & rights:
+                reasons.append(f"{_sid_name(ace.value + 8, sid)} holds a right to change it (mask {head.Mask:#x})")
+        return reasons
+    finally:
+        api.LocalFree(descriptor)
+

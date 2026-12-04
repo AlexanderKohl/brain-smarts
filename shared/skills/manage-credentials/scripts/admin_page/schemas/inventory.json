@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "admin_page/schemas/inventory.json",
+  "title": "The inventory the admin page shows",
+  "description": "What inventory.load(team, personal, clone, client, invited) returns and GET /api/state sends (design 1.2, S1). Loaded on demand under one lock, document.verify applied to the relay document shown. Names, kinds, homes, field names, people, computers, states and times only; never a value. A home that cannot be loaded carries a registered code and the others load (1.7). Times are seconds since the epoch.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["loaded", "identity", "homes", "credentials", "people", "waiting", "groups", "relay", "computer", "skill_version"],
+  "properties": {
+    "loaded": {"type": "number"},
+    "identity": {"$ref": "#/$defs/identity"},
+    "homes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["personal", "team", "relay"],
+      "properties": {
+        "personal": {"$ref": "#/$defs/home"},
+        "team": {"$ref": "#/$defs/home"},
+        "relay": {"$ref": "#/$defs/home"}
+      }
+    },
+    "credentials": {"type": "array", "items": {"$ref": "#/$defs/credential"}},
+    "people": {"type": "array", "items": {"$ref": "#/$defs/person"}},
+    "waiting": {
+      "type": "array",
+      "description": "Enrolment requests waiting for approval (enrol.pending), re-read every 30 seconds on the People screen.",
+      "items": {"$ref": "#/$defs/request"}
+    },
+    "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}},
+    "relay": {"$ref": "#/$defs/relay"},
+    "computer": {"$ref": "#/$defs/computer_health"},
+    "skill_version": {"type": "string", "maxLength": 200}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+    "code": {"$ref": "code.json#/$defs/code"},
+    "identity": {
+      "description": "This computer's signing identity as the documents give it; the identity Form.argv checks (forms.py). mode is member for a non-administrator's page.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["person", "computer", "administrator", "member", "groups", "mode"],
+      "properties": {
+        "person": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "computer": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "administrator": {"type": "boolean"},
+        "member": {"type": "boolean", "description": "an enrolled computer of the team store"},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "mode": {"enum": ["administrator", "member"]}
+      }
+    },
+    "home": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": {"enum": ["loaded", "not-configured", "failed", "not-reachable"]},
+        "code": {"$ref": "#/$defs/code", "description": "why the home did not load"},
+        "command": {"type": "string", "description": "the terminal command to run instead (forms.command_line)"},
+        "epoch": {"type": ["integer", "null"], "description": "the policy or relay document epoch"}
+      }
+    },
+    "credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "home", "group", "fields", "users", "refresher", "health", "last_refresh"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "kind": {"enum": ["static", "shared-signin", "per-person-signin"]},
+        "home": {"enum": ["personal", "team", "relay"]},
+        "group": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}], "description": "the team group, for a team entry"},
+        "fields": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_#-]{1,257}$"}, "description": "field and sign-in names, never values"},
+        "users": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["people", "groups"],
+          "properties": {
+            "people": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+            "groups": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+          }
+        },
+        "refresher": {
+          "description": "PERSON/COMPUTER named in the policy, \"the relay\", or null for a static secret",
+          "anyOf": [{"type": "string", "pattern": "^([A-Za-z0-9_-]{1,128}/[A-Za-z0-9_-]{1,128}|the relay)$"}, {"type": "null"}]
+        },
+        "health": {"enum": ["serving", "ended", "uncertain", "disabled on this computer", "unknown"]},
+        "last_refresh": {"const": "unknown", "description": "unknown until Stage 3 adds it"},
+        "relay": {
+          "description": "the relay row, for a relay credential: its state and the flags status gives",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {"type": "string", "pattern": "^[a-z-]{1,40}$"},
+            "ended": {"type": "boolean"},
+            "uncertain": {"type": "boolean"},
+            "disabled": {"type": "boolean"},
+            "provider": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"}
+          }
+        }
+      }
+    },
+    "person": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["login", "administrator", "groups", "computers", "signins", "invited"],
+      "properties": {
+        "login": {"$ref": "#/$defs/name"},
+        "administrator": {"type": "boolean"},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "computers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "state"],
+            "properties": {
+              "name": {"$ref": "#/$defs/name"},
+              "state": {"enum": ["approved", "waiting", "relay-key"]}
+            }
+          }
+        },
+        "signins": {"type": "array", "items": {"$ref": "#/$defs/name"}, "description": "relay credentials this person has connected their own account to"},
+        "invited": {"type": "boolean", "description": "invited, not yet joined"}
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request", "login", "computer", "home", "expires"],
+      "properties": {
+        "request": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "login": {"$ref": "#/$defs/name"},
+        "computer": {"$ref": "#/$defs/name"},
+        "home": {"enum": ["personal", "team"]},
+        "expires": {"type": ["number", "null"]}
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "members", "entries", "relay_credentials"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "members": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "relay_credentials": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+      }
+    },
+    "relay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": {"enum": ["reachable", "not reachable", "not configured"]},
+        "code": {"$ref": "#/$defs/code"},
+        "document_epoch": {"type": ["integer", "null"]},
+        "relay_epoch": {"type": ["integer", "null"]},
+        "version": {"type": ["string", "null"], "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}
+      }
+    },
+    "computer_health": {
+      "description": "My computer and store health (1.2).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "unfinished": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "home"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+              "home": {"enum": ["personal", "team"]},
+              "entry": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+              "time": {"type": ["number", "null"]}
+            }
+          }
+        },
+        "recovery_package": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "age_days": {"type": ["integer", "null"]},
+            "folder": {"type": ["string", "null"], "maxLength": 1000},
+            "code": {"$ref": "#/$defs/code"}
+          }
+        },
+        "grant_exposures": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "grant-scan: entry and field names"},
+        "proof": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "passed": {"type": "boolean"},
+            "problems": {"type": "array", "items": {"type": "string", "maxLength": 1000}}
+          }
+        }
+      }
+    }
+  }
+}

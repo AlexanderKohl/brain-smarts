@@ -1,0 +1,129 @@
+{
+  "intro": "Every credential has a kind and a home. The kind says how it works; the home says where its value lives and who can read it. No value is ever shown here: values are typed only into the masked window this computer opens.",
+  "kinds": [
+    {
+      "id": "static",
+      "icon": "K",
+      "title": "Static secret",
+      "example": "API key, password",
+      "line": "Typed once; works until someone changes it at the provider.",
+      "means": "In a vault, whoever it is shared with can read the value on their computer. At the relay they get calls, not the value.",
+      "homes": ["personal", "team", "relay"]
+    },
+    {
+      "id": "shared-signin",
+      "icon": "S",
+      "title": "Shared sign-in",
+      "example": "one OAuth login, HighLevel",
+      "line": "One login for the team, kept alive by one refresher.",
+      "means": "The refresh token is spent and replaced on each refresh, so two refreshers break each other. From Stage 3 the relay is the one authorised refresher.",
+      "homes": ["relay"],
+      "greyed": "A shared sign-in lives on the relay. Sign-ins already held in a vault keep their refresher; moving them to the relay comes with Stage 3."
+    },
+    {
+      "id": "per-person-signin",
+      "icon": "P",
+      "title": "App client plus per-person sign-in",
+      "example": "Google Workspace",
+      "line": "The app is shared; each person signs in with their own account.",
+      "means": "Each person's refresh token reaches only their own data. The relay keeps it and uses it for their calls only. The relay's operator could read what it reaches, which the person is told first.",
+      "homes": ["relay"],
+      "greyed": "Each person's own sign-in is kept by the relay, so this kind lives on the relay."
+    }
+  ],
+  "homes": [
+    {
+      "id": "personal",
+      "icon": "1",
+      "title": "Personal vault",
+      "line": "Only you. Synced between your own computers."
+    },
+    {
+      "id": "team",
+      "icon": "T",
+      "title": "Team vault",
+      "line": "The value reaches each person's computer.",
+      "means": "Administrators can read every team-vault entry, grants excepted: a grant is wrapped only to its refresher computer and the recovery key."
+    },
+    {
+      "id": "relay",
+      "icon": "R",
+      "title": "Relay",
+      "line": "People get calls, not the secret.",
+      "means": "The relay's operator could read what the credential reaches."
+    }
+  ],
+  "health": {
+    "serving": "Serving: the source says it works.",
+    "ended": "Ended: the sign-in no longer works and must be made again.",
+    "uncertain": "Uncertain: a refresh may or may not have landed.",
+    "disabled on this computer": "Switched off on this computer.",
+    "unknown": "Unknown: the page has no source for it in Stage 1 (another computer's journal, or the relay not reachable)."
+  },
+  "last_refresh": "Last refresh is shown as unknown until Stage 3 adds it at the relay.",
+  "stages": [
+    {"stage": "Stage 1 (this page)", "text": "A thin front end on today's commands: each action runs the same command with the same checks as on the command line."},
+    {"stage": "Stage 2", "text": "Owners and co-managers of each credential, live templates in place of groups, assignment requests that an administrator approves, publication tracking, and relay-delete, relay-serve, relay-revoke and relay-revoke-grant on the page with conditional requests."},
+    {"stage": "Stage 3", "text": "Moves between homes, the sign-in handover (relay-move), shared sign-ins always on the relay, private credentials on the relay, and the last-refresh time."}
+  ],
+  "later": {
+    "activity": "This list is this session's jobs, kept in memory only. A lasting record of who changed what comes with Stage 2; the relay's own log is under relay-log.",
+    "roles": "Owners and co-managers of a credential, and requests an administrator approves, come with Stage 2. Today only administrators change the team's documents.",
+    "move": "Moving a credential between homes, and handing a sign-in to the relay, come with Stage 3.",
+    "groups": "Groups are today's way to share. Stage 2 replaces them with people and live templates.",
+    "publication": "The page shows the command's own result, as the terminal does. Whether a change has reached GitHub and the relay is tracked from Stage 2."
+  },
+  "codes": {
+    "started": "Started.",
+    "window-open": "A window is open on this computer. Look for it; it may be behind this browser.",
+    "prompt": "The command asks a question below.",
+    "approve": "Compare the words in the window on this computer, then approve or reject here.",
+    "finished": "Finished.",
+    "refused": "The command refused. The terminal that started the page shows why.",
+    "cancelled": "Cancelled.",
+    "no-window": "No window can be opened on this computer. Run the command in a terminal instead.",
+    "invitations-in-effect": "The GitHub invitations already sent remain in effect.",
+    "unregistered": "Something the page cannot show; the terminal shows it.",
+    "unknown-form": "That action does not exist.",
+    "bad-field": "A field is missing or not in the form the command accepts.",
+    "not-allowed": "This computer's identity may not run that.",
+    "no-spool": "The pasted record could not be handed to the command.",
+    "job-running": "Another job is running. Wait for it to end.",
+    "no-job": "That job is no longer known.",
+    "wrong-prompt": "That answer is for a question no longer asked.",
+    "not-waiting": "Cancel works only while the job waits for this page or a window.",
+    "bad-request": "The request was refused.",
+    "bad-header": "The page's session is not valid. Run the command again.",
+    "bad-host": "Refused: wrong host.",
+    "bad-origin": "Refused: wrong origin.",
+    "body-too-large": "Too much text for this action.",
+    "rate-limited": "Too many refused requests; wait a moment.",
+    "not-found": "Not found.",
+    "session-ended": "This page's session has ended. Run the command again.",
+    "store-not-configured": "Not set up on this computer.",
+    "store-unavailable": "It could not be opened.",
+    "clone-unavailable": "Its copy could not be brought up to date.",
+    "remote-refused": "A remote commit was refused.",
+    "verify-failed": "The relay document did not verify against the team policy.",
+    "relay-not-reachable": "The relay cannot be reached.",
+    "relay-refused": "The relay refused.",
+    "not-administrator": "Only an administrator sees this."
+  },
+  "events": {
+    "invitation": {
+      "intro": "Send {login} this message (a message app is fine; nothing in it is secret):",
+      "lines": ["  Team fingerprint: {fingerprint}", "  In your brain folder run:", "  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {address}"],
+      "note": "The message must reach the person unchanged. The fingerprint lets their computer check it joins this team."
+    },
+    "signin-disclosure": {
+      "text": "Your own account will be connected to the team credential relay. The relay keeps your sign-in, not your computer, and uses it only for your own brain's calls. Whoever runs the relay (its administrator, with the relay's server and database) could read the mail, calendar and files this sign-in reaches. You can disconnect at any time with relay-signout, or by removing the app in your account's security settings."
+    },
+    "rotate-after-removal": {
+      "text": "Removed and re-keyed. Change these provider secrets: {secrets}.",
+      "none": "none"
+    },
+    "unregistered": {
+      "text": "The command reported something the page cannot show; the terminal shows it."
+    }
+  }
+}

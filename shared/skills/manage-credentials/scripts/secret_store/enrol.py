@@ -6,9 +6,14 @@
 2. An approver answers with a challenge encrypted to the new X25519 key; the new computer decrypts
    it and signs it back, proving it holds both private keys. The challenge itself never enters
    the repository: the approver keeps it in its own state folder and checks the signature.
-3. Both computers derive six words (66 bits, BIP-39 list) from the canonical transcript and show
-   them in a local window. Three mismatches or the expiry end the attempt.
-4. On a match the approver signs one commit: the policy change adding exactly that computer, a new
+3. Both computers derive four words (44 bits, BIP-39 list) from the canonical transcript and show
+   them in a local window. The words are a check against a computer in the middle, not a secret.
+   Three mismatches or the expiry end the attempt.
+4. The approver's words window and terminal name the login and the computer being enrolled. In a
+   team store, for a person the policy already names, the new computer receives everything that
+   person can read, so the approver also types the login through confirm (vault review H2); a wrong or empty answer
+   counts as a mismatch and enrols nothing.
+5. On a match the approver signs one commit: the policy change adding exactly that computer, a new
    revision of every object whose readers change (grants excepted) and the removal of the
    request files.
 
@@ -38,7 +43,7 @@ PROTOCOL = 1
 LIFETIME = 600  # ten minutes
 SKEW = 60  # allowed clock difference between the two computers
 MAX_MISMATCHES = 3
-WORD_COUNT = 6  # 66 bits
+WORD_COUNT = 4  # 44 bits (decision 7 of the admin page plan)
 _INFO = b"brain-secrets enrolment challenge v1"
 _ID = re.compile(r"[0-9a-f]{16}")
 REQUEST_FIELDS = frozenset({"schema", "type", "protocol", "repository", "login", "computer", "keys",
@@ -79,7 +84,7 @@ def _default_display(title: str, words: list[str]) -> bool:
 
 
 def transcript_words(req: dict, ans: dict, proof: dict) -> list[str]:
-    """Six BIP-39 words: the first 66 bits of SHA-256 of the canonical transcript."""
+    """WORD_COUNT BIP-39 words: the first 11 * WORD_COUNT bits of SHA-256 of the canonical transcript."""
     digest = hashlib.sha256(canonical.dumps({"request": req, "answer": ans, "proof": proof})).digest()
     bits = int.from_bytes(digest[:9], "big") >> (72 - 11 * WORD_COUNT)
     words = recovery.wordlist()
@@ -156,7 +161,7 @@ def request(store, fingerprint: str | None = None, now: float | None = None) -> 
 
 def prove(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
           now: float | None = None) -> None:
-    """New computer: decrypt the approver's challenge, sign it back, and show the six words."""
+    """New computer: decrypt the approver's challenge, sign it back, and show the words."""
     now = time.time() if now is None else now
     req_path, ans_path, proof_path = _paths(rid)
     store.open()
@@ -216,11 +221,42 @@ def answer(store, rid: str, now: float | None = None) -> None:
     store._write(lambda: ({ans_path: signed}, "update"))
 
 
+def identity_lines(store, login: str, computer: str) -> tuple[str, str | None]:
+    """What the approver is told before the commit (vault review H2): the title of the words window,
+    naming the login and the computer, and, for a person the policy already names, the confirm
+    prompt saying what the new computer will read and asking for the login typed. None for a new
+    person, whose computer reads only what the admission that follows gives them, and in a personal
+    store, whose one person is the approver and whose computers all read the same. Names only."""
+    title = f"Enrolment words: {login}/{computer}"
+    if login not in store.policy.doc["people"]:
+        return title + " (a new person)", None
+    if not store.team:  # a personal store holds one person, who is the approver
+        return f"{title}: another computer of yours", None
+    mark = "an administrator" if login in store.policy.doc["administrators"] else "not an administrator"
+    reach = f"this gives it everything {login} can read ({login} is {mark})"
+    return f"{title}: {reach}", (f"Enrolling the computer {computer} for {login}: {reach}. "
+                                 f"Type the login {login} to approve: ")
+
+
+def _mismatch(store, rid: str, pending: dict, what: str) -> None:
+    """A rejected comparison, words or typed login: counted, and the attempt ends at the third."""
+    pending["mismatches"] += 1
+    if pending["mismatches"] >= MAX_MISMATCHES:
+        _end(store, rid)
+        raise SecretStoreError("three mismatches: the enrolment has ended; start a new request")
+    _save_pending(store, rid, pending)
+    raise SecretStoreError(f"{what} ({pending['mismatches']} of {MAX_MISMATCHES})")
+
+
 def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
-            now: float | None = None, clock: Callable[[], float] | None = None) -> None:
-    """Approver: verify the proof, compare the six words, then one commit enrolling the computer. The
-    expiry is checked again once the words window closes, so a comparison that ran past it enrols
-    nothing."""
+            now: float | None = None, clock: Callable[[], float] | None = None,
+            confirm: Callable[[str], str] | None = None, say: Callable[[str], None] | None = None) -> None:
+    """Approver: verify the proof, show the words with the login and the computer, take the login
+    typed through confirm when a team store's person already exists (vault review H2), then one commit enrolling
+    the computer. Words that differ, or a typed login that is wrong or empty, count as one mismatch
+    and enrol nothing. An existing person with no confirm to ask through enrols nothing either. The
+    expiry is checked again once the window and the prompt close, so a comparison that ran past it
+    enrols nothing. say, when given, receives the same names for the terminal."""
     clock = clock or (time.time if now is None else (lambda: now))
     now = clock()
     paths = _paths(rid)
@@ -245,17 +281,20 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             or proof["writer"] != req["writer"]:
         raise SecretStoreError("enrolment proof malformed")
     signing.verify({**proof, "challenge": pending["challenge"]}, e_pub)  # proves both private keys
-    if (display or _default_display)("Enrolment words", transcript_words(req, ans, proof)) is not True:
-        pending["mismatches"] += 1
-        if pending["mismatches"] >= MAX_MISMATCHES:
-            _end(store, rid)
-            raise SecretStoreError("three mismatches: the enrolment has ended; start a new request")
-        _save_pending(store, rid, pending)
-        raise SecretStoreError(f"the words did not match ({pending['mismatches']} of {MAX_MISMATCHES})")
+    login, computer = req["login"], req["computer"]
+    title, prompt = identity_lines(store, login, computer)
+    if prompt is not None and confirm is None:
+        raise SecretStoreError(f"{login} already has computers here, so approving needs the login typed, and "
+                               "this caller has no prompt to type it in; nothing was enrolled")
+    if say is not None:
+        say(title)
+    if (display or _default_display)(title, transcript_words(req, ans, proof)) is not True:
+        _mismatch(store, rid, pending, "the words did not match")
+    if prompt is not None and str(confirm(prompt) or "").strip() != login:
+        _mismatch(store, rid, pending, f"the login typed was not {login}; nothing was enrolled")
     if clock() > req["expires"]:
         _end(store, rid)
         raise SecretStoreError("the enrolment request expired while the words were compared; start a new one")
-    login, computer = req["login"], req["computer"]
 
     def change(doc: dict) -> None:
         record = doc["people"].setdefault(login, {"computers": {}, "disabled_refresher": []})
@@ -274,12 +313,44 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
 
 
 def approve_step(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
-                 now: float | None = None) -> str:
+                 now: float | None = None, confirm: Callable[[str], str] | None = None,
+                 say: Callable[[str], None] | None = None) -> str:
     """One command for the approver: answer a new request, or compare words and approve an
-    answered one. Returns "answered" or "approved"."""
+    answered one (confirm and say passed to approve). Returns "answered" or "approved"."""
     store.open()
     if _load_pending(store, rid) is None:
         answer(store, rid, now)
         return "answered"
-    approve(store, rid, display, now)
+    approve(store, rid, display, now, confirm=confirm, say=say)
     return "approved"
+
+
+def pending(store, now: float | None = None) -> list[dict]:
+    """The enrolment requests waiting in the store's clone as last pulled (the caller opens the store):
+    each well formed, unexpired and for a computer not yet enrolled, as {"id", "login", "computer",
+    "expires", "stage", "existing", "administrator", "open_here"}. stage is "requested", "answered"
+    or "proved"; existing says the policy already names the person (approval then needs the login
+    typed); open_here says this computer answered it and holds its challenge. Names, ids and times
+    only. Ordered by login, then computer, then id, as the People screen lists them."""
+    now = time.time() if now is None else now
+    folder = store.clone / "requests"
+    found = []
+    for path in folder.glob("*.json") if folder.is_dir() else []:
+        rid = path.name[:-len(".json")]
+        if not _ID.fullmatch(rid):
+            continue  # an answer, a proof or a relay enrolment file
+        try:
+            req = _read(store, f"requests/{rid}.json")
+            check_request(req, store.policy.repository, now)
+        except (SecretStoreError, OSError, ValueError):
+            continue
+        login, computer = req["login"], req["computer"]
+        if (login, computer) in store.policy.computers:
+            continue
+        stage = "proved" if (folder / f"{rid}.proof.json").exists() else \
+            "answered" if (folder / f"{rid}.answer.json").exists() else "requested"
+        found.append({"id": rid, "login": login, "computer": computer, "expires": req["expires"], "stage": stage,
+                      "existing": login in store.policy.doc["people"],
+                      "administrator": login in store.policy.doc["administrators"],
+                      "open_here": _pending_path(store, rid).exists()})
+    return sorted(found, key=lambda r: (r["login"], r["computer"], r["id"]))

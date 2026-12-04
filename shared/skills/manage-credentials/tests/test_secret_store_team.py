@@ -66,7 +66,7 @@ class EnrolmentTests(TeamCase):
         self.assertEqual(enrol.approve_step(self.store("a"), rid,
                                             display=lambda title, words: shown.setdefault("old", words) is not None),
                          "approved")
-        self.assertEqual(len(shown["new"]), 6)
+        self.assertEqual(len(shown["new"]), enrol.WORD_COUNT)
         self.assertEqual(shown["new"], shown["old"])
         reopened = self.personal("b", "desktop").open()
         self.assertEqual(reopened.get_fields("Example API", ["api_key"]), {"api_key": VALUE})

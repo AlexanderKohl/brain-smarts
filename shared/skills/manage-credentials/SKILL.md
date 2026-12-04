@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.7.1
+  version: 0.8.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-04T07:40:00+10:00
+  updated: 2026-12-04T22:45:00+10:00
 ---
 
 # Credential Management
@@ -527,7 +527,7 @@ passphrase window on Windows, the terminal on macOS and Linux), switches the sto
 recovery words in their window) and the migration, and restarts the agent: on Windows once the person
 has quit it from its tray icon, elsewhere by stopping it itself (see *On macOS and Linux*). With `--join` it also accepts
 the GitHub invitation, adds the team repository to the configuration, takes the team fingerprint
-pasted from the administrator's message, requests enrolment, shows the six words to send back and
+pasted from the administrator's message, requests enrolment, shows the four words to send back and
 waits until the administrator has enrolled and admitted the computer. Each step says how long it took,
 and a step already done is skipped, so the command is simply run again after an interruption: the
 migration counts as done only when the newest record of this vault names no sign-in it could not move
@@ -538,19 +538,25 @@ each entry is current before running `migrate_to_store.py --replace` themselves.
 A person's second computer finds their store already made on GitHub. Setup then adds the computer to
 it instead of creating one: on a computer that already has the store the person runs `python
 brain_secrets.py add-computer`, which prints the personal fingerprint and waits; setup takes the pasted
-fingerprint, requests enrolment, and both screens show the same six words. The second computer's own
+fingerprint, requests enrolment, and both screens show the same four words. The second computer's own
 old vault is left as it is and never copied over the store, which may be newer.
 
 On an administrator's computer, `python brain_secrets.py invite --login L --group G` invites the
 person on GitHub, prints the message to send them (the team fingerprint and the `setup_store.py
---join` command), then waits: it answers their request, shows the six words to compare with the words
+--join` command), then waits: it answers their request, shows the four words to compare with the words
 they send back, enrols the computer and admits the person to the groups (a second computer of a
-member keeps its groups). The fingerprint and the six words are not secrets, so a message app carries
+member keeps its groups). The fingerprint and the four words are not secrets, so a message app carries
 them; the person's passphrase and recovery words never leave their own windows. Both ends must finish
 within the enrolment's ten minutes once the request is written, the comparison of the words included;
 an expired request is replaced by a new one, with new words. `invite` answers only the request it chose
 for that login: if the request changes between choosing and answering, the attempt is let go. A run
 stopped between enrolment and admission is finished by running `invite` again.
+
+Before a computer is enrolled (from 0.8.0), the words window and the terminal name the person's login
+and the computer's name. When the person is already in the team, they also say that the new computer
+gets everything that person can read, and whether the person is an administrator; the administrator
+then types the person's login to approve. A wrong login enrols nothing. `invite` and `enrol-approve`
+both ask this way.
 
 The rehearsal (rehearsal/README.md) is not part of a person's setup: it tests a new version of the
 store's code with throwaway secrets, and whoever changes that code runs it on that commit before the
@@ -686,30 +692,30 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   itself. The relay tests it, then `relay-revoke` revokes the old grant at the provider and shows it
   dead, the store's copy is deleted with `delete --entry E --field F`, and `relay-serve` starts serving.
   Until then connectors keep using the store's copy; after it, `gads.py connect` and the like refuse.
-- A rotating sign-in that only its owner's personal store has ever held may instead be moved in
-  (`relay-move --credential highlevel --entry ghl-agency-oauth`, HighLevel only): under the store's
-  refresh lock this computer's refresher is switched off for good and the client id and secret, the
-  refresh token and the company id are sealed to the relay. HighLevel rotates the refresh token on the
-  relay's first refresh, so the store's copy is dead from then on; that rotation is the revocation.
+- Moving a rotating sign-in from a personal store into the relay (`relay-move`) is switched off from
+  0.8.0: the command refuses with "comes with Stage 3". It sent the refresh token to the relay before
+  this computer had recorded that it stops refreshing, so a crash between the two steps could leave two
+  refreshers. The safe handover comes with Stage 3 of the credential admin page. Until then, enter the
+  credential fresh at the relay with `relay-put` or `relay-connect`.
 - Joining is one command for a new member: `setup_store.py --join` (from the invitation message), once
   the computer is enrolled and admitted, also accepts the read-only invitation to `brain-team-relay`,
   clones it, makes the relay key and leaves its enrolment in the team repository; the administrator's
   `invite` adds it to relay.json and sends that invitation itself: read only where the repository belongs
   to an organisation, write where it belongs to a person (GitHub allows nothing else there; the relay
   still takes only relay.json commits an administrator signed).
-- `relay-page` serves the assignment page on 127.0.0.1 on an administrator's computer: every relayed
-  credential with its state and who may use it, every person and group, and the people invited who
-  have not joined. A tick gives a person a credential (through the credential's own group), a group a
-  credential, or a person a group; each is signed here and pushed, and the relay serves it within a
-  minute, with nothing to do on the person's side. The printed address works once (a second visit
-  needs the command run again); a person uses a credential only through a group, administrators
+- The assignment ticks are now on the Groups screen of the credential admin page (see *The credential
+  admin page* below); `relay-page` is kept as another name for `admin-page` and opens the same page. A
+  tick gives a person a credential (through the credential's own group), a group a credential, or a
+  person a group; each is signed here and pushed, and the relay serves it within a minute, with nothing
+  to do on the person's side. A person uses a credential only through a group, administrators
   included; a person tick that would also give the credential to others already in its own group is
   refused. Every change to relay.json – a tick, an admission, a `relay-*` command – is one step under a
   lock on the clone: pull, check against what GitHub holds, sign, push; it counts as made only when
   GitHub's branch holds it, and a version that did not land is dropped from the clone. An enrolment or a
   relay.json that does not verify is never signed or taken as admission.
 - `relay-status`, `relay-log`, `relay-disable`/`relay-enable` (`--credential` or `--person`, at once)
-  and `relay-delete` are the administrator's tools; `relay-keygen` makes the relay's own key, writes its
+  and `relay-delete` are the administrator's tools; `relay-admit --waiting LOGIN/COMPUTER` admits the
+  relay key that a joining computer's setup left, after a manual `enrol-approve --team`; `relay-keygen` makes the relay's own key, writes its
   recovery file sealed to the personal recovery key and sets it in Railway. `relay-status` first names
   the relay's version and commit (`relay 0.6.0 (abc123def456)`); a relay that names none is 0.5.3 or
   older, and a command that needs a newer relay refuses it with "deploy brain-relay first".
@@ -740,11 +746,77 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   than the one named. `relay-signout --credential C` revokes the member's own grant at the provider;
   `relay-revoke-grant --credential C --person L` is the administrator's; `relay-disable --person L` also
   stops a sign-in. A person removed from the team policy loses their grants at the relay a day later.
-  The page shows who has connected.
+  The admin page shows who has connected.
 
 A connector in relay mode (`google-ads-access` first) passes the method, URL, headers, body and a token
 selector to `team_relay/client.py`; the relay adds the credential and filters the answer. When the relay
 cannot be reached, every relayed call fails at once and names the relay's address.
+
+## The credential admin page
+
+From 0.8.0 one local web page lets a person look after the team's credentials without an AI beside
+them. It is a thin front end: every button runs one of the commands above, unchanged, with the same
+checks, questions and failures as in a terminal, no stronger and no weaker. Open it on your own
+computer:
+
+```powershell
+cd <brain-root>   # the folder holding CONTRACT.md (brain_root in /memory/OWNER.md)
+python shared/skills/manage-credentials/scripts/brain_secrets.py admin-page
+```
+
+`brain_secrets.py relay-page` is another name for the same command. The page runs on this computer
+only (127.0.0.1) and is never put on Railway or any other server.
+
+**What it shows.** An overview (counts per home and kind, relay credentials that have ended or are
+uncertain first, computers waiting, the running job, store status, skill version); one table of every
+credential across the personal store, the team groups and the relay, with its kind, home, field names,
+who may use it, who refreshes it and its health (`serving`, `ended`, `uncertain`, `disabled on this
+computer` or `unknown`); people, with their groups, computers and per-person sign-ins; groups; this
+computer's store health; and a help screen. The time of the last refresh is shown as unknown for now.
+No secret value ever reaches the page, the address bar or a log: values are typed only into the masked
+window that opens on this computer.
+
+**What it runs.** Adding a credential step by step (kind, home, name and fields, who may use it);
+`put`, `delete` (type the name to confirm), `replace-signin`, `handover-release`, `handover-accept`,
+`supersede`, `share`, `share-accept`, `unfinished`, `grant-scan`, `recovery-package`, `add-computer`; the relay's `relay-put`,
+`relay-record`, `relay-connect`, `relay-test`, `relay-disable` and `relay-enable`, `relay-account`,
+`relay-signin` and `relay-signout`, `relay-log`; and for people `invite`, approving a waiting computer
+(then `team-admit` and `relay-admit --waiting`), `team-admit`, `team-groups` and `team-remove`, which
+lists the provider secrets to change. The assignment ticks are on the Groups screen. A command's own
+question appears on the page, and its answer is checked exactly as in a terminal. One job runs at a
+time. **Cancel** acts only while a job waits for you on the page or in a window, as Ctrl+C at that
+question would; while `invite` waits for the other person's computer it cannot be cancelled, and a
+cancelled `invite` leaves the invitations already sent in effect. The page shows only what this
+computer's identity allows; a person who is not an administrator sees their own store, sign-ins, shares
+and computers.
+
+**What stays on the command line, and why.** These have no button; the help screen shows the exact
+command to copy:
+
+- `relay-delete`, `relay-serve`, `relay-revoke` and `relay-revoke-grant`, until Stage 2. They act on a
+  credential by name, and the relay may have replaced that credential since the page showed it; their
+  requests cannot yet say "only if it is still the one I saw". Stage 2 adds that check and brings them to
+  the page.
+- `relay-move`, which is switched off everywhere until Stage 3 (see *The team credential relay*).
+- Commands not listed above, such as `restore`, the relay's set-up commands (`relay-init`,
+  `relay-keygen`, `relay-enrol`) and the setup and migration scripts: they are run rarely, or once per
+  computer, and stay in the terminal.
+
+**The address works once and cannot be bookmarked.** The command opens your browser at an address
+carrying a one-time code, spent on the first visit; a bookmark or a second tab gets nothing. On macOS
+and Linux a small file in the private runtime folder opens it instead and is deleted after the first
+visit or after 60 seconds. To open the page again, stop the command (Ctrl+C) and run it again. The page
+also stops after 10 minutes with no mouse or keyboard use, unless a job is running.
+
+**The start-up proof, and when it refuses.** Before it loads any key, the command checks that nobody
+else on this computer can change what it is about to run: Python and its folders, the skill, the store
+configuration, the runtime folder, each store clone, and Git, GitHub's `gh` and SSH. It then writes its
+own Git and SSH settings and checks each clone's settings against a short list. When something fails it
+does not start: it prints "The credential admin page does not start:" with one line per problem, each
+naming the path or setting and its repair (for example, removing another user's right to change a
+folder, or a setting the clone should not have). Make each repair, or ask an administrator to, then run
+the command again. When it refuses, no key has been loaded and no credential touched. Your Git name and e-mail must be
+set in your global Git settings.
 
 ## Change the recovery passphrase
 

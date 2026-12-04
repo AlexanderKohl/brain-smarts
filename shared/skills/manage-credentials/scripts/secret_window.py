@@ -246,12 +246,14 @@ def show_recovery_words(words: list[str]) -> bool:
     return bool(confirmed)
 
 
-COMPARE_WORDS = ("Compare these six words with the words on the other computer's screen. "
+COMPARE_WORDS = ("Compare these four words with the words on the other computer's screen. "
                  "They are shown only here, never in the chat.")
 
 
 def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare: bool = True) -> bool:
-    """Show the six enrolment words on this screen only: never printed, logged or returned. True
+    """Show the enrolment words on this screen only: never printed, logged or returned. The title,
+    which names the login and the computer being enrolled (enrol.identity_lines), is also shown as
+    the window's first line, since a title bar may cut it short. True
     when the person presses "They match" after comparing them with the other computer's words;
     False on "They differ", Esc or close. With compare False (the new computer, whose person sends
     the words on by hand) there is one button, "Done", and the result is True."""
@@ -262,6 +264,8 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
         root.resizable(False, False)
         frame = tkinter.Frame(root, padx=16, pady=12)
         frame.pack(fill="both", expand=True)
+        tkinter.Label(frame, text=title, font=("TkDefaultFont", 11, "bold"), justify="left",
+                      wraplength=420).pack(anchor="w", pady=(0, 6))
         tkinter.Label(frame, text=intro, justify="left", wraplength=420).pack(anchor="w", pady=(0, 8))
         tkinter.Label(frame, text="  ".join(words), font=("Courier", 14, "bold")).pack(pady=(0, 10))
         buttons = tkinter.Frame(frame)

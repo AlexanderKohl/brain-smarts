@@ -7,7 +7,9 @@ the computer's relay key and leaves its relay enrolment (a public key, signed by
 key) in the team repository as `requests/<id>.relay.json`. It then waits until relay.json names the key.
 
 The administrator's `invite`, which waited for the store enrolment, waits on for that file, checks it
-against the team policy, adds the key to relay.json (signed and pushed) and removes the file. The file
+against the team policy, adds the key to relay.json (signed and pushed) and removes the file. After a
+manual approval (`enrol-approve --team`), which ends at the store enrolment, the same wait is run on its
+own as `relay-admit --waiting LOGIN/COMPUTER` (`parse_waiting`, then `admit_waiting`). The file
 holds a public key only; commit acceptance treats it like the other request files, outside the policy."""
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any, Callable
 import child_process
 from secret_store import canonical
 from secret_store.errors import SecretStoreError
+from secret_store.policy import NAME
 
 RELAY_REPOSITORY = "brain-team-relay"
 POLL = 5.0
@@ -112,14 +115,28 @@ def join_relay(team: Any, github: Any, team_url: str, clone: Path, say: Callable
 
 # ---------------------------------------------------------------- the administrator's computer
 
+def parse_waiting(text: str) -> tuple[str, str]:
+    """LOGIN/COMPUTER, as `relay-admit --waiting` takes it, into its two names, each checked with the
+    policy's own name rule."""
+    login, slash, computer = text.partition("/") if isinstance(text, str) else ("", "", "")
+    if not slash or not NAME.fullmatch(login) or not NAME.fullmatch(computer):
+        raise SecretStoreError("--waiting takes LOGIN/COMPUTER, as the team policy names them")
+    return login, computer
+
+
 def admit_waiting(store: Any, login: str, computer: str, say: Callable[[str], None] = print,
                   poll: float = POLL, wait: float = WAIT, clock: Callable[[], float] = time.time,
                   sleep: Callable[[float], None] = time.sleep) -> None:
     """Wait for login/computer's relay enrolment, check it, add the key to relay.json, remove the file.
     A file at that path that does not verify for login/computer is left alone and the wait goes on, so
-    only a valid enrolment, or the deadline, ends it."""
+    only a valid enrolment, or the deadline, ends it. Called on its own (after a manual approval), it
+    refuses at once a login/computer the team policy has not enrolled, rather than waiting for it."""
     from . import document, keys
     path = request_path(login, computer)
+    store.open()
+    if (login, computer) not in store.policy.computers:
+        raise SecretStoreError(f"{login}/{computer} is not enrolled in the team store; approve its store "
+                               "enrolment first (enrol-approve --team)")
     deadline = clock() + wait
     refused = None
     while True:

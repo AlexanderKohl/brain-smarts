@@ -38,7 +38,8 @@ class SecondComputerCase(TeamCase):
         rid = enrol.request(new, fingerprint)
         self.assertEqual(enrol.approve_step(approver, rid), "answered")
         enrol.prove(new, rid, display=match)
-        self.assertEqual(enrol.approve_step(approver, rid, display=match), "approved")
+        self.assertEqual(enrol.approve_step(approver, rid, display=match,  # vault H2: the login typed
+                                            confirm=lambda _prompt: new.config["person"]), "approved")
 
     def first_computer(self):
         """pc1: init, team-init, the group with the person in it (the rehearsal's step 6 team store)."""

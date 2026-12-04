@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "admin_page/schemas/job.json",
+  "title": "A job of the admin page",
+  "description": "What GET /api/jobs/ID, POST /api/run, /api/jobs/ID/answer and /api/jobs/ID/cancel return (jobs.Runner public form, design 1.4). Names, states, registered codes, typed events and the command's own prompt text; never a secret value, command output or exception text. Times are seconds since the epoch.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "command", "fields", "state", "codes", "events", "prompt", "waiting", "cancellable", "exit_code", "started", "ended"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "command": {
+      "type": "string",
+      "description": "The form id (forms.REGISTRY key) the job was started from."
+    },
+    "fields": {
+      "type": "object",
+      "description": "The form's fields as submitted: names only, never a secret field; a value longer than 300 characters (a pasted record) is shown as (given).",
+      "additionalProperties": {
+        "anyOf": [
+          {"type": "string", "maxLength": 300},
+          {"type": "boolean"},
+          {"type": "array", "items": {"type": "string", "maxLength": 300}}
+        ]
+      }
+    },
+    "state": {"enum": ["running", "needs-input", "done", "failed", "cancelled"]},
+    "codes": {
+      "type": "array",
+      "description": "In order: started; window-open, prompt and approve as the command waits; then finished with exit_code (done), refused or no-window with reason (failed), or cancelled (and invitations-in-effect for a cancelled invite).",
+      "items": {"$ref": "code.json#/$defs/job_code"}
+    },
+    "events": {
+      "type": "array",
+      "description": "Typed events in the order the command raised them; a kind or parameter failing its pattern is {\"kind\": \"unregistered\"}.",
+      "items": {"$ref": "code.json#/$defs/event"}
+    },
+    "prompt": {
+      "description": "While state is needs-input: the one-use id the answer must carry, and either the command's own confirm prompt (kind confirm; the typed text goes back unchanged, empty text declines) or the words window's question (kind approve; answer approve or reject).",
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text", "kind"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+            "text": {"type": "string", "maxLength": 2000},
+            "kind": {"enum": ["confirm", "approve"]}
+          }
+        }
+      ]
+    },
+    "waiting": {
+      "description": "page while a prompt waits for the page, window while the masked window is open, null otherwise (the command runs or polls on its own).",
+      "enum": [null, "page", "window"]
+    },
+    "cancellable": {
+      "type": "boolean",
+      "description": "True only while the job waits for the page or a window (Cancel is the page's Ctrl+C); false while the command polls on its own."
+    },
+    "exit_code": {"type": ["integer", "null"]},
+    "started": {"type": "number"},
+    "ended": {"type": ["number", "null"]}
+  },
+  "$defs": {
+    "answer": {
+      "description": "The body of POST /api/jobs/ID/answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt", "text"],
+      "properties": {
+        "prompt": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "text": {"type": "string", "maxLength": 1000}
+      }
+    },
+    "run": {
+      "description": "The body of POST /api/run: a form id and its fields (forms.REGISTRY; Form.argv checks them). A pasted record (relay-record) is the field record.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["form", "fields"],
+      "properties": {
+        "form": {"type": "string"},
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {"type": "string"},
+              {"type": "boolean"},
+              {"type": "array", "items": {"type": "string"}, "maxItems": 50},
+              {"type": "null"}
+            ]
+          }
+        }
+      }
+    }
+  }
+}

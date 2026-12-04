@@ -1,15 +1,17 @@
 """Both ends of a team enrolment, waited for, so that nobody copies a request id between computers.
 
 invite_member (an administrator's computer) waits for a request from one login, answers it, shows
-the six words for comparison with the words the new member sends by hand, enrols the computer and
+the four words, with the login and the computer, for comparison with the words the new member
+sends by hand, takes the login typed when the person already exists (enrol.approve, vault review
+H2), enrols the computer and
 admits the person to their first groups. join_team (the new member's computer) writes the request,
-waits for the answer, shows the six words to send, and waits until the computer is enrolled and the
+waits for the answer, shows the four words to send, and waits until the computer is enrolled and the
 person admitted.
 
 The two computers meet only through the team repository, by the store's own verified pull
 (store.open). Every write is one the enrolment protocol (enrol.py) and the administrator
 transactions (team.py) already make; this module adds the waiting and the choice of request, and no
-write of its own. The fingerprint and the six words are not secrets: the fingerprint names the
+write of its own. The fingerprint and the four words are not secrets: the fingerprint names the
 team's trust root, and the words only show that nobody stood between the two computers. Neither is
 printed here: the fingerprint is printed by the command, the words appear in a local window only."""
 
@@ -26,11 +28,12 @@ from .policy import object_hash
 POLL = 5.0  # seconds between pulls while waiting for the other computer
 WAIT = 2 * 60 * 60  # how long either end waits in all before it gives up
 
-SEND_WORDS = ("Send these six words to the administrator who invited you (a message is fine: they are "
-              "not a secret). Their computer shows the same six words and asks them to compare.")
-CHECK_WORDS = ("Compare these six words with the six words of the new computer (sent to you, or on its own "
-               "screen). Press \"They match\" only when all six are the same, in the same order.")
-OWN_WORDS = ("Your other computer shows six words too, in its own window. They must be the same, in the same "
+SEND_WORDS = ("Send these four words to the administrator who invited you (a message is fine: they are "
+              "not a secret). Their computer shows the same four words and asks them to compare.")
+CHECK_WORDS = ("Compare these four words with the four words of the new computer (sent to you, or on its own "
+               "screen), and check the login and the computer named above them. Press \"They match\" only "
+               "when all four are the same, in the same order, and the names are the ones you expect.")
+OWN_WORDS = ("Your other computer shows four words too, in its own window. They must be the same, in the same "
              "order; press \"They match\" there. Press Done here.")
 
 
@@ -84,11 +87,13 @@ def check_can_invite(store, groups: list[str]) -> None:
 
 
 def invite_member(store, login: str, groups: list[str], display: Callable | None = None, *,
-                  say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
+                  confirm: Callable[[str], str] | None = None, say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
                   clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> str:
     """Administrator: wait for login's request, answer it, compare words, enrol, admit. Returns the
     computer that was enrolled. A request that expires or ends on mismatches is let go, and the next
-    request from the same login is taken up."""
+    request from the same login is taken up. confirm is passed to enrol.approve, which asks through it
+    for the login typed when the person already has a computer (vault review H2); a cancellation it
+    raises (a BaseException, not a SecretStoreError) is not caught here and ends the invitation."""
     display = display or _show(CHECK_WORDS, True)
     store.open()
     check_can_invite(store, groups)
@@ -120,9 +125,10 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                 say("That enrolment request expired before it finished; waiting for a new one (it will show new words).")
                 rid = None
             elif _request_path(store, rid, ".proof").exists():
-                say(f"The words window is open: compare it with the six words {login} sends you.")
+                say(f"The words window is open for {login}/{request.get('computer')}: compare it with the four "
+                    f"words {login} sends you.")
                 try:
-                    enrol.approve(store, rid, display, clock=clock)
+                    enrol.approve(store, rid, display, clock=clock, confirm=confirm, say=say)
                 except SecretStoreError as error:
                     say(f"Not enrolled: {error}.")
                     if enrol._load_pending(store, rid) is None:  # the attempt has ended
@@ -153,7 +159,7 @@ def join_team(store, fingerprint: str | None, display: Callable | None = None, *
               say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
               clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> list[str]:
     """New member: request enrolment (pinning the trust root by fingerprint at the first open), show
-    the six words once the administrator has answered, and wait until this computer is enrolled and
+    the four words once the administrator has answered, and wait until this computer is enrolled and
     its person admitted. A request that expires or ends is replaced by a new one. Returns the groups."""
     display = display or _show(SEND_WORDS, False)
     me = (store.config["person"], store.config["computer"])
@@ -204,4 +210,4 @@ def _follow(store, rid: str, me: tuple[str, str], display: Callable, say: Callab
         if not shown and _request_path(store, rid, ".answer").exists():
             enrol.prove(store, rid, display, now)
             shown = True
-            say("Send the six words from the window to the administrator; waiting for their approval.")
+            say("Send the four words from the window to the administrator; waiting for their approval.")

@@ -323,8 +323,9 @@ class SecretRepo:
         after the child is created. An OSError from the launch (no child was created) leaves it unset;
         any other exception out of the launch (an interrupt while it is under way, or between the
         child's creation and the mark) sets it, since the launch may have happened. An exception while
-        the output is collected ends the child as subprocess.run does; the mark stays set."""
-        command = ["git", "commit", "--quiet", "--no-verify", "-m", message]
+        the output is collected ends the child as subprocess.run does; the mark stays set. git is
+        resolved by child_process.command, the one resolver run and popen use (admin page plan 1.5)."""
+        command = child_process.command("git", ["commit", "--quiet", "--no-verify", "-m", message])
         try:
             child = child_process.popen(command, cwd=str(self.path), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.commit_started = True

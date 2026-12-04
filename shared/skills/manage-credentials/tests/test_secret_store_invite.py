@@ -62,7 +62,7 @@ class BothEndsTest(InviteCase):
         self.assertFalse(failure, failure)
         self.assertEqual(result["computer"], "desk")
         self.assertEqual(groups, ["ops"])
-        self.assertEqual(len(shown["member"]), 6)
+        self.assertEqual(len(shown["member"]), enrol.WORD_COUNT)
         self.assertEqual(shown["member"], shown["admin"])
         reader = self.member("bob-pc", "bob", "desk").open()
         self.assertEqual(reader.get_fields("Ops API", ["api_key"], group="ops"), {"api_key": VALUE})
@@ -139,7 +139,8 @@ class AdministratorTest(InviteCase):
                 enrol.prove(laptop, rid["id"], display=match, now=clock.now)
 
         clock = Clock(play)
-        invite.invite_member(self.admin, "bob", ["ops"], match, say=self.said.append, clock=clock, sleep=clock.sleep)
+        invite.invite_member(self.admin, "bob", ["ops"], match, confirm=lambda _prompt: "bob",  # vault H2
+                             say=self.said.append, clock=clock, sleep=clock.sleep)
         self.assertEqual(invite.groups_of(self.admin.open(), "bob"), ["finance"])
         self.assertTrue(any("already in finance" in line for line in self.said))
 

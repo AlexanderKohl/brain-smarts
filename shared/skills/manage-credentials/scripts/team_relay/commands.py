@@ -3,26 +3,32 @@ into the masked window; output names credentials, fields, states, people and com
 value. Every command that changes the relay or its document is an administrator's.
 
   relay-enrol [--out FILE]                     this computer: make its relay key, write the enrolment
-  relay-admit (--enrolment FILE | --this-computer)   administrator: add a computer to relay.json
+  relay-admit (--enrolment FILE | --this-computer | --waiting LOGIN/COMPUTER)
+                                               administrator: add a computer to relay.json; --waiting takes
+                                               the key an enrolled computer's setup left (join.admit_waiting)
   relay-init --url URL --relay-key PUBLIC      administrator: the first relay.json
   relay-keygen --recovery-file FILE --railway-project ID --railway-environment ID --railway-service ID
                                                administrator: the relay's key pair (6.1, 6.3)
   relay-record --credential C (--file RECORD.json | --remove)   administrator: a credential's record
   relay-put --credential C --secret FIELD [...]   administrator: fields typed straight to the relay
   relay-connect --credential C                 administrator: the relay's own browser sign-in
-  relay-move --credential C --entry E [--field F]  administrator: move one's own sign-in in (HighLevel)
+  relay-move --credential C --entry E [--field F]  refused: the handover comes with Stage 3 of the admin page
   relay-revoke --credential C (--old-entry E [--old-field F] [--group G] | --no-old-secret)
   relay-serve --credential C                   administrator: serve, once the store copy is deleted
   relay-test --credential C                    administrator: test a credential waiting in pending-test again
   relay-status | relay-log [--person L] [--credential C] [--since DATE]
-  relay-page                                   administrator: the assignment page, on this computer only
+  relay-page                                   the credential admin page (an alias of admin-page)
   relay-disable | relay-enable (--credential C | --person L)
   relay-delete --credential C                  administrator: remove a credential from the relay
   relay-account --credential C --person L (--account ADDRESS | --remove)   administrator: the one account a
                                                person may connect to a per-person credential (design 16, D1)
   relay-revoke-grant --credential C --person L administrator: end a person's own grant at the provider
   relay-signin --credential C                  a member: connect your own account (design 16.3)
-  relay-signout --credential C                 a member: disconnect it, revoked at the provider (16.5)"""
+  relay-signout --credential C                 a member: disconnect it, revoked at the provider (16.5)
+
+relay-delete, relay-serve, relay-revoke and relay-revoke-grant are command-line only throughout Stage 1
+of the admin page (design credential-admin-page.md 1.3): their requests carry no expected identity or
+revision, so the page shows their command lines and offers no form."""
 
 from __future__ import annotations
 
@@ -41,6 +47,9 @@ COMMANDS = ("relay-account", "relay-admit", "relay-connect", "relay-delete", "re
             "relay-enrol", "relay-init", "relay-keygen", "relay-log", "relay-move", "relay-put", "relay-record",
             "relay-revoke", "relay-revoke-grant", "relay-page", "relay-serve", "relay-signin", "relay-signout",
             "relay-status", "relay-test")
+# Design credential-admin-page.md 1.3: the page offers no form for these, whatever the relay reports.
+COMMAND_LINE_ONLY = ("relay-delete", "relay-serve", "relay-revoke", "relay-revoke-grant")
+NOT_OFFERED = {"relay-move": "comes with Stage 3: the sign-in handover (design credential-admin-stage-3.md)"}
 SIGNIN_WAIT = 300
 # What a member is told before their first sign-in (design 16.9, D5); they type yes to go on.
 DISCLOSURE = ("Your own account will be connected to the team credential relay. The relay keeps your sign-in, "
@@ -51,6 +60,23 @@ DISCLOSURE = ("Your own account will be connected to the team credential relay. 
 CONNECT_WAIT = 300
 
 
+def print_event(kind: str, params: dict) -> None:
+    """Today's terminal text of the relay's typed event (design credential-admin-page.md 1.1)."""
+    if kind != "signin-disclosure":
+        raise ValueError(f"unknown event {kind!r}")
+    print(DISCLOSURE)
+
+
+def _checked_start(client: Any, start: Any) -> str:
+    """Vault M4: a sign-in address the relay returns is opened or shown only when it lies under the
+    relay's own address (the view.url the verified relay document names, which the client was made
+    with). The address itself is never put in the error: it works once and is a credential."""
+    base = str(client.url).rstrip("/") + "/"
+    if not isinstance(start, str) or not start.startswith(base):
+        raise SecretStoreError("the relay answered a sign-in address outside its own address; nothing was opened")
+    return start
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="brain_secrets.py", description="The team credential relay.")
     sub = p.add_subparsers(dest="command", required=True)
@@ -58,6 +84,7 @@ def parser() -> argparse.ArgumentParser:
     admit = sub.add_parser("relay-admit").add_mutually_exclusive_group(required=True)
     admit.add_argument("--enrolment")
     admit.add_argument("--this-computer", action="store_true")
+    admit.add_argument("--waiting", metavar="LOGIN/COMPUTER", help="the relay key an enrolled computer's setup left")
     init = sub.add_parser("relay-init")
     init.add_argument("--url", required=True)
     init.add_argument("--relay-key", required=True, help="the relay's public key, as relay-keygen printed it")
@@ -180,6 +207,20 @@ def relay_admit(enrolment: str | None, this_computer: bool) -> int:
         relay_doc["computers"].setdefault(person, {})[computer] = public
     commit = _change_document(None, change, f"Admit {person}/{computer} to the relay")
     print(f"{person}/{computer} is in relay.json (commit {commit[:12]}); the relay serves it from its next pull.")
+    return 0
+
+
+def relay_admit_waiting(waiting: str, say: Callable[[str], None]) -> int:
+    """The continuation of a manual enrol-approve --team (design credential-admin-page.md 1.2): add the
+    relay key login/computer's setup left in the team repository, as invite does (join.admit_waiting)."""
+    from secret_store.policy import NAME
+    from secret_store.team import TeamStore
+
+    from . import join
+    login, sep, computer = waiting.partition("/")
+    if not sep or not NAME.fullmatch(login) or not NAME.fullmatch(computer):
+        raise SecretStoreError(f"{waiting!r} is not LOGIN/COMPUTER")
+    join.admit_waiting(TeamStore().open(), login, computer, say=say)
     return 0
 
 
@@ -332,8 +373,9 @@ def relay_connect(credential: str, opener: Callable[[str], Any] = webbrowser.ope
     client = _admin_client()
     before = _row(client, credential)
     start = client.admin("connect", {"credential": credential})
+    address = _checked_start(client, start.get("start"))
     print("Opening the browser at the relay's sign-in. Sign in with the account the record names.")
-    opener(start["start"])
+    opener(address)
     waited = 0
     while waited < CONNECT_WAIT:
         sleep(5)
@@ -522,22 +564,25 @@ def _member_client():
 
 
 def relay_signin(credential: str, agreed: bool, opener: Callable[[str], Any] = webbrowser.open,
-                 confirm: Callable[[str], str] | None = None, sleep: Callable[[float], None] = time.sleep) -> int:
-    """Connect this person's own account (16.3). The one-time address is opened in the browser and never
-    logged; it is printed once, to this terminal only, when no browser opens."""
+                 confirm: Callable[[str], str] | None = None, sleep: Callable[[float], None] = time.sleep,
+                 event: Callable[[str, dict], None] | None = None) -> int:
+    """Connect this person's own account (16.3). The disclosure goes out as the signin-disclosure event
+    before the prompt. The one-time address is opened in the browser only when it lies under the relay's
+    own address (vault M4), and never logged; it is printed once, to this terminal only, when no browser
+    opens."""
     client = _member_client()
     before = client.signin_status(credential)
     if not agreed:
-        print(DISCLOSURE)
+        (event or print_event)("signin-disclosure", {"credential": credential})
         if (confirm or input)("Type yes to go on: ").strip().lower() != "yes":
             print("Nothing was changed.")
             return 1
-    start = client.signin(credential)
+    address = _checked_start(client, client.signin(credential).get("start"))
     print(f"Sign in with {before.get('account') or 'the account assigned to you'}.")
-    if opener(start["start"]):
+    if opener(address):
         print("The sign-in is open in your browser.")
     else:
-        print("Open this address in your browser within five minutes; it works once: " + start["start"])
+        print("Open this address in your browser within five minutes; it works once: " + address)
     waited = 0
     while waited < SIGNIN_WAIT:
         sleep(5)
@@ -565,12 +610,24 @@ def relay_delete(credential: str, confirm: Callable[[str], str] | None = None) -
     return 0
 
 
-def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None = None) -> int:
+def _admin_page() -> int:
+    """relay-page is an alias of admin-page (design credential-admin-page.md 1.8)."""
+    from admin_page import launch
+    code = launch.main()
+    return 0 if code is None else code
+
+
+def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None = None,
+         say: Callable[[str], None] = print, event: Callable[[str, dict], None] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command in NOT_OFFERED:
+            raise SecretStoreError(f"{args.command} {NOT_OFFERED[args.command]}; nothing was changed")
         if args.command == "relay-enrol":
             return relay_enrol(args.out)
         if args.command == "relay-admit":
+            if args.waiting:
+                return relay_admit_waiting(args.waiting, say)
             return relay_admit(args.enrolment, args.this_computer)
         if args.command == "relay-init":
             return relay_init(args.url, args.relay_key)
@@ -582,8 +639,6 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
             return relay_record(args.credential, args.file, args.remove)
         if args.command == "relay-put":
             return relay_put(args.credential, args.secret, ask)
-        if args.command == "relay-move":
-            return relay_move(args.credential, args.entry, args.field, confirm)
         if args.command == "relay-connect":
             return relay_connect(args.credential)
         if args.command == "relay-revoke":
@@ -594,8 +649,7 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
         if args.command == "relay-test":
             return relay_test(args.credential)
         if args.command == "relay-page":
-            from .page import relay_page
-            return relay_page()
+            return _admin_page()
         if args.command == "relay-status":
             return relay_status()
         if args.command == "relay-log":
@@ -609,7 +663,7 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
         if args.command == "relay-revoke-grant":
             return relay_revoke_grant(args.credential, args.person, confirm)
         if args.command == "relay-signin":
-            return relay_signin(args.credential, args.yes, confirm=confirm)
+            return relay_signin(args.credential, args.yes, confirm=confirm, event=event)
         if args.command == "relay-signout":
             return relay_signout(args.credential)
     except (SecretStoreError, OSError, ValueError) as error:
