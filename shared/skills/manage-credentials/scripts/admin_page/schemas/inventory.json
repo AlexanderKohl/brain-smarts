@@ -5,7 +5,7 @@
   "description": "What inventory.load(team, personal, clone, client, invited) returns and GET /api/state sends (design 1.2, S1). Loaded on demand under one lock, document.verify applied to the relay document shown. Names, kinds, homes, field names, people, computers, states and times only; never a value. A home that cannot be loaded carries a registered code and the others load (1.7). Times are seconds since the epoch.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["loaded", "identity", "homes", "credentials", "people", "waiting", "groups", "relay", "computer", "skill_version"],
+  "required": ["loaded", "identity", "homes", "credentials", "people", "waiting", "groups", "relay", "computer", "skill_version", "schema", "templates", "requests", "migration"],
   "properties": {
     "loaded": {"type": "number"},
     "identity": {"$ref": "#/$defs/identity"},
@@ -29,7 +29,11 @@
     "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}},
     "relay": {"$ref": "#/$defs/relay"},
     "computer": {"$ref": "#/$defs/computer_health"},
-    "skill_version": {"type": "string", "maxLength": 200}
+    "skill_version": {"type": "string", "maxLength": 200},
+    "schema": {"enum": [1, 2, null], "description": "the team policy's schema; null without a team store (Stage 2)"},
+    "templates": {"type": "array", "items": {"$ref": "#/$defs/template"}, "description": "live templates by name, then retired ones by name"},
+    "requests": {"type": "array", "items": {"$ref": "#/$defs/assignment_request"}, "description": "assignment requests this person may see, oldest first (R2, R3)"},
+    "migration": {"anyOf": [{"$ref": "#/$defs/migration"}, {"type": "null"}]}
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
@@ -84,6 +88,7 @@
         },
         "health": {"enum": ["serving", "ended", "uncertain", "disabled on this computer", "unknown"]},
         "last_refresh": {"const": "unknown", "description": "unknown until Stage 3 adds it"},
+        "access": {"$ref": "#/$defs/access"},
         "relay": {
           "description": "the relay row, for a relay credential: its state and the flags status gives",
           "type": "object",
@@ -93,7 +98,32 @@
             "ended": {"type": "boolean"},
             "uncertain": {"type": "boolean"},
             "disabled": {"type": "boolean"},
-            "provider": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"}
+            "provider": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+            "condition": {
+              "description": "what relay-status reports of the row and its grants; the conditional relay-serve, relay-delete and relay-revoke-grant send it back (R5, R7)",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cid", "incarnation", "revision", "grants"],
+              "properties": {
+                "cid": {"$ref": "#/$defs/name"},
+                "incarnation": {"type": "integer"},
+                "revision": {"type": "integer"},
+                "grants": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["person", "incarnation", "revision", "state"],
+                    "properties": {
+                      "person": {"$ref": "#/$defs/name"},
+                      "incarnation": {"type": "integer"},
+                      "revision": {"type": "integer"},
+                      "state": {"anyOf": [{"type": "string", "pattern": "^[a-z-]{1,40}$"}, {"type": "null"}]}
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -106,6 +136,7 @@
         "login": {"$ref": "#/$defs/name"},
         "administrator": {"type": "boolean"},
         "groups": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "templates": {"type": "array", "items": {"$ref": "#/$defs/name"}, "description": "ids of the live templates the person is on (Stage 2)"},
         "computers": {
           "type": "array",
           "items": {
@@ -143,6 +174,146 @@
         "members": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "entries": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "relay_credentials": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+      }
+    },
+    "access": {
+      "description": "Stage 2: one credential's access fields (R1) and whether this person manages it (R5)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cid", "owner", "co_managers", "people", "templates", "suspended", "manages"],
+      "properties": {
+        "cid": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "owner": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "co_managers": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "people": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "templates": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "suspended": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "manages": {"type": "boolean"}
+      }
+    },
+    "template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "people", "retired", "credentials"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "name": {"type": "string", "maxLength": 128},
+        "people": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "retired": {"type": "boolean"},
+        "credentials": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+      }
+    },
+    "item": {"type": "string", "pattern": "^([A-Za-z0-9_-]{1,128}(/[A-Za-z0-9_-]{1,128}|: [A-Za-z0-9._%+-]{1,128}@[A-Za-z0-9.-]{1,126})?|recovery key)$"},
+    "assignment_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "state", "action", "cid", "home", "by", "created_at", "expires_at", "code", "accepted", "mine", "for_me", "subject", "preview"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "state": {"enum": ["waiting", "stale", "expired", "applied", "invalid"]},
+        "action": {"enum": ["account", "co-manager", "delete", "register", "share", "transfer", "unshare", null]},
+        "cid": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "home": {"enum": ["team", "relay", null]},
+        "by": {"anyOf": [{"$ref": "#/$defs/item"}, {"type": "null"}]},
+        "created_at": {"type": ["string", "null"], "maxLength": 40},
+        "expires_at": {"type": ["string", "null"], "maxLength": 40},
+        "code": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}]},
+        "accepted": {"type": ["boolean", "null"], "description": "a transfer: whether the new owner's acceptance is there"},
+        "mine": {"type": "boolean"},
+        "for_me": {"type": "boolean", "description": "a transfer to this person, waiting for their acceptance"},
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "person": {"$ref": "#/$defs/name"}, "template": {"$ref": "#/$defs/name"},
+            "to": {"$ref": "#/$defs/name"}, "name": {"$ref": "#/$defs/name"}
+          }
+        },
+        "preview": {"anyOf": [{"$ref": "#/$defs/preview"}, {"type": "null"}]}
+      }
+    },
+    "preview": {
+      "description": "preview.diff kept to names (R3); an administrator's Approve sends request_hash back",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_hash", "rows", "lost", "note", "templates", "register", "delete", "code"],
+      "properties": {
+        "request_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "changed", "before", "after", "added", "removed"],
+            "properties": {
+              "field": {"$ref": "#/$defs/name"},
+              "changed": {"type": "boolean"},
+              "before": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/item"}}, {"$ref": "#/$defs/item"}, {"type": "null"}]},
+              "after": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/item"}}, {"$ref": "#/$defs/item"}, {"type": "null"}]},
+              "added": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+              "removed": {"type": "array", "items": {"$ref": "#/$defs/item"}}
+            }
+          }
+        },
+        "lost": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+        "note": {"type": "boolean", "description": "a template is attached: the delegation note is shown"},
+        "templates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "people", "retired"],
+            "properties": {
+              "id": {"$ref": "#/$defs/name"}, "name": {"type": "string", "maxLength": 128},
+              "people": {"type": "array", "items": {"$ref": "#/$defs/name"}}, "retired": {"type": "boolean"}
+            }
+          }
+        },
+        "register": {
+          "anyOf": [{"type": "null"}, {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "kind", "fields", "owner", "readers", "suspended_on"],
+            "properties": {
+              "name": {"$ref": "#/$defs/name"}, "kind": {"const": "static"},
+              "fields": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+              "owner": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+              "readers": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+              "suspended_on": {"type": "array", "items": {"$ref": "#/$defs/name"}, "description": "every credential id that suspends the requester: Approve is refused"}
+            }
+          }]
+        },
+        "delete": {
+          "anyOf": [{"type": "null"}, {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["objects", "indexes", "retire"],
+            "properties": {
+              "objects": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+              "indexes": {"type": "array", "items": {"$ref": "#/$defs/name"}},
+              "retire": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]}
+            }
+          }]
+        },
+        "code": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}]}
+      }
+    },
+    "migration": {
+      "description": "Where the migration from groups stands (M3, M4) and the actions offered; there is never an undo",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "actions", "policy_epoch", "relay_epoch", "required"],
+      "properties": {
+        "state": {"enum": ["groups", "migration-incomplete", "published", "served", "unknown"]},
+        "actions": {"type": "array", "items": {"enum": ["gate", "compare", "publish", "finish"]}},
+        "policy_epoch": {"type": ["integer", "null"]},
+        "relay_epoch": {"type": ["integer", "null"]},
+        "required": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["skill", "relay"],
+          "properties": {"skill": {"type": "string", "maxLength": 40}, "relay": {"type": "string", "maxLength": 40}}
+        }
       }
     },
     "relay": {

@@ -117,12 +117,37 @@ class Revocation(unittest.TestCase):
                 self.assertIn(words, run(commands.relay_signout, "google-workspace")[1])
 
     def test_revoke_grant_asks_for_the_login_typed_again(self):
-        admin = mock.Mock(admin=mock.Mock(return_value={"revoked": "done"}))
+        # Stage 2 (R7): once the login is typed again, relay-status is read for the grant's condition,
+        # then revoke-grant is sent with it; nothing reaches the relay before the login is typed.
+        status = {"credentials": [], "grants": [
+            {"credential": "google-workspace", "person": "bob", "cid": "c-1", "incarnation": 4, "revision": 2},
+            {"credential": "google-workspace", "person": "carol", "cid": "c-1", "incarnation": 5, "revision": 1}]}
+        admin = mock.Mock(admin=mock.Mock(side_effect=lambda op, *_a: status if op == "status" else {"revoked": "done"}))
         with mock.patch.object(commands, "_admin_client", return_value=admin):
             self.assertEqual(run(commands.relay_revoke_grant, "google-workspace", "bob", lambda _q: "alice")[0], 1)
             admin.admin.assert_not_called()
             self.assertEqual(run(commands.relay_revoke_grant, "google-workspace", "bob", lambda _q: "bob")[0], 0)
-        admin.admin.assert_called_once_with("revoke-grant", {"credential": "google-workspace", "person": "bob"})
+        self.assertEqual(admin.admin.call_args_list, [
+            mock.call("status"),
+            mock.call("revoke-grant", {"credential": "google-workspace", "person": "bob", "condition":
+                                       {"cid": "c-1", "incarnation": 4, "revision": 2, "person": "bob"}})])
+
+    def test_revoke_grant_without_a_reported_incarnation_sends_no_condition(self):
+        admin = mock.Mock(admin=mock.Mock(side_effect=lambda op, *_a: {"grants": [
+            {"credential": "google-workspace", "person": "bob", "revision": 1}]} if op == "status"
+            else {"revoked": "done"}))
+        with mock.patch.object(commands, "_admin_client", return_value=admin):
+            self.assertEqual(run(commands.relay_revoke_grant, "google-workspace", "bob", lambda _q: "bob")[0], 0)
+        admin.admin.assert_called_with("revoke-grant", {"credential": "google-workspace", "person": "bob"})
+
+    def test_revoke_grant_sends_the_condition_the_page_read(self):
+        shown = {"cid": "c-1", "person": "bob", "incarnation": 4, "revision": 2}
+        admin = mock.Mock(admin=mock.Mock(return_value={"revoked": "done"}))
+        with mock.patch.object(commands, "_admin_client", return_value=admin):
+            self.assertEqual(run(commands.relay_revoke_grant, "google-workspace", "bob", lambda _q: "bob",
+                                 shown)[0], 0)
+        admin.admin.assert_called_once_with("revoke-grant", {"credential": "google-workspace", "person": "bob",
+                                                             "condition": shown})
 
 
 class Accounts(unittest.TestCase):

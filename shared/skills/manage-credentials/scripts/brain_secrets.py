@@ -23,7 +23,20 @@
   brain_secrets.py add-computer                   one of your computers: print the personal fingerprint, then
                                                   wait for your new computer (setup_store.py), compare, enrol
   brain_secrets.py team-admit --login L --group G [--group G ...]
-  brain_secrets.py team-groups --login L --group G [...]  |  team-groups --create G [--create G ...]
+  brain_secrets.py template list | create --name N [--person L ...] | rename --id T --name N | retire --id T
+                         | people --id T (--person L [--person L ...] | --nobody)
+                                                  administrator: the templates of a schema-2 team (design
+                                                  credential-admin-stage-2.md, R1); team-groups is gone
+  brain_secrets.py request list | show --id ID | approve --id ID | decline --id ID | accept --id ID | cleanup
+  brain_secrets.py request make --action A (--credential NAME | --cid CID) [--home team|relay]
+                         [--person L] [--template T] [--to L] [--account ADDRESS] [--add | --remove]
+  brain_secrets.py request register --entry NAME --secret FIELD [--secret FIELD ...]
+                                                  an owner or co-manager asks, an administrator approves
+                                                  (R2 to R4); an administrator's own make applies at once
+  brain_secrets.py suspend --login L [--cid C ...] [--clear]    administrator: suspend on credentials (R1)
+  brain_secrets.py revoke --login L --cid C       administrator: remove all of L's access to one credential
+  brain_secrets.py migrate-templates gate | compare | publish | finish
+                                                  administrator: the migration from groups (M1 to M4); no undo
   brain_secrets.py team-remove --login L [--computer C]
   brain_secrets.py handover-release --entry E --to PERSON/COMPUTER [--group G]   old refresher: release
   brain_secrets.py handover-accept --entry E [--group G]                         administrator: move it
@@ -46,10 +59,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brain_secrets_relay import (
+    RelaySide, _fmt, _payload, _snapshot, _resolve, _relay_edit, _request_make, _preview_lines,
+    _request, _template, _relay_cids, _suspend, _revoke, _migrate, _ask_window,
+)
 
 _GROUPED = ("list", "put", "get-check", "delete", "handover-release", "handover-accept", "supersede",
             "replace-signin")
 WORDS_FIELD = "Recovery words"
+STAGE_2 = ("migrate-templates", "request", "revoke", "suspend", "template")  # design credential-admin-stage-2.md, P
 PAGE_COMMANDS = ("admin-page", "relay-page")  # design credential-admin-page.md 1.8: relay-page is an alias
 EVENTS = ("invitation", "signin-disclosure", "rotate-after-removal")  # design 1.1: the three typed events
 
@@ -122,10 +140,7 @@ def _parser() -> argparse.ArgumentParser:
     admit = sub.add_parser("team-admit", help="admit an enrolled person to their first groups")
     admit.add_argument("--login", required=True)
     admit.add_argument("--group", action="append", required=True)
-    groups = sub.add_parser("team-groups", help="create groups, or set a person's groups")
-    groups.add_argument("--login")
-    groups.add_argument("--group", action="append", default=[])
-    groups.add_argument("--create", action="append", default=[])
+    _stage_2_parsers(sub)
     remove = sub.add_parser("team-remove", help="remove a person or one of their computers")
     remove.add_argument("--login", required=True)
     remove.add_argument("--computer")
@@ -156,6 +171,60 @@ def _parser() -> argparse.ArgumentParser:
     act.add_argument("--apply", metavar="ID", help="write the kept values over the present ones")
     act.add_argument("--discard", metavar="ID", help="remove the kept values for good (type the id to confirm)")
     return parser
+
+
+def _stage_2_parsers(sub) -> None:
+    """The Stage 2 commands (design credential-admin-stage-2.md, P, packet 2E)."""
+    template = sub.add_parser("template", help="administrator: create, rename, retire templates or set their people")
+    tsub = template.add_subparsers(dest="step", required=True)
+    tsub.add_parser("list")
+    create = tsub.add_parser("create")
+    create.add_argument("--name", required=True)
+    create.add_argument("--person", action="append", default=[])
+    rename = tsub.add_parser("rename")
+    rename.add_argument("--id", required=True)
+    rename.add_argument("--name", required=True)
+    tsub.add_parser("retire").add_argument("--id", required=True)
+    people = tsub.add_parser("people")
+    people.add_argument("--id", required=True)
+    who = people.add_mutually_exclusive_group(required=True)
+    who.add_argument("--person", action="append")
+    who.add_argument("--nobody", action="store_true")
+    request = sub.add_parser("request", help="an owner or co-manager asks, an administrator approves")
+    rsub = request.add_subparsers(dest="step", required=True)
+    rsub.add_parser("list")
+    rsub.add_parser("cleanup")
+    for step in ("show", "approve", "decline", "accept"):
+        rsub.add_parser(step).add_argument("--id", required=True)
+    make = rsub.add_parser("make")
+    make.add_argument("--action", required=True, choices=REQUEST_ACTIONS)
+    target = make.add_mutually_exclusive_group(required=True)
+    target.add_argument("--credential", help="the credential's name")
+    target.add_argument("--cid", help="the credential's id")
+    make.add_argument("--home", choices=("relay", "team"))
+    for name in ("--person", "--template", "--to", "--account"):
+        make.add_argument(name)
+    switch = make.add_mutually_exclusive_group()
+    switch.add_argument("--add", action="store_true")
+    switch.add_argument("--remove", action="store_true")
+    register = rsub.add_parser("register", help="a new static credential, owned by you once approved")
+    register.add_argument("--entry", required=True)
+    register.add_argument("--secret", action="append", required=True, metavar="FIELD")
+    suspend = sub.add_parser("suspend", help="administrator: suspend a person on credentials, or clear it")
+    suspend.add_argument("--login", required=True)
+    suspend.add_argument("--cid", action="append", help="a credential id; every credential when none is named")
+    suspend.add_argument("--clear", action="store_true")
+    revoke = sub.add_parser("revoke", help="administrator: remove all of a person's access to one credential")
+    revoke.add_argument("--login", required=True)
+    revoke.add_argument("--cid", required=True)
+    sub.add_parser("migrate-templates", help="administrator: the migration from groups to templates"
+                   ).add_argument("step", choices=("compare", "finish", "gate", "publish"))
+
+
+REQUEST_ACTIONS = ("account", "co-manager", "delete", "share", "transfer", "unshare")
+TEAM_GROUPS_GONE = ("team-groups is gone: a team shares through templates and people now. Use template "
+                    "(create, people, rename, retire) for templates, request make --action share for one "
+                    "credential, and team-admit for a new person's first templates.")
 
 
 def _entries(names: list[str]) -> dict[str, list[str]]:
@@ -214,11 +283,6 @@ def _delete(store, entry: str, field, group, confirm) -> bool:
         store.delete_entry(entry, group, field=field)
         print(f"Deleted the sign-in {field} of {entry}; its other fields stay.")
     return True
-
-
-def _ask_window(title: str, fields: list[str]):
-    from secret_window import ask_secrets
-    return ask_secrets(title, fields, False)
 
 
 def _clear_target(target: Path, created: bool) -> None:
@@ -411,11 +475,15 @@ def _share(args, team_factory=None, personal_factory=None) -> int:
 
 
 def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=None, display=None, say=print,
-         event=None) -> int:
+         event=None, relay=None) -> int:
     """Run one command. The hooks (design credential-admin-page.md 1.1): ask opens the masked window,
     confirm answers a command's own typed prompt, display shows the words window, say takes the progress
-    lines of a waiting command, event takes the three typed events (print_event, today's text, when None)."""
+    lines of a waiting command, event takes the three typed events (print_event, today's text, when None);
+    relay is the RelaySide of the Stage 2 commands (a new one when None)."""
     words = sys.argv[1:] if argv is None else list(argv)
+    if words and words[0] == "team-groups":  # design credential-admin-stage-2.md, P: removed, naming template
+        print(TEAM_GROUPS_GONE, file=sys.stderr)
+        return 2
     if words and words[0] in PAGE_COMMANDS:  # before any skill import: the launcher proves them first (1.5)
         if len(words) > 1:
             print(f"{words[0]} takes no arguments.", file=sys.stderr)
@@ -444,7 +512,7 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
         return _restore(args, ask, (SecretStoreError, CredentialError))
     group = getattr(args, "group", None) if args.command in _GROUPED else None
     use_team = bool(getattr(args, "team", False) or group or args.command.startswith("team-")
-                    or args.command == "invite")
+                    or args.command in ("invite", *STAGE_2))
     store = (team_factory or team_ops.TeamStore)() if use_team else (store_factory or SecretStore)()
     try:
         if args.command == "status":
@@ -522,17 +590,17 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
         elif args.command == "team-admit":
             team_ops.admit(store.open(), args.login, args.group)
             print(f"Admitted {args.login} to " + ", ".join(args.group) + ".")
-        elif args.command == "team-groups":
-            if not args.create and not args.login:
-                print("Name --create GROUP, or --login with --group.", file=sys.stderr)
-                return 2
-            store.open()
-            if args.create:
-                team_ops.create_groups(store, args.create)
-                print("Created " + ", ".join(args.create) + ".")
-            if args.login:
-                team_ops.set_groups(store, args.login, args.group)
-                print(f"{args.login} is now in: " + (", ".join(args.group) or "no group") + ".")
+        elif args.command in STAGE_2:
+            relay = relay or RelaySide()
+            if args.command == "template":
+                return _template(store, args)
+            if args.command == "request":
+                return _request(store, args, relay, ask, confirm)
+            if args.command == "suspend":
+                return _suspend(store, args, relay)
+            if args.command == "revoke":
+                return _revoke(store, args, relay)
+            return _migrate(store, args.step, relay, confirm)
         elif args.command == "team-remove":
             names = team_ops.remove(store.open(), args.login, args.computer)
             (event or print_event)("rotate-after-removal", {"login": args.login, "secrets": list(names),

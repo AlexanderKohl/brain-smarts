@@ -15,7 +15,9 @@ SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from admin_page import forms  # noqa: E402
-from secret_store import delete_ops, enrol, handover, invite, replace_ops, store_ops  # noqa: E402
+from admin_page import server  # noqa: E402
+from secret_store import access, delete_ops, enrol, handover, invite, migrate_templates, replace_ops, store_ops  # noqa: E402
+from secret_store import request as requests  # noqa: E402
 from secret_store import team as team_ops  # noqa: E402
 from secret_store.policy import Policy  # noqa: E402
 from team_relay import client as relay_client  # noqa: E402
@@ -49,8 +51,10 @@ ROWS = {
         {"unfinished-team": "member", "unfinished-team-apply": "member", "unfinished-team-discard": "member",
          "grant-scan-team": "member", "recovery-package-team": "member"},
         []),
-    "invite, team-admit, team-groups, team-remove, enrol-approve --team, handover-accept, supersede: administrators": (
-        {f: "administrator" for f in ("invite", "team-admit", "team-groups-set", "team-groups-create", "team-remove",
+    # Stage 2 (credential-admin-stage-2.md, P): team-groups is gone, so its two forms are; templates are
+    # page actions (ACTION_ROWS below)
+    "invite, team-admit, team-remove, enrol-approve --team, handover-accept, supersede: administrators": (
+        {f: "administrator" for f in ("invite", "team-admit", "team-remove",
                                       "team-remove-computer", "enrol-approve-team", "handover-accept", "supersede",
                                       "supersede-all")},
         [(invite.check_can_invite, ("_require_admin",)), (team_ops._require_admin, ("administrator",)),
@@ -67,6 +71,43 @@ ROWS = {
 }
 
 
+# Stage 2 (R5): the page's actions (forms.ACTIONS, POST /api/act) -> (the `who` each carries, [(enforcing
+# function, tokens its source holds)]). The action's `who` only decides whether the page offers it; the
+# store and the relay are the authority, so a member's sharing change becomes a request (R2) whose maker
+# must be owner or co-manager and not suspended, and only an administrator approves it.
+ACTION_ROWS = {
+    "templates: create, rename, people, retire: administrators": (
+        {a: "administrator" for a in ("template-create", "template-rename", "template-people", "template-retire")},
+        [(team_ops._transact, ("_require_admin",)), (team_ops.template_create, ("_transact",))]),
+    "share, unshare, co-manager, transfer, account, delete: owner or co-manager by request, administrator at once": (
+        {a: "member" for a in ("share", "unshare", "co-manager-add", "co-manager-remove", "transfer", "account",
+                               "delete-request")},
+        [(server.Operations.run, ("if not admin:", "self._ask(")), (server.Operations._share, ('identity.get("administrator")',)),
+         (requests.make, ("an administrator's own change is applied at once",)),
+         (access.managers_v2, ("suspended",)), (requests.approve, ("_require_admin",))]),
+    "register a static credential: any enrolled person, by request (G6)": (
+        {"register-request": "member"},
+        [(requests.make, ('payload["kind"] == "static"',)), (server.App.act, ('identity.get("administrator")',))]),
+    "remove all access, suspend, clear a suspension: administrators": (
+        {a: "administrator" for a in ("remove-access", "suspend", "unsuspend")},
+        [(team_ops.suspend, ("_transact",)), (team_ops.revoke, ("change_access",))]),
+    "approve, decline: administrators; withdraw, accept a transfer: the person themselves": (
+        {"request-approve": "administrator", "request-decline": "administrator", "request-withdraw": "own",
+         "transfer-accept": "own", "request-cleanup": "member"},
+        [(requests.approve, ("_require_admin", "shown_hash")), (requests.decline, ("administrator",))]),
+    "the migration: gate, compare, publish, finish: administrators, no undo": (
+        {a: "administrator" for a in ("migration-gate", "migration-compare", "migration-publish", "migration-finish")},
+        [(migrate_templates.gate, ("only an administrator migrates the team",)),
+         (migrate_templates.publish, ("_require_admin",)), (migrate_templates.finish, ("_require_admin",))]),
+    "relay-serve, relay-delete: administrator, or own credential with its condition (R5, R7)": (
+        {"relay-serve": "member", "relay-delete": "member"},
+        [(server.Operations.run, ('"condition": _condition(values)',))]),
+    "relay-revoke-grant: administrators (person scope)": (
+        {"relay-revoke-grant": "administrator"},
+        [(server.Operations.run, ('"revoke-grant"',))]),
+}
+
+
 class Matrix(unittest.TestCase):
     def test_every_row_against_its_forms_and_its_enforcing_code(self):
         for row, (who, enforcing) in ROWS.items():
@@ -77,6 +118,23 @@ class Matrix(unittest.TestCase):
                     source = inspect.getsource(function)
                     for token in tokens:
                         self.assertIn(token, source, f"{row}: {function.__qualname__} lacks {token!r}")
+
+    def test_every_stage_2_action_against_its_row_and_its_enforcing_code(self):
+        for row, (who, enforcing) in ACTION_ROWS.items():
+            with self.subTest(row=row):
+                for action_id, expected in who.items():
+                    self.assertEqual(forms.action(action_id).who, expected, f"{row}: action {action_id}")
+                for function, tokens in enforcing:
+                    source = inspect.getsource(function)
+                    for token in tokens:
+                        self.assertIn(token, source, f"{row}: {function.__qualname__} lacks {token!r}")
+
+    def test_every_stage_2_action_is_in_a_row(self):
+        covered = {action_id for who, _ in ACTION_ROWS.values() for action_id in who}
+        self.assertEqual(sorted(set(forms.ACTIONS) ^ covered), [])
+
+    def test_no_team_groups_form_is_left(self):
+        self.assertEqual([f for f in forms.REGISTRY.values() if f.command == "team-groups"], [])
 
     def test_every_form_is_in_a_row(self):
         covered = {form_id for who, _ in ROWS.values() for form_id in who}

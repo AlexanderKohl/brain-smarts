@@ -22,6 +22,9 @@ EXTERNAL_MODULES = frozenset({
     # admin_page/launch.py run as a file (python launch.py): its two sibling modules, imported by name
     # when the package import fails; the same files as admin_page/gitconfig.py and admin_page/proof.py
     "gitconfig", "proof",
+    # secret_store/request.py names builtins.list, because its interface defines list (design
+    # credential-admin-stage-2.md, P, packet 2B): standard library
+    "builtins",
 })
 # The modules that can carry data into or out of the process. For each, the skill modules allowed
 # to import it and the exact symbols taken (an alias, a re-export, a bound name and getattr with a
@@ -218,7 +221,16 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         # per-person grants (design 16): outcomes and names; relay_signin prints its one-time sign-in address
         # once, to the member's own terminal, only when no browser opens
         ("team_relay/commands.py", "_said_revoked"), ("team_relay/commands.py", "relay_account"),
-        ("team_relay/commands.py", "relay_revoke_grant"), ("team_relay/commands.py", "relay_signin")}),
+        ("team_relay/commands.py", "relay_revoke_grant"), ("team_relay/commands.py", "relay_signin"),
+        # Stage 2 (credential-admin-stage-2.md, 2D and 2E): templates, requests and their previews, suspension,
+        # revocation and the migration print names, logins, ids, template names and states, never a value;
+        # the page's actions and its register job write tracebacks, gate words and names to this terminal only
+        ("brain_secrets_relay.py", "_migrate"), ("brain_secrets_relay.py", "_request"),
+        ("brain_secrets_relay.py", "_request_make"), ("brain_secrets_relay.py", "_revoke"),
+        ("brain_secrets_relay.py", "_suspend"), ("brain_secrets_relay.py", "_template"),
+        ("admin_page/server.py", "App.act"), ("admin_page/operations.py", "Operations._applied"),
+        ("admin_page/operations.py", "Operations._migration"), ("admin_page/operations.py", "Operations.relay"),
+        ("admin_page/server.py", "register_main")}),
     # input(): a typed confirmation (an entry name, a write id), never a value; setup_store.py takes the
     # pasted team fingerprint, which is public
     "input": frozenset({("brain_secrets.py", "_delete"), ("brain_secrets.py", "_unfinished"), ("vault_credentials.py", "main"),
@@ -227,7 +239,9 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
                         # a credential's name typed again before a revocation or a removal at the relay
                         ("team_relay/commands.py", "relay_delete"), ("team_relay/commands.py", "relay_move"),
                         ("team_relay/commands.py", "relay_revoke"), ("team_relay/commands.py", "relay_revoke_grant"),
-                        ("team_relay/commands.py", "relay_signin")}),  # a login typed again; yes to the notice
+                        ("team_relay/commands.py", "relay_signin"),  # a login typed again; yes to the notice
+                        # Stage 2: a request id typed again before Approve; "migrate" typed before publish
+                        ("brain_secrets_relay.py", "_migrate"), ("brain_secrets_relay.py", "_request")}),
     # sys.stdin.read: a value piped in (vault_credentials.py put --stdin)
     "stdin-read": frozenset({("vault_credentials.py", "_secret_value")}),
     # os.environ[...] =, del, update, pop, setdefault, clear, os.putenv, os.unsetenv
@@ -260,7 +274,10 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
     # eval, exec, __import__, compile, globals, locals, vars; getattr, setattr or delattr with a name that
     # is not a literal
     "reflection": frozenset({("secret_store/store_ops.py", "store_status"),  # getattr over a tuple of two literals
-                             ("admin_page/inventory.py", "_configured")}),  # getattr over two literal path names
+                             ("admin_page/inventory.py", "_configured"),  # getattr over two literal path names
+                             # getattr(record, name): an access field (owner, people, templates...) of a policy
+                             # assignment or relay record given as an object; names only
+                             ("secret_store/access.py", "_field")}),
     # the string PORTABLE_VAULT_PASSPHRASE: read from the environment, or removed from a child's
     "passphrase-variable": frozenset({
         ("portable_vault.py", "PortableVaultJsonStore.__init__"), ("vault_credentials.py", "_passphrase"),
@@ -488,6 +505,10 @@ STRING_EXEMPT: dict[tuple[str, str, str], str] = {
 
 # -- (d) every module in exactly one table ---------------------------------------------------------
 CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
+    "brain_secrets_relay.py": "the Stage 2 commands of brain_secrets.py (template, request, suspend, revoke, "
+                              "migrate-templates), split out of it and listed with it: names, logins and ids "
+                              "printed, a request id or \"migrate\" typed again; it drives the relay's signed "
+                              "edits (the stricter class)",
     "brain_secrets.py": "typed values from the window (put) and the recovery words (restore); prints names only",
     "migrate_to_store.py": "every old-vault value read through the agent and copied into the store; the store's "
                            "static values sent back to the agent at rollback",
@@ -540,6 +561,14 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "secret_store/typed_write.py": "the typed plain and grant values of one write, and its record",
     "secret_store/share.py": "a shared login's values and kinds, read from the sharer's store, sealed to the other "
                              "member and opened by them",
+    # Stage 2 (design credential-admin-stage-2.md)
+    "secret_store/migrate_templates.py": "no value of its own: it converts the policy and relay.json from groups to "
+                                         "templates; listed here because publish reaches build_policy_change and "
+                                         "seal_object (person indexes written, objects re-keyed when readers change) "
+                                         "and compare opens what the store reads (the stricter class)",
+    "secret_store/request.py": "a member's register request: the typed static values sealed into the staged object "
+                               "(seal_object); approval re-keys objects and writes person indexes through "
+                               "build_policy_change; every other request names logins and ids only",
     "team_relay/assign.py": "no value: names, groups and states; listed here because its ticks sign policy and "
                             "relay.json changes with the store key object (the stricter class)",
     "team_relay/join.py": "this computer's relay key at a team join, made and stored; the enrolment it signs",
@@ -550,6 +579,9 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "admin_page/inventory.py": "a static entry's record opened for its field names only; pending-write records "
                                "(typed values) read for id, entry and time only",
     "admin_page/jobs.py": "the masked window's answer handed from the window host to the waiting command",
+    "admin_page/operations.py": "no value of its own: the commands behind the page's actions (/api/act), split out "
+                                "of admin_page/server.py and listed with it: they run the commands and the ticks "
+                                "signed with the store key (the stricter class)",
     "admin_page/server.py": "no value of its own: names, states and codes on 127.0.0.1; listed here because it runs "
                             "the commands, the window host and the ticks signed with the store key (the stricter "
                             "class)",
@@ -587,6 +619,14 @@ NO_CREDENTIAL: dict[str, str] = {  # module -> why none does
     "admin_page/gitconfig.py": "the admitted Git and SSH configuration: tool paths, a name and an e-mail address",
     "admin_page/launch.py": "proves paths and admits the tools before any key is loaded; loads none",
     "admin_page/proof.py": "owners and access lists of paths",
+    # Stage 2 (design credential-admin-stage-2.md)
+    "admin_page/preview.py": "the approval preview: names, logins, template ids and account addresses from the "
+                             "verified snapshot; it never opens an object",
+    "secret_store/request_check.py": "the vocabulary of an assignment request and the checks of its shape, "
+                                     "split out of secret_store/request.py: actions, homes, field names, "
+                                     "hashes, logins and account addresses; it opens no object",
+    "secret_store/access.py": "readers, callers, managers and account requirements computed from policy and "
+                              "relay.json documents: logins and ids only",
 }
 # What a no-credential module may import from a credential module: (importer, imported) -> names.
 # A whole-module import ("from . import canonical") is allowed only with the attributes it uses.
@@ -600,6 +640,12 @@ EXEMPT_IMPORTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("secret_store/policy.py", "secret_store/keys.py"): (("key_id", "raw_public"), "public keys"),
     ("secret_store/signing.py", "secret_store/canonical.py"): (("dumps",), "the bytes signed or verified"),
     ("admin_page/launch.py", "admin_page/server.py"): (("main",), "the page, started only after the proof"),
+    # Stage 2: the preview runs approval's own checks and change function over the verified snapshot,
+    # which hold hashes, ids and access fields; none opens an object
+    ("admin_page/preview.py", "secret_store/request.py"): (("changed_access", "check_request", "credential_indexes",
+                                                            "stale"), "the request's checks and access change"),
+    ("admin_page/preview.py", "secret_store/store_ops.py"): (("new_assignment",), "the access fields of a new "
+                                                             "static credential, for its readers"),
 }
 
 # -- (c) public operations: credential_inventory_operations.py ------------------------------------

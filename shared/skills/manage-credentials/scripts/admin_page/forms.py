@@ -19,6 +19,20 @@ into the masked window the command opens through its `ask` hook.
   forms.COMMAND_LINE_ONLY         other commands that stay on the command line, with why
   forms.command_line(argv, brain_root) -> str
                                   the exact PowerShell line to copy: cd <brain root>; python ...
+  forms.ACTIONS                   {action id: Action}: Stage 2's in-process actions (packet 2D)
+  forms.action(action_id) -> Action   codes.Refused("unknown-action") for anything else
+  Action.check(fields, identity) -> dict
+                                  the checked values (str, list[str] or int; an absent optional
+                                  field is not in the result); codes.Refused("bad-field" | "not-allowed")
+
+Stage 2 (design credential-admin-stage-2.md, packet 2D): templates, sharing, suspension, requests and
+approvals, the migration and the three conditional relay mutations are ACTIONS, not forms. Each is
+applied in this process by server.App.act through the store's and the relay's own functions, as the
+relay ticks of Stage 1 are (POST /api/assign), because each binds what the page showed: the request
+hash of the preview, the accepted comparison, or the relay row's {cid, incarnation, revision}. They
+have no command line of today's script; the store's and the relay's own checks stay the last word.
+"who" of an action: "administrator", "member" (any enrolled person; the store decides, so a manager's
+change becomes a request) or "own" (this computer's person).
 
 Who may run a form follows today's enforcement (1.6): "own" (this person's own computers),
 "member" (a team member computer), "group-member" (a member of the form's --group, or an
@@ -49,7 +63,12 @@ RULES: dict[str, str] = {
     "date": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
     "share-path": r"requests/[0-9a-f]{16}\.share\.json",
     "text": r"[^\x00-\x1f\x7f]{1,300}",
+    "label": r"(?=.*[^ ])[^\x00-\x1f\x7f]{1,128}",      # a template's display name (policy._label)
+    "hash": r"[0-9a-f]{64}",                             # policy.object_hash
+    "home": r"team|relay",
+    "grant": NAME + r":[1-9][0-9]{0,17}:[1-9][0-9]{0,17}",  # PERSON:INCARNATION:REVISION of one grant
 }
+NUMBER_LIMIT = 10 ** 18
 RECORD_LIMIT = 64 * 1024
 MAX_ITEMS = 50
 WHO = ("own", "member", "group-member", "administrator")
@@ -142,6 +161,10 @@ def _absent(value: Any) -> bool:
 
 
 def _checked(f: Field, value: Any) -> Any:
+    if f.rule in ("number", "count"):  # a positive whole number (incarnation, revision), or a count from 0
+        if type(value) is not int or not (0 if f.rule == "count" else 1) <= value < NUMBER_LIMIT:
+            raise Refused("bad-field")
+        return value
     if f.rule == "flag":
         if value is not True:
             raise Refused("bad-field")
@@ -251,9 +274,7 @@ def _forms() -> list[Form]:
              fixed=("--team",), hooks=("display", "confirm")),
         Form("team-admit", "team-admit", "Admit a person to their first groups", team, admin,
              (LOGIN, _f("group", "--group", many=True))),
-        Form("team-groups-set", "team-groups", "Set a person's groups", team, admin,
-             (LOGIN, _f("group", "--group", many=True, required=False))),
-        Form("team-groups-create", "team-groups", "Create groups", team, admin, (_f("create", "--create", many=True),)),
+        # team-groups (set, create) is gone in Stage 2 (packet 2E): templates replace groups
         Form("team-remove", "team-remove", "Remove a person", team, admin, (LOGIN,), hooks=("event",)),
         Form("team-remove-computer", "team-remove", "Remove one computer of a person", team, admin,
              (LOGIN, _f("computer", "--computer")), hooks=("event",)),
@@ -288,6 +309,120 @@ def _forms() -> list[Form]:
 
 REGISTRY: dict[str, Form] = {form.id: form for form in _forms()}
 
+
+# ---------------------------------------------------------------- Stage 2 actions (packet 2D)
+
+@dataclass(frozen=True)
+class Action:
+    """One in-process action of Stage 2. many fields may be empty lists when not required (a
+    template's people set to nobody); every other key is refused."""
+
+    id: str
+    title: str
+    who: str                       # administrator | member | own
+    fields: tuple[Field, ...] = ()
+    one_of: tuple[str, ...] = ()   # exactly one of these must be given
+
+    def check(self, fields: Any, identity: Any) -> dict[str, Any]:
+        if fields is None:
+            fields = {}
+        if not isinstance(fields, dict) or not all(type(k) is str for k in fields):
+            raise Refused("bad-field")
+        known = {f.name: f for f in self.fields}
+        if set(fields) - set(known):
+            raise Refused("bad-field")
+        values: dict[str, Any] = {}
+        for name, value in fields.items():
+            f = known[name]
+            if f.many and value == [] and not f.required:
+                values[name] = []
+            elif value is not None and value is not False:
+                values[name] = _checked(f, value)
+        for f in self.fields:
+            if f.required and f.name not in values:
+                raise Refused("bad-field")
+        if self.one_of and sum(name in values for name in self.one_of) != 1:
+            raise Refused("bad-field")
+        if not isinstance(identity, dict):
+            raise Refused("not-allowed")
+        admin = identity.get("administrator") is True
+        member = identity.get("member") is True or admin
+        if not ((self.who == "own" and identity.get("person")) or (self.who == "member" and member)
+                or (self.who == "administrator" and admin)):
+            raise Refused("not-allowed")
+        return values
+
+    def describe(self) -> dict[str, Any]:
+        return {"id": self.id, "title": self.title, "who": self.who, "one_of": list(self.one_of),
+                "fields": [{"name": f.name, "rule": f.rule, "pattern": RULES.get(f.rule), "required": f.required,
+                            "list": f.many} for f in self.fields]}
+
+
+def _a(name: str, rule: str = "name", required: bool = True, many: bool = False) -> Field:
+    return Field(name, None, rule, required, many)
+
+
+CID, TID, WHO_ = _a("cid"), _a("template"), _a("person")
+HOME = _a("home", "home")
+RELAY_NAME = _a("credential", required=False)   # the relay record's name, for a relay-home change
+CONDITION = (_a("credential"), CID, _a("incarnation", "number"), _a("revision", "number"))
+
+
+def _actions() -> list[Action]:
+    admin, member, own = "administrator", "member", "own"
+    share = (HOME, CID, RELAY_NAME, _a("person", required=False), _a("template", required=False))
+    return [
+        # templates (R1): administrators only
+        Action("template-create", "Create a template", admin, (_a("name", "label"), _a("people", many=True, required=False))),
+        Action("template-rename", "Rename a template", admin, (TID, _a("name", "label"))),
+        Action("template-people", "Set who a template gives its credentials to", admin,
+               (TID, _a("people", many=True, required=False))),
+        Action("template-retire", "Retire a template for good", admin, (TID,)),
+        # sharing in Credential detail (R1, R5): an administrator's change is applied at once, an
+        # owner's or co-manager's is written as a request (R2)
+        Action("share", "Share", member, share, one_of=("person", "template")),
+        Action("unshare", "Remove one source", member, share, one_of=("person", "template")),
+        Action("co-manager-add", "Add a co-manager", member, (HOME, CID, RELAY_NAME, WHO_)),
+        Action("co-manager-remove", "Remove a co-manager", member, (HOME, CID, RELAY_NAME, WHO_)),
+        Action("transfer", "Transfer ownership", member, (HOME, CID, RELAY_NAME, _a("to"))),
+        Action("account", "Bind a person's own account", member,
+               (CID, _a("credential"), WHO_, _a("account", "account", required=False),
+                _a("remove", "flag", required=False)), one_of=("account", "remove")),
+        Action("delete-request", "Ask for the credential to be deleted", member, (CID,)),
+        # Add step 4 for a member (R4, G6): a static credential only, its values typed into the masked
+        # window of a job; an administrator adds through the put forms at once
+        Action("register-request", "Ask for a new team entry", member, (_a("name"), _a("fields", many=True))),
+        Action("remove-access", "Remove all access of a person", admin, (HOME, CID, RELAY_NAME, WHO_)),
+        Action("suspend", "Suspend a person", admin, (HOME, WHO_, _a("cid", required=False), RELAY_NAME)),
+        Action("unsuspend", "Clear a suspension", admin, (HOME, WHO_, _a("cid", required=False), RELAY_NAME)),
+        # requests and approvals (R2, R3)
+        Action("request-approve", "Approve a request", admin, (_a("request", "id"), _a("hash", "hash"))),
+        Action("request-decline", "Decline a request", admin, (_a("request", "id"),)),
+        Action("request-withdraw", "Withdraw my request", own, (_a("request", "id"),)),
+        Action("transfer-accept", "Accept a transfer to me", own, (_a("request", "id"),)),
+        Action("request-cleanup", "Remove applied requests", member),
+        # the migration (M2 to M4): no undo
+        Action("migration-gate", "Check the version gate", admin),
+        Action("migration-compare", "Compare access before and after", admin),
+        Action("migration-publish", "Publish the migration", admin,
+               (_a("policy_hash", "hash"), _a("accepted", "count"))),
+        Action("migration-finish", "Finish the migration", admin),
+        # the conditional relay mutations (R5, R7): the page sends back what relay-status showed
+        Action("relay-serve", "Serve at the relay", member, CONDITION),
+        Action("relay-delete", "Delete at the relay", member, CONDITION + (_a("grants", "grant", required=False, many=True),)),
+        Action("relay-revoke-grant", "Revoke a person's own sign-in", admin, CONDITION + (WHO_,)),
+    ]
+
+
+ACTIONS: dict[str, Action] = {a.id: a for a in _actions()}
+
+
+def action(action_id: Any) -> Action:
+    found = ACTIONS.get(action_id) if type(action_id) is str else None
+    if found is None:
+        raise Refused("unknown-action")
+    return found
+
 # 1.3: not offered in Stage 1, whatever the relay reports; the page shows the command line only.
 NOT_OFFERED: dict[str, dict[str, str]] = {
     "relay-move": {
@@ -296,25 +431,11 @@ NOT_OFFERED: dict[str, dict[str, str]] = {
                "the two leaves two refreshers",
         "comes_with": "Stage 3",
     },
-    "relay-delete": {
-        "template": "relay-delete --credential CREDENTIAL",
-        "why": "it acts on a name the relay may have replaced since the page showed it",
-        "comes_with": "Stage 2",
-    },
-    "relay-serve": {
-        "template": "relay-serve --credential CREDENTIAL",
-        "why": "it acts on a name the relay may have replaced since the page showed it",
-        "comes_with": "Stage 2",
-    },
     "relay-revoke": {
         "template": "relay-revoke --credential CREDENTIAL --old-entry ENTRY",
-        "why": "it acts on a name the relay may have replaced since the page showed it",
-        "comes_with": "Stage 2",
-    },
-    "relay-revoke-grant": {
-        "template": "relay-revoke-grant --credential CREDENTIAL --person LOGIN",
-        "why": "it acts on a name the relay may have replaced since the page showed it",
-        "comes_with": "Stage 2",
+        "why": "it revokes the source token at the provider before it sends its condition, so a condition "
+               "cannot protect it; binding source and target comes with the sign-in handover",
+        "comes_with": "Stage 3",
     },
 }
 

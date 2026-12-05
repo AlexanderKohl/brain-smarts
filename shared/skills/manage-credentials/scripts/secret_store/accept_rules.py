@@ -8,7 +8,7 @@ from typing import Any
 
 from . import envelope, provider_profiles
 from .errors import SecretStoreError
-from .policy import HASH, INDEX_PREFIX, Policy, object_hash
+from .policy import HASH, INDEX_PREFIX, SCHEMA_2, Policy, object_hash
 
 TOKEN_FIELDS = frozenset({"access_token", "accessToken", "expires_at", "expiresAt", "expires_in", "id_token",
                           "token_type", "scope"})
@@ -20,7 +20,10 @@ SUPERSESSION_FIELDS = frozenset({"schema", "type", "repository", "grant", "provi
                                  "confirmation", "writer", "signature"})
 _OBJECT_PATH = re.compile(r"objects/([A-Za-z0-9_-]{1,140})\.json")
 _RECORD_PATH = re.compile(r"releases/([A-Za-z0-9_-]{1,140})\.json")
-_REQUEST_PATH = re.compile(r"requests/[0-9a-f]{16}(\.answer|\.proof|\.handover|\.share|\.relay)?\.json")
+# Stage 2 (R1): .request (an assignment request), .accept (a transfer's acceptance) and .object (a staged
+# object of a register request), each signed and checked by the module that uses it, never by the policy.
+_REQUEST_PATH = re.compile(r"requests/[0-9a-f]{16}(\.answer|\.proof|\.handover|\.share|\.relay|\.request|\.accept"
+                           r"|\.object)?\.json")
 _MISSING = object()
 
 # Plan section L (Sol round 10, low): a refused commit is named outside this module by one of these
@@ -252,9 +255,28 @@ def check_oauth_payload(payload: dict, previous: dict | None, obj: dict, token_w
 
 
 def check_index_payload(payload: dict, oid: str, result: Policy) -> None:
+    if result.schema == SCHEMA_2:
+        check_person_index(payload, oid, result)
+        return
     entries = payload.get("entries")
     if not isinstance(entries, dict) or not all(isinstance(v, str) for v in entries.values()):
         _refuse(f"index {oid}: entries malformed", "index-content", oid)
     ids = list(entries.values())
     if len(ids) != len(set(ids)) or sorted(ids) != result.assigned_ids(oid[len(INDEX_PREFIX):]):
         _refuse(f"index {oid}: its ids are not exactly the policy's assignments for the group", "index-content", oid)
+
+
+def check_person_index(payload: dict, oid: str, result: Policy) -> None:
+    """L1: a person index is {"entries": {name: {"cid", "objects"}}} listing exactly the credentials
+    the policy lets that person read, each with exactly its object ids, one name per credential."""
+    login = result.index_person(oid)
+    entries = payload.get("entries") if isinstance(payload, dict) and set(payload) == {"entries"} else None
+    if login is None or not isinstance(entries, dict) or not all(
+            isinstance(name, str) and name and isinstance(e, dict) and set(e) == {"cid", "objects"}
+            and isinstance(e["cid"], str) and isinstance(e["objects"], list)
+            and all(isinstance(o, str) for o in e["objects"]) for name, e in entries.items()):
+        _refuse(f"index {oid}: entries malformed", "index-content", oid)
+    listed = {e["cid"]: sorted(e["objects"]) for e in entries.values()}
+    if len(listed) != len(entries) or listed != result.reading_set(login):
+        _refuse(f"index {oid}: its credentials are not exactly the ones the policy lets {login} read",
+                "index-content", oid)

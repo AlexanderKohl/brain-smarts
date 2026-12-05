@@ -5,6 +5,10 @@
       "sha256": "0b3043b8ef5bf85385bd5a5c554991d76743743f8b0d4697dbedff7b7f5be338",
       "part": "whole file"
     },
+    "secret_store/access.py": {
+      "sha256": "f60ce68e472ffda352f220de60eebccc04e8d38061d8d19148ee4d1c14ec5a50",
+      "part": "whole file"
+    },
     "secret_store/canonical.py": {
       "sha256": "80907dae85b0202a68cf5194a780fca06e374bf9597d0b6d936d7235e017aef7",
       "part": "whole file"
@@ -26,7 +30,7 @@
       "part": "whole file"
     },
     "secret_store/policy.py": {
-      "sha256": "2c2ef6c6fde6857770be7efc1ef82d4bccc0fe6378764432c7840196b7868f79",
+      "sha256": "40e0a87a68bd8eec184913578e37098f3ca7c3ae70836f9ca61b5ecb650d7765",
       "part": "whole file"
     },
     "secret_store/signing.py": {
@@ -34,7 +38,7 @@
       "part": "whole file"
     },
     "team_relay/envelope.py": {
-      "sha256": "cf6053e2ff1cd94cf759550a0e766d724cc546b06777b2c4cf301370c7418df3",
+      "sha256": "d42985e9fe13ca6df43ad9e148279a30126d05e95dbed344955fe7c18ec96103",
       "part": "whole file"
     },
     "token_endpoint.py": {

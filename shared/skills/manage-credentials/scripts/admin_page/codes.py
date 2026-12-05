@@ -13,6 +13,13 @@ reaches the browser through this module.
                                   never the class name instead)
   codes.check_event(kind, params) -> dict   {"kind", "params"} validated, else {"kind": "unregistered"}
   codes.Refused                   an exception carrying one registered code, for refusals of the page
+  codes.of_gate(problem) -> str   the STAGE2 code of one migrate_templates.gate problem (its text stays
+                                  in the terminal)
+  codes.of_request_state(reason) -> str | None   the STAGE2 code of request.stale's reason, or None
+
+Stage 2 (design credential-admin-stage-2.md, packet 2D) adds STAGE2: the page's own results and
+refusals of its in-process actions (templates, sharing, requests, the migration and the conditional
+relay mutations), and RELAY: the fixed codes the relay refuses those mutations with.
 """
 
 from __future__ import annotations
@@ -73,7 +80,41 @@ COMMIT_REFUSALS = frozenset({
     "policy-checkpoint", "policy-transition", "checkpoint-chain", "trust-root", "unclassified",
 })
 
-REGISTRY = frozenset(LIFECYCLE | REQUEST | LOAD | EVENT_KINDS | EXCEPTIONS | COMMIT_REFUSALS)
+# Stage 2 (packet 2D): the results and refusals of the page's in-process actions.
+STAGE2 = frozenset({
+    "unknown-action",         # no such action (forms.ACTIONS)
+    "changed",                # the action was applied
+    "unchanged",              # nothing needed to change
+    "checked",                # the migration gate ran; its problems follow as codes
+    "compared",               # the migration comparison is computed; its differences follow
+    "requested",              # a member's change was written as a request for an administrator
+    "applied-cleanup-pending",  # a relay approval is published; its request files go at the next cleanup
+    "preview-changed",        # the request is not the one the preview showed: read it again
+    "request-stale",          # a document the request was made against has changed since
+    "request-expired",        # past its expires_at: the requester makes a new one
+    "request-applied",        # a verified version names it as applied already
+    "request-gone",           # the credential it is about no longer exists
+    "request-invalid",        # the file does not verify
+    "requester-suspended",    # a register request whose requester is suspended on a credential (R1)
+    "not-compared",           # Publish without a comparison computed in this session
+    "not-accepted",           # Publish before every difference was accepted
+    "migration-nothing",      # gate: the team already shares through templates
+    "migration-not-admin",    # gate: only an administrator migrates the team
+    "migration-skill-old",    # gate: this computer runs an older credential skill
+    "migration-relay-unknown",  # gate: the relay could not be reached, its version is unknown
+    "migration-relay-old",    # gate: the relay runs an older version
+    "migration-relay-invalid",  # gate: the relay refuses every call (policy-invalid)
+    "migration-gate",         # gate: any other reason; the terminal names it
+    "Stopped", "MovedOn", "HalfPublished",  # migrate_templates' own exceptions, by class name
+})
+
+# The relay's fixed refusals of the conditional mutations and the Stage 2 gate (relay 0.7.0).
+RELAY = frozenset({
+    "condition-changed", "cid-mismatch", "not-manager", "not-admin", "unknown-credential",
+    "migration-incomplete", "policy-invalid", "credential-not-serving", "disabled",
+})
+
+REGISTRY = frozenset(LIFECYCLE | REQUEST | LOAD | EVENT_KINDS | EXCEPTIONS | COMMIT_REFUSALS | STAGE2 | RELAY)
 
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_-]{0,127}"
 _STORE_NAME = r"[A-Za-z0-9_-]{1,128}"  # every name the store takes (secret_store/policy.py NAME): may start with "-"
@@ -180,3 +221,31 @@ def check_event(kind: Any, params: Any) -> dict[str, Any]:
             return {"kind": UNREGISTERED}
         checked[name] = list(value) if spec["list"] else value
     return {"kind": kind, "params": checked}
+
+
+_GATE = (("already shares through templates", "migration-nothing"),
+         ("only an administrator migrates", "migration-not-admin"),
+         ("runs credential skill", "migration-skill-old"),
+         ("could not be reached", "migration-relay-unknown"),
+         ("the relay is 0.5.3 or older", "migration-relay-old"),
+         ("the relay runs", "migration-relay-old"),
+         ("policy-invalid", "migration-relay-invalid"))
+
+
+def of_gate(problem: Any) -> str:
+    """The registered code of one gate problem (migrate_templates.gate); its text is dropped."""
+    text = problem if type(problem) is str else ""
+    return next((code for part, code in _GATE if part in text), "migration-gate")
+
+
+def of_request_state(reason: Any) -> str | None:
+    """The registered code of request.stale's reason (None: the request still holds); the text is
+    dropped, the terminal and the requester's own command name it."""
+    if reason is None:
+        return None
+    text = reason if type(reason) is str else ""
+    if text == "applied already":
+        return "request-applied"
+    if text.startswith("expired"):
+        return "request-expired"
+    return "request-stale"

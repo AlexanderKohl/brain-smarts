@@ -50,7 +50,7 @@ CHILD = textwrap.dedent(r'''
                    if name.split(".")[0] in ("secret_store", "team_relay", "brain_secrets", "portable_vault",
                                              "vault_broker_client", "token_relay", "team_github")
                    or name in ("admin_page.server", "admin_page.inventory", "admin_page.jobs", "admin_page.forms",
-                               "admin_page.windows", "admin_page.health"))
+                               "admin_page.windows", "admin_page.health", "admin_page.operations"))
     print(json.dumps({"code": code, "served": served, "skill": skill}))
 ''')
 

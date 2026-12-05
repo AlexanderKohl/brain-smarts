@@ -1,6 +1,6 @@
 """The listener of the credential admin page (design credential-admin-page.md 1.5, 1.8 row 1D and 1.9,
 "Protection" and "Events"; packet 1G), driven live on 127.0.0.1 with a stub command, stub sources and a
-fake window host: the one-time token is spent once; no cookie is ever set; the three static assets and
+fake window host: the one-time token is spent once; no cookie is ever set; the four static assets and
 nothing else are served without the session header; a bad header, Host or Origin is 403 and the session
 stays; bad requests are rate-limited; the body is guarded; the idle time-out ignores polls and counts a
 running job; the relay ticks (POST /api/assign, which replaced team_relay/page.py's own page) are for

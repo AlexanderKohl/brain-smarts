@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from . import canonical, envelope, signing
 from .errors import SecretStoreError
 from .keys import key_id
-from .policy import INDEX_PREFIX, Policy, object_hash, sign_policy
+from .policy import INDEX_PREFIX, SCHEMA_2, Policy, object_hash, sign_policy
 
 GROUP = "personal"
 INDEX_ID = INDEX_PREFIX + GROUP
@@ -134,6 +134,22 @@ def new_object_id(policy: Policy) -> str:
             return oid
 
 
+def new_cid(policy: Policy) -> str:
+    """A fresh credential id (R1): never one that is live or retired."""
+    while True:
+        cid = "c-" + secrets.token_hex(8)
+        if cid not in policy.by_cid and cid not in policy.doc.get("retired_cids", []):
+            return cid
+
+
+def new_assignment(cid: str, kind: str, owner: str, provider: str | None = None) -> dict:
+    """A schema-2 assignment with owner as its only source (R1)."""
+    a = {"cid": cid, "kind": kind, "owner": owner, "co_managers": [], "people": [], "templates": [], "suspended": []}
+    if provider:
+        a["provider"] = provider
+    return a
+
+
 def seal_object(policy: Policy, oid: str, kind: str, payload: dict, signer: Ed25519PrivateKey,
                 entry: dict | None, epoch: int | None = None, readers: list[str] | None = None) -> dict:
     """The next signed revision of oid (revision 1 when entry, its checkpoint entry, is None)."""
@@ -153,6 +169,8 @@ def next_policy(current: Policy, signer: Ed25519PrivateKey, change: Callable[[di
     doc.pop("signature", None)
     doc.pop("endorsement", None)  # only a trust root carries the recovery endorsement
     doc["epoch"], doc["previous"], doc["cites"] = current.epoch + 1, current.hash, []
+    if "applied_requests" in doc:
+        doc["applied_requests"] = []  # each version names the requests it applies (R3)
     change(doc)
     return sign_policy(doc, signer)
 
@@ -162,8 +180,11 @@ def _path(oid: str) -> str:
 
 
 def build_put(policy: Policy, entries: dict, index: dict[str, str], name: str, payload: dict,
-              kind: str, signer: Ed25519PrivateKey, group: str = GROUP) -> tuple[dict, str]:
-    """(files, message) of one commit storing payload as entry name in group. entries: checkpoint objects."""
+              kind: str, signer: Ed25519PrivateKey, group: str = GROUP,
+              open_payload: Callable[[str], dict] | None = None) -> tuple[dict, str]:
+    """(files, message) of one commit storing payload as entry name in group. entries: checkpoint objects.
+    Under schema 2 a new entry is an administrator's (R4) and travels with every person index it
+    changes; open_payload opens the indexes this computer reads."""
     index_id = INDEX_PREFIX + group
     if kind not in WRITABLE_KINDS:
         raise SecretStoreError(f"entries of kind {kind} cannot be stored here")
@@ -174,6 +195,19 @@ def build_put(policy: Policy, entries: dict, index: dict[str, str], name: str, p
             raise SecretStoreError(f"entry {name} is a {current_kind} entry, not {kind}")
         return {_path(oid): seal_object(policy, oid, kind, payload, signer, entries.get(oid))}, "update"
     oid = new_object_id(policy)
+    if policy.schema == SCHEMA_2:
+        me = policy.signers.get(key_id(signer.public_key()))
+        if me is None or me[0] not in policy.doc["administrators"]:
+            raise SecretStoreError("a new team entry is an administrator's; ask for it with a register request")
+        cid = new_cid(policy)
+
+        def register(doc: dict) -> None:
+            doc["assignments"][oid] = new_assignment(cid, kind, me[0])
+
+        files = build_policy_change(policy, entries, register, signer, open_payload or _no_payload, names={cid: name})
+        result = Policy(files["policy.json"])
+        files[_path(oid)] = seal_object(result, oid, kind, payload, signer, None)
+        return files, "policy"
 
     def assign(doc: dict) -> None:
         doc["assignments"][oid] = {"group": group, "kind": kind}
@@ -188,27 +222,100 @@ def build_put(policy: Policy, entries: dict, index: dict[str, str], name: str, p
                                          entries.get(index_id))}, "policy"
 
 
+def _no_payload(oid: str) -> dict:
+    raise SecretStoreError(f"object {oid} cannot be opened here")
+
+
 def build_policy_change(policy: Policy, entries: dict, change: Callable[[dict], None], signer: Ed25519PrivateKey,
-                        open_payload: Callable[[str], dict]) -> dict:
+                        open_payload: Callable[[str], dict], names: dict[str, str] | None = None,
+                        skip: frozenset = frozenset()) -> dict:
     """The files of one administrator commit (section 8): the next policy and a new revision of
     every object whose readers change, re-keyed with its payload unchanged. Grants are left as
-    they are (section 6); a grant whose readers would change is refused."""
+    they are (section 6); a grant whose readers would change is refused. Under schema 2 the person
+    index of everyone whose index changes is in it too (L1); names gives the name of a credential
+    no index names yet (credential id -> name). skip: object ids the caller writes itself."""
     new_doc = next_policy(policy, signer, change)
     result = Policy(new_doc)
     files: dict = {"policy.json": new_doc}
     for oid, entry in sorted(entries.items()):
-        if oid in result.doc["retired"]:
+        if oid in result.doc["retired"] or oid in skip:
             continue
         try:
             before, after = policy.readers_for(oid), result.readers_for(oid)
         except SecretStoreError:
             continue  # no longer assigned: nothing to re-key
-        if before == after:
-            continue
+        if before == after or (result.schema == SCHEMA_2 and result.index_person(oid)):
+            continue  # a person index is rebuilt below
         kind = result.assignment(oid)[1]
         if kind == "grant":
             raise SecretStoreError(f"grant {oid} would change readers; its refresher or the recovery words must re-issue it")
         files[_path(oid)] = seal_object(result, oid, kind, open_payload(oid), signer, entry)
+    if result.schema == SCHEMA_2:
+        files.update(person_index_files(policy, result, entries, signer, open_payload, names))
+    return files
+
+
+def credential_names(policy: Policy, result: Policy, entries: dict, open_payload: Callable[[str], dict],
+                     names: dict[str, str] | None = None) -> dict[str, str]:
+    """Credential id (of result) -> its name, from every index of policy this computer reads, then
+    names. A schema-1 group index names object ids; a credential takes the name of its non-grant object."""
+    by_oid: dict[str, str] = {}
+    found: dict[str, str] = {}
+    for oid in sorted(entries):
+        try:
+            _label, kind = policy.assignment(oid)
+        except SecretStoreError:
+            continue
+        if kind != "index":
+            continue
+        try:
+            listed = open_payload(oid).get("entries", {})
+        except SecretStoreError:
+            continue  # an index this computer does not read
+        for name, value in listed.items():
+            if isinstance(value, dict):
+                found.setdefault(value["cid"], name)
+            else:
+                by_oid.setdefault(value, name)
+    for cid, oids in result.by_cid.items():
+        if cid in found:
+            continue
+        primary = [o for o in oids if result.doc["assignments"][o]["kind"] != "grant"]
+        if primary and primary[0] in by_oid:
+            found[cid] = by_oid[primary[0]]
+    found.update(names or {})
+    return found
+
+
+def person_index_files(policy: Policy, result: Policy, entries: dict, signer: Ed25519PrivateKey,
+                       open_payload: Callable[[str], dict], names: dict[str, str] | None = None) -> dict:
+    """L1: a new revision of every person index whose content or readers differ from what the store
+    holds, for a schema-2 result. Refuses a credential no index names, or a name used twice."""
+    known = credential_names(policy, result, entries, open_payload, names)
+    files: dict = {}
+    for login in sorted(result.doc["people"]):
+        oid = result.person_index_id(login)
+        reading = result.reading_set(login)
+        listed: dict[str, dict] = {}
+        for cid, oids in reading.items():
+            name = known.get(cid)
+            if name is None:
+                raise SecretStoreError(f"credential {cid} has no name in any index this computer reads")
+            if name in listed:
+                raise SecretStoreError(f"two credentials {login} reads are both named {name}")
+            listed[name] = {"cid": cid, "objects": list(oids)}
+        payload = {"entries": listed}
+        entry = entries.get(oid)
+        if entry is None and not listed:
+            continue  # no index yet and nothing to list: an absent index reads as empty
+        if entry is not None and policy.index_person(oid) == login:
+            try:
+                same = open_payload(oid) == payload and policy.readers_for(oid) == result.readers_for(oid)
+            except SecretStoreError:
+                same = False
+            if same:
+                continue
+        files[_path(oid)] = seal_object(result, oid, "index", payload, signer, entry)
     return files
 
 

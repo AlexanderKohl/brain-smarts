@@ -11,7 +11,7 @@ Routes (1.8 row 1D):
 
   GET  /?t=TOKEN                 the page, once: the token is spent atomically on the first visit and
                                  the response embeds the session value; no cookie is ever set
-  GET  /static/page.js, /static/page.css, /static/explain.json
+  GET  /static/page.js, /static/screens.js, /static/page.css, /static/explain.json
                                  fixed assets, fixed content types, no path parameter, no state; the
                                  only routes served without the session header
   GET  /api/state                the inventory (inventory.load on demand), the forms, the commands
@@ -23,6 +23,10 @@ Routes (1.8 row 1D):
   POST /api/jobs/ID/cancel       only while the job waits for the page or a window
   POST /api/assign               {"kind", ...}: one relay tick (team_relay/page.py), administrators
   POST /api/activity             pointer or keyboard activity on the page (1.5: polls do not count)
+  POST /api/act                  {"action", "fields"}: one Stage 2 action (forms.ACTIONS), applied in this
+                                 process by Operations under inventory.LOCK, never beside a job; the
+                                 result is a registered code, with the comparison or the gate's codes
+                                 for the migration (design credential-admin-stage-2.md, packet 2D)
 
 Every /api route needs X-Admin-Page with the session value. Every request needs the exact Host
 127.0.0.1:PORT, every POST the exact Origin http://127.0.0.1:PORT. A bad request is answered 403 or
@@ -39,6 +43,7 @@ import hmac
 import http.server
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -51,11 +56,13 @@ from typing import Any, Callable
 
 from . import codes, forms, inventory, jobs, windows
 from .codes import Refused
+from .operations import _grant, _condition, _difference, Operations
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "page.html"
 STATIC = {
     "/static/page.js": ("page.js", "text/javascript; charset=utf-8"),
+    "/static/screens.js": ("screens.js", "text/javascript; charset=utf-8"),
     "/static/page.css": ("page.css", "text/css; charset=utf-8"),
     "/static/explain.json": ("explain.json", "application/json; charset=utf-8"),
 }
@@ -200,6 +207,47 @@ class Sources:
         from team_relay import page
         return page.for_this_computer()
 
+    def operations(self) -> "Operations":
+        return Operations()
+
+
+# ---------------------------------------------------------------- Stage 2 actions (packet 2D)
+
+
+REGISTER = "page-register"  # the job command of a member's register request; never one of today's commands
+
+
+def register_main(argv: list[str], ask: Callable[..., Any], store_factory: Callable[[], Any] | None = None,
+                  make: Callable[..., Any] | None = None) -> int:
+    """A member's register request (R4, G6) as a job: the values are typed into the masked window and
+    go straight into the sealed staged object; only names leave this function."""
+    name, fields = argv[1], argv[2:]
+    answer = ask(f"Register {name}", list(fields))
+    if answer is None:
+        print("Cancelled; nothing was requested.", file=sys.stderr)
+        return 1
+    values = dict(answer[0] if isinstance(answer, tuple) else answer)
+    answer = None  # noqa: F841 - the values are dropped once sealed
+    if store_factory is None:
+        from secret_store.team import TeamStore
+        store_factory = TeamStore
+    if make is None:
+        from secret_store import request
+        make = request.make
+    path = make(store_factory().open(), "register", {"name": name, "kind": "static"}, values=values)
+    values = None  # noqa: F841
+    print(f"Request to register {name} written: {Path(str(path)).name}", file=sys.stderr)
+    return 0
+
+
+def page_main(real: Callable[..., Any] | None) -> Callable[..., Any]:
+    """The jobs' command: today's brain_secrets.main, and the page's own register request."""
+    def main(argv: list[str], **hooks: Any) -> Any:
+        if argv and argv[0] == REGISTER:
+            return register_main(argv, hooks["ask"])
+        return (real or jobs._default_main())(argv, **hooks)
+    return main
+
 
 # ---------------------------------------------------------------- the routes, apart from HTTP
 
@@ -232,6 +280,8 @@ class App:
         self.not_offered = [{"command": name, "why": item["why"], "comes_with": item["comes_with"],
                              "command_line": forms.command_line(item["template"].split(), self.brain_root)}
                             for name, item in sorted(forms.NOT_OFFERED.items())]
+        self.actions = {aid: a.describe() for aid, a in forms.ACTIONS.items()}
+        self.operations: Any = None
         self.command_line_only = [{"command": name, "why": item["why"],
                                    "command_line": forms.command_line(item["template"].split(), self.brain_root)}
                                   for name, item in sorted(forms.COMMAND_LINE_ONLY.items())]
@@ -251,7 +301,7 @@ class App:
         if isinstance(identity, dict):
             with self._lock:
                 self.identity = dict(identity)
-        return {"inventory": data, "forms": self.forms, "not_offered": self.not_offered,
+        return {"inventory": data, "forms": self.forms, "actions": self.actions, "not_offered": self.not_offered,
                 "command_line_only": self.command_line_only, "jobs": self.runner.recent(),
                 "busy": self.runner.busy, "idle_limit": IDLE_LIMIT}
 
@@ -316,6 +366,40 @@ class App:
                 traceback.print_exc(file=sys.stderr)
                 return {"result": "refused", "code": codes.of_exception(error)}
         return {"result": result if result in ("changed", "unchanged") else "refused"}
+
+    def act(self, body: Any) -> dict:
+        """One Stage 2 action (forms.ACTIONS), never beside a job; the result is a registered code. The
+        operations object lives for the session, so a comparison computed by Compare is the one Publish
+        publishes; the stores it holds are opened again by every store function."""
+        if not isinstance(body, dict) or set(body) - {"action", "fields"}:
+            raise Refused("bad-request")
+        found = forms.action(body.get("action"))
+        identity = self._identity()
+        values = found.check(body.get("fields"), identity)
+        if self.runner.busy:
+            raise Refused("job-running")
+        if found.id == "register-request":
+            if identity.get("administrator"):
+                raise Refused("not-allowed")  # an administrator adds at once (the put forms)
+            job = self.runner.start(found.id, [REGISTER, values["name"], *values["fields"]],
+                                    {"name": values["name"], "fields": list(values["fields"])})
+            return {"result": "started", "job": job}
+        with inventory.LOCK:
+            try:
+                if self.operations is None:
+                    self.operations = self.sources.operations()
+                result = self.operations.run(found.id, values, self._identity())
+            except Refused:
+                raise
+            except Exception as error:  # noqa: BLE001 - the terminal has the text; the page a code
+                traceback.print_exc(file=sys.stderr)
+                return {"result": "refused", "code": codes.of_exception(error)}
+        out: dict[str, Any] = {"result": codes.emit(result.get("result"))}
+        if "problems" in result:
+            out["problems"] = [codes.emit(p) for p in result["problems"]]
+        if "comparison" in result:
+            out["comparison"] = result["comparison"]
+        return out
 
     # the pasted relay record
 
@@ -523,6 +607,9 @@ def make_handler(app: App, session: Session, page_bytes: bytes, assets: dict[str
                 if path == "/api/assign":
                     session.touch()
                     return self._json(200, app.assign(body))
+                if path == "/api/act":
+                    session.touch()
+                    return self._json(200, app.act(body))
                 job_id = _job_route(path, "/answer")
                 if job_id is not None:
                     session.touch()
@@ -656,7 +743,7 @@ def main(argv: list[str], launched: Any, *, sources: Any = None, run_main: Calla
     runtime = getattr(launched, "runtime", None)
     brain_root = getattr(launched, "brain_root", None) or inventory._defaults()["brain_root"]()
     host = host if host is not None else windows.Host()
-    runner = jobs.Runner(main=run_main, host=host, echo=echo)
+    runner = jobs.Runner(main=page_main(run_main), host=host, echo=echo)
     app = App(sources if sources is not None else Sources(), runner, brain_root,
               Path(runtime) / "records" if runtime is not None else None)
     if getattr(launched, "proved", None):

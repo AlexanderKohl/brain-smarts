@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import envelope
-from .accept_rules import (RuleRefusal, check_chain, check_index_payload, check_oauth_payload, check_object_shape,
-                           check_readers, check_release, check_supersession, coded, split_files)
+from .accept_rules import (_MISSING, RuleRefusal, check_chain, check_index_payload, check_oauth_payload,
+                           check_object_shape, check_readers, check_release, check_supersession, coded,
+                           protected_fields, split_files)
 from .checkpoint import Checkpoint, advance
 from .errors import SecretStoreError
-from .policy import INDEX_PREFIX, Policy, object_hash, validate_transition
+from .policy import INDEX_PREFIX, SCHEMA_2, Policy, object_hash, validate_transition
 
 
 @dataclass
@@ -133,6 +134,10 @@ def _structural(obj: dict, oid: str, prior: Policy, result: Policy, checkpoint: 
     else:
         if not result.may_write(writer, oid):
             raise RuleRefusal(f"object {oid}: writer has no authority for this object", "object-authority", oid)
+        if result.refresher_only(writer, oid) and obj["operation"] is None:
+            # Schema 2 (R5, F7): a refresher who does not manage the credential publishes its refresh only.
+            raise RuleRefusal(f"object {oid}: the refresher may write only its refresh operation", "object-authority",
+                              oid)
         result.verify(obj, writer)
         refresher_writer = refresher is not None and writer == refresher
     if obj["operation"] is not None and not refresher_writer:
@@ -147,11 +152,18 @@ def _completeness(prior: Policy, result: Policy, checkpoint: Checkpoint, objects
     for oid in set(result.doc["assignments"]) - set(prior.doc["assignments"]):
         if oid not in objects:
             raise RuleRefusal(f"new assignment {oid} needs its object in the same commit", "completeness", oid)
-    for group in result.doc["groups"]:
-        before = prior.assigned_ids(group) if group in prior.doc["groups"] else []
+    for group in result.doc.get("groups", {}):
+        before = prior.assigned_ids(group) if group in prior.doc.get("groups", {}) else []
         if before != result.assigned_ids(group) and INDEX_PREFIX + group not in objects:
             raise RuleRefusal(f"group {group} changes its assignments, so its index must be in the same commit",
                               "completeness")
+    if result.schema == SCHEMA_2:
+        # L1: the person index of everyone whose reading set changes travels with the change; a person
+        # with no index yet reads nothing (a schema-1 policy gives everyone an empty reading set).
+        for login in result.doc["people"]:
+            if prior.reading_set(login) != result.reading_set(login) and result.person_index_id(login) not in objects:
+                raise RuleRefusal(f"what {login} reads changes, so their person index must be in the same commit",
+                                  "completeness")
     for oid in checkpoint.objects:
         if oid in objects or oid in result.doc["retired"] or oid in superseded:
             continue
@@ -180,6 +192,24 @@ def _content(obj: dict, oid: str, result: Policy, my_keys: dict, latest: dict) -
         check_index_payload(payload, oid, result)
     if kind == "oauth":
         token_writer = obj["writer"] == result.refresher_sign_id(oid) and obj["operation"] is not None
+        if token_writer and result.refresher_only(obj["writer"], oid):
+            _refresh_fields_only(payload, latest.get(oid), oid)
         usable = check_oauth_payload(payload, latest.get(oid), obj, token_writer, result.is_admin_key(obj["writer"]),
                                      result.provider(oid))
     return AcceptedObject(obj, payload, usable)
+
+
+def _refresh_fields_only(payload: dict, previous: dict | None, oid: str) -> None:
+    """Schema 2 (R5, F7): a refresher who is neither an owner, a co-manager nor an administrator
+    changes the token fields of the oauth object (the fields check_oauth_payload compares for an
+    operation) and nothing else: client id, endpoints, redirect and every other field stay as the
+    verified baseline holds them. Without a baseline here there is nothing to hold them to, so the
+    revision is refused (only an administrator creates a sign-in under schema 2)."""
+    if previous is None:
+        raise RuleRefusal(f"object {oid}: the refresher may write only its refresh, and there is no verified "
+                          "baseline here to compare it with", "object-authority", oid)
+    tokens = protected_fields(payload, previous)
+    for name in (set(payload) | set(previous)) - tokens:
+        if payload.get(name, _MISSING) != previous.get(name, _MISSING):
+            raise RuleRefusal(f"object {oid}: the refresher may change only the token fields of its sign-in",
+                              "object-authority", oid)

@@ -13,7 +13,7 @@ import copy
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 import child_process
 from secret_store import canonical, hpke, keys, signing
 from secret_store.errors import SecretStoreError
-from secret_store.policy import object_hash
+from secret_store.policy import NAME, REQUEST_ID, SCHEMA_2, object_hash
 from secret_store.store_ops import find_brain_root, project_repos_root
 
 from .client import RelayUnreachable
@@ -31,6 +31,8 @@ from .client import RelayUnreachable
 FILE = "relay.json"
 FIELDS = frozenset({"schema", "type", "team_repository", "epoch", "previous", "policy_epoch", "relay",
                     "administrators", "computers", "credentials", "writer", "signature"})
+FIELDS_2 = FIELDS | {"applied_requests"}  # schema 2 (design credential-admin-stage-2.md, R1)
+RECORD_ACCESS = ("cid", "owner", "co_managers", "people", "templates", "suspended")
 RELAYED_MESSAGE = "this credential is used through the team credential relay; ask an administrator"
 LOCK = "relay-change.lock"
 _held = threading.local()
@@ -103,6 +105,12 @@ class RelayView:
     doc: dict
     url: str
     relay_public: X25519PublicKey
+    half_published: bool = False  # a schema-1 document beside a schema-2 policy: the relay refuses (M4)
+    retired: dict = field(default_factory=dict)  # cid -> name: every cid that left a schema-2 link (R7)
+
+    @property
+    def schema(self) -> int:
+        return self.doc["schema"]
 
     @property
     def records(self) -> dict:
@@ -112,10 +120,24 @@ class RelayView:
         return self.doc["computers"].get(person, {}).get(computer)
 
 
-def verify(doc: Any, policy: Any) -> RelayView:
-    """The newest relay document, checked against the team policy this computer verified."""
-    if not isinstance(doc, dict) or set(doc) != FIELDS or doc["type"] != "relay" or doc["schema"] != 1:
+def verify(doc: Any, policy: Any, previous: dict | None = None, retired: dict | None = None) -> RelayView:
+    """The newest relay document, checked against the team policy this computer verified. With
+    previous (the version it follows) the cross-version credential-id rules of R7 hold too, as the
+    relay applies them (check_link): retired is what earlier schema-2 links retired (retired_along of
+    the history up to previous), empty when not given."""
+    schema = doc.get("schema") if isinstance(doc, dict) else None
+    if schema not in (1, SCHEMA_2) or set(doc) != (FIELDS if schema == 1 else FIELDS_2) or doc["type"] != "relay":
         raise SecretStoreError("relay.json has unexpected or missing fields")
+    policy_schema = getattr(policy, "schema", 1)
+    gone: dict = {}
+    if schema == SCHEMA_2:
+        if policy_schema != SCHEMA_2:
+            raise SecretStoreError("relay.json is of schema 2 but the team policy is not")
+        check_records_2(doc, policy.doc)
+        if doc["policy_epoch"] == policy.epoch:  # the relay checks the policy the document names
+            check_retired_cids(doc, policy.doc)
+        if previous is not None:
+            gone = check_link(previous, doc, retired or {})
     if doc["team_repository"] != policy.repository:
         raise SecretStoreError("relay.json belongs to another team store")
     signer = policy.signers.get(doc["writer"]) if isinstance(doc["writer"], str) else None
@@ -126,7 +148,112 @@ def verify(doc: Any, policy: Any) -> RelayView:
         public = hpke.load_public_key(base64.b64decode(doc["relay"]["x25519"], validate=True))
     except (binascii.Error, ValueError, TypeError, KeyError, SecretStoreError):
         raise SecretStoreError("relay.json names a malformed relay key") from None
-    return RelayView(doc, str(doc["relay"]["url"]).rstrip("/"), public)
+    return RelayView(doc, str(doc["relay"]["url"]).rstrip("/"), public,
+                     half_published=schema == 1 and policy_schema == SCHEMA_2, retired=gone)
+
+
+def check_retired_cids(doc: dict, policy_doc: dict) -> None:
+    """R7, as the relay applies it against the policy a version names: no record carries a credential
+    id that policy retired."""
+    retired = set(policy_doc.get("retired_cids") or ())
+    for name, record in doc["credentials"].items():
+        if record["cid"] in retired:
+            raise SecretStoreError(f"relay.json record {name} reuses a retired credential id")
+
+
+def check_link(previous: dict | None, doc: dict, retired: dict) -> dict:
+    """The cross-version rules of R7 for one schema-2 version after previous, the relay's
+    authority._check_schema_2: a name keeps its credential id while it lives; an id that leaves the
+    document (its name gone or given another id) is retired for good and never returns, under any
+    name; no record takes the id another record had. retired is what the links before previous
+    retired (only a schema-2 previous carries any). Returns the ids retired up to doc, id -> name."""
+    if doc.get("schema") != SCHEMA_2:
+        return {}
+    linked = isinstance(previous, dict) and previous.get("schema") == SCHEMA_2
+    before = previous["credentials"] if linked else {}
+    gone = dict(retired) if linked else {}
+    now = doc["credentials"]
+    live = {record["cid"] for record in now.values()}
+    for name, record in before.items():
+        if (now.get(name) or {}).get("cid") != record["cid"] and record["cid"] not in live:
+            gone[record["cid"]] = name
+    for name, record in now.items():
+        cid = record["cid"]
+        if cid in gone:
+            raise SecretStoreError(f"relay.json record {name} reuses a retired credential id")
+        if name in before and before[name]["cid"] != cid:
+            raise SecretStoreError(f"relay.json record {name} changed its credential id")
+        if any(r["cid"] == cid and n != name for n, r in before.items()):
+            raise SecretStoreError(f"relay.json record {name} took another record's credential id")
+    return gone
+
+
+def retired_along(versions: list[dict]) -> dict:
+    """The credential ids retired along the verified chain, newest version first (history()): the
+    first must be the verified current document; each older one is taken while its hash is the
+    previous hash of the one after it, back to the first schema-2 version. A break refuses."""
+    chain: list[dict] = []
+    expected = None
+    for doc in versions:
+        if expected is not None and object_hash(doc) != expected:
+            raise SecretStoreError("the relay history does not chain to the verified relay document")
+        if not isinstance(doc, dict) or doc.get("schema") != SCHEMA_2:
+            break
+        chain.append(doc)
+        expected = doc.get("previous")
+        if expected is None:
+            break
+    gone: dict = {}
+    previous = None
+    for doc in reversed(chain):
+        gone = check_link(previous, doc, gone)
+        previous = doc
+    return gone
+
+
+def history(clone: Path) -> list[dict]:
+    """Every version of relay.json in the clone's history, newest first."""
+    log = _git(clone, "log", "--format=%H", "--", FILE)
+    versions = []
+    for commit in log.stdout.decode("ascii").split():
+        shown = _git(clone, "show", f"{commit}:{FILE}", check=False)
+        if shown.returncode == 0:
+            versions.append(canonical.loads(shown.stdout))
+    return versions
+
+
+def _logins(value: Any, people: dict) -> bool:
+    return isinstance(value, list) and all(isinstance(p, str) and p in people for p in value)         and len(set(value)) == len(value)
+
+
+def check_records_2(doc: dict, policy_doc: dict) -> None:
+    """Schema 2 records (R1): an immutable credential id each, never two records with one id; an
+    owner, co-managers, direct people and suspended people the policy enrols, live templates of the
+    policy and no administrator suspended; no groups. The rest of a record is the relay's to judge."""
+    requests = doc["applied_requests"]
+    if not (isinstance(requests, list) and all(isinstance(r, str) and REQUEST_ID.fullmatch(r) for r in requests)
+            and len(set(requests)) == len(requests)):
+        raise SecretStoreError("relay.json's applied_requests is malformed")
+    people, templates = policy_doc["people"], policy_doc["templates"]
+    seen: set[str] = set()
+    for name, record in (doc["credentials"].items() if isinstance(doc["credentials"], dict) else ()):
+        if not isinstance(record, dict) or "groups" in record or not all(f in record for f in RECORD_ACCESS):
+            raise SecretStoreError(f"relay.json record {name} is not a schema-2 record")
+        cid = record["cid"]
+        if not (isinstance(cid, str) and NAME.fullmatch(cid)) or cid in seen:
+            raise SecretStoreError(f"relay.json record {name} has a malformed or repeated credential id")
+        seen.add(cid)
+        if not (isinstance(record["owner"], str) and record["owner"] in people
+                and all(_logins(record[f], people) for f in ("co_managers", "people", "suspended"))):
+            raise SecretStoreError(f"relay.json record {name} names someone the team policy does not enrol")
+        tids = record["templates"]
+        if not (isinstance(tids, list) and len(set(tids)) == len(tids)
+                and all(t in templates and not templates[t]["retired"] for t in tids)):
+            raise SecretStoreError(f"relay.json record {name} names an unknown or retired template")
+        if set(record["suspended"]) & set(policy_doc["administrators"]):
+            raise SecretStoreError(f"relay.json record {name} suspends an administrator")
+    if not isinstance(doc["credentials"], dict):
+        raise SecretStoreError("relay.json's credentials is not an object")
 
 
 def first(policy: Any, signer: Ed25519PrivateKey, url: str, relay_public: str, administrator: str) -> dict:
@@ -138,14 +265,19 @@ def first(policy: Any, signer: Ed25519PrivateKey, url: str, relay_public: str, a
     return signing.sign(doc, signer)
 
 
-def next_version(current: dict, policy: Any, signer: Ed25519PrivateKey, change: Callable[[dict], None]) -> dict:
-    """The next version: change applied, epoch one higher, chained to current, signed."""
+def next_version(current: dict, policy: Any, signer: Ed25519PrivateKey, change: Callable[[dict], None],
+                 retired: dict | None = None) -> dict:
+    """The next version: change applied, epoch one higher, chained to current, signed, and checked
+    against current by the cross-version rules of R7 (retired: what the history up to current retired,
+    retired_along; when None, only the link from current is judged)."""
     doc = copy.deepcopy({k: v for k, v in current.items() if k != "signature"})
+    if "applied_requests" in doc:
+        doc["applied_requests"] = []  # each version names the requests it applies (R3)
     change(doc)
     doc.update({"epoch": current["epoch"] + 1, "previous": object_hash(current), "policy_epoch": policy.epoch,
                 "team_repository": policy.repository, "writer": keys.key_id(signer.public_key())})
     signed = signing.sign(doc, signer)
-    verify(signed, policy)
+    verify(signed, policy, previous=current, retired=retired)
     return signed
 
 
@@ -161,8 +293,11 @@ def change(clone: Path, policy: Any, signer: Ed25519PrivateKey, apply: Callable[
         if current is None:
             raise SecretStoreError("brain-team-relay has no relay.json yet; run relay-init first")
         verify(current, policy)
+        # Schema 2: the whole verified chain decides which credential ids are retired (R7).
+        retired = retired_along(history(clone)) if current.get("schema") == SCHEMA_2 else None
         try:
-            new = next_version(current, policy, signer, apply)
+            new = (next_version(current, policy, signer, apply) if retired is None
+                   else next_version(current, policy, signer, apply, retired))
         except Unchanged:
             return None
         if check is not None:

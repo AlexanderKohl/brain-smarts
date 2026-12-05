@@ -8,7 +8,11 @@
       "example": "API key, password",
       "line": "Typed once; works until someone changes it at the provider.",
       "means": "In a vault, whoever it is shared with can read the value on their computer. At the relay they get calls, not the value.",
-      "homes": ["personal", "team", "relay"]
+      "homes": [
+        "personal",
+        "team",
+        "relay"
+      ]
     },
     {
       "id": "shared-signin",
@@ -17,7 +21,9 @@
       "example": "one OAuth login, HighLevel",
       "line": "One login for the team, kept alive by one refresher.",
       "means": "The refresh token is spent and replaced on each refresh, so two refreshers break each other. From Stage 3 the relay is the one authorised refresher.",
-      "homes": ["relay"],
+      "homes": [
+        "relay"
+      ],
       "greyed": "A shared sign-in lives on the relay. Sign-ins already held in a vault keep their refresher; moving them to the relay comes with Stage 3."
     },
     {
@@ -27,7 +33,9 @@
       "example": "Google Workspace",
       "line": "The app is shared; each person signs in with their own account.",
       "means": "Each person's refresh token reaches only their own data. The relay keeps it and uses it for their calls only. The relay's operator could read what it reaches, which the person is told first.",
-      "homes": ["relay"],
+      "homes": [
+        "relay"
+      ],
       "greyed": "Each person's own sign-in is kept by the relay, so this kind lives on the relay."
     }
   ],
@@ -62,15 +70,24 @@
   },
   "last_refresh": "Last refresh is shown as unknown until Stage 3 adds it at the relay.",
   "stages": [
-    {"stage": "Stage 1 (this page)", "text": "A thin front end on today's commands: each action runs the same command with the same checks as on the command line."},
-    {"stage": "Stage 2", "text": "Owners and co-managers of each credential, live templates in place of groups, assignment requests that an administrator approves, publication tracking, and relay-delete, relay-serve, relay-revoke and relay-revoke-grant on the page with conditional requests."},
-    {"stage": "Stage 3", "text": "Moves between homes, the sign-in handover (relay-move), shared sign-ins always on the relay, private credentials on the relay, and the last-refresh time."}
+    {
+      "stage": "Stage 1",
+      "text": "A thin front end on today's commands: each action runs the same command with the same checks as on the command line."
+    },
+    {
+      "stage": "Stage 2 (this page)",
+      "text": "Owners and co-managers of each credential, live templates in place of groups, assignment requests that an administrator approves, the migration from groups, and relay-serve, relay-delete and relay-revoke-grant on the page with conditions. relay-revoke stays on the command line."
+    },
+    {
+      "stage": "Stage 3",
+      "text": "Moves between homes, the sign-in handover (relay-move), shared sign-ins always on the relay, private credentials on the relay, and the last-refresh time."
+    }
   ],
   "later": {
     "activity": "This list is this session's jobs, kept in memory only. A lasting record of who changed what comes with Stage 2; the relay's own log is under relay-log.",
-    "roles": "Owners and co-managers of a credential, and requests an administrator approves, come with Stage 2. Today only administrators change the team's documents.",
+    "roles": "Owners, co-managers and requests are on the Credential detail and Requests screens. Moving a credential between homes comes with Stage 3.",
     "move": "Moving a credential between homes, and handing a sign-in to the relay, come with Stage 3.",
-    "groups": "Groups are today's way to share. Stage 2 replaces them with people and live templates.",
+    "groups": "Groups are Stage 1's way to share. Stage 2 replaces them with people and live templates: run the migration (Migration screen).",
     "publication": "The page shows the command's own result, as the terminal does. Whether a change has reached GitHub and the relay is tracked from Stage 2."
   },
   "codes": {
@@ -107,12 +124,51 @@
     "verify-failed": "The relay document did not verify against the team policy.",
     "relay-not-reachable": "The relay cannot be reached.",
     "relay-refused": "The relay refused.",
-    "not-administrator": "Only an administrator sees this."
+    "not-administrator": "Only an administrator sees this.",
+    "unknown-action": "That action does not exist.",
+    "changed": "Changed.",
+    "unchanged": "Nothing needed to change.",
+    "requested": "Written as a request. An administrator approves it on the Requests screen.",
+    "applied-cleanup-pending": "Applied and published. Its request files are removed at the next cleanup.",
+    "preview-changed": "The request is not the one shown. Read the page again and review it again.",
+    "request-stale": "Something it was made against has changed since. The requester makes a new request.",
+    "request-expired": "Expired. The requester makes a new request.",
+    "request-applied": "Applied already; only its cleanup is pending.",
+    "request-gone": "The credential it is about is no longer there as it was.",
+    "requester-suspended": "The requester is suspended on a credential, so they register nothing. Approve is refused.",
+    "request-invalid": "The request file does not verify. Decline it.",
+    "checked": "Checked.",
+    "compared": "Compared.",
+    "not-compared": "Compare again: Publish uses only the comparison shown in this session.",
+    "not-accepted": "Accept every difference first.",
+    "migration-nothing": "The team already shares through templates: there is nothing to migrate.",
+    "migration-not-admin": "Only an administrator migrates the team.",
+    "migration-skill-old": "This computer runs an older credential skill. Update it first.",
+    "migration-relay-unknown": "The relay could not be reached, so its version is unknown.",
+    "migration-relay-old": "The relay runs an older version. Update it first; the new one refuses calls until the migration is finished instead of serving an older policy.",
+    "migration-relay-invalid": "The relay refuses every call (policy-invalid). Repair that first.",
+    "migration-gate": "The gate refused for another reason. The terminal that started the page names it.",
+    "Stopped": "The migration rules do not classify something in the documents. Nothing was built or published; the terminal names it.",
+    "MovedOn": "A document moved since the comparison. Nothing was published; compare again.",
+    "HalfPublished": "The policy is published but the relay document is not. Only Finish remains.",
+    "condition-changed": "The relay row changed since this page read it. Read the page again and check what it shows now.",
+    "cid-mismatch": "The relay row belongs to another credential of the same name. Nothing was changed.",
+    "not-manager": "Only an owner, a co-manager or an administrator may do that at the relay.",
+    "not-admin": "Only an administrator may do that at the relay.",
+    "unknown-credential": "The relay does not know that credential.",
+    "migration-incomplete": "The relay refuses every call until the migration is finished.",
+    "policy-invalid": "The relay refuses every call: a newer document does not verify.",
+    "credential-not-serving": "The credential is not serving at the relay.",
+    "disabled": "Switched off at the relay."
   },
   "events": {
     "invitation": {
       "intro": "Send {login} this message (a message app is fine; nothing in it is secret):",
-      "lines": ["  Team fingerprint: {fingerprint}", "  In your brain folder run:", "  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {address}"],
+      "lines": [
+        "  Team fingerprint: {fingerprint}",
+        "  In your brain folder run:",
+        "  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {address}"
+      ],
       "note": "The message must reach the person unchanged. The fingerprint lets their computer check it joins this team."
     },
     "signin-disclosure": {
@@ -125,5 +181,14 @@
     "unregistered": {
       "text": "The command reported something the page cannot show; the terminal shows it."
     }
+  },
+  "stage2": {
+    "delegation": "Attaching a template delegates who gets this credential to the administrators: everyone they put on the template later gets it too.",
+    "no_undo": "The migration cannot be undone. Finish it, then correct with a new change.",
+    "announcement": "Credential maintenance at {when}: the team moves from groups to templates. Before then, update the credential skill to {skill} or later. During the window, change nothing in the team vault or the relay; calls through the relay may be refused until it ends.",
+    "request_note": "You are not an administrator, so this is written as a request. An administrator sees the before and after and approves it.",
+    "remove_all": "Takes every source this credential names for the person (a direct share, co-management) and suspends them on it, which outranks the templates they stay in. Only an administrator clears a suspension.",
+    "remove_one": "Takes this one source away. The person keeps any access another source gives.",
+    "signin_by_admin": "A shared sign-in is still created by an administrator in Stage 2: it needs its refresher and grant, which a request cannot carry."
   }
 }
