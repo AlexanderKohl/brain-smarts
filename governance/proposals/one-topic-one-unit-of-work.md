@@ -4,20 +4,21 @@ title: One topic is one unit of work; its copy stays open while it waits for the
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: implemented
 owner: brain-owner
 created: 2026-12-06T08:35:41+10:00
-updated: 2026-12-06T08:35:41+10:00
-rule_id: null
-accepted_by: null
-accepted_at: null
-implemented_at: null
+updated: 2026-12-06T08:43:34+10:00
+rule_id: SMART-RULE-0009
+accepted_by: brain-owner
+accepted_at: 2026-12-06T08:38:00+10:00
+implemented_at: 2026-12-06T08:43:34+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
   - /RULES.md
   - /shared/skills/repository-preflight/SKILL.md
   - /shared/skills/repository-preflight/scripts/session.py
+  - /shared/skills/repository-preflight/tests/test_session.py
 ---
 
 # One topic is one unit of work; its copy stays open while it waits for the owner
@@ -144,9 +145,13 @@ locally at each pause and merged once at the end.
 
 ## Acceptance
 
-Not yet requested. Ask one direct question that identifies this proposal. Do not treat silence,
-adjacent approval or general agreement as acceptance.
+The owner accepted the proposal on 6 December 2026, answering "Yes, accept" to "Do you accept
+`PROPOSAL-one-topic-one-unit-of-work` as worded above?", which quoted both wordings.
 
 ## Implementation record
 
-Not implemented.
+Applied on 6 December 2026, as worded: the `SMART-RULE-0009` bullet, the `SMART-RULE-0038` bullet,
+`session.py start` reopening an open copy (tests: reopen keeps the work, merges newer `main`, waits
+for a running finish, refuses a folder that is not the copy), and the skill's text. The trial held:
+the proposal was drafted, accepted and applied in the one copy `one-topic-one-unit`, committed
+locally at the pause for the owner's answer, and merged once at the end.
