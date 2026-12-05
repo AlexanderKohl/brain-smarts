@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-11-30T17:23:02+10:00
+updated: 2026-12-06T06:39:04+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -19,7 +19,7 @@ canonical_sources:
 Generated from `/RULES.md` by `core.py build`; never edit it here. It holds, verbatim, the rules of one
 situation, so that they are read together. Each rule's canonical home stays `/RULES.md`.
 
-Read the whole file before: before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area.
+Read the whole file before: before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried.
 
 | ID | Rule | Canonical home | Applies when |
 |---|---|---|---|
@@ -28,6 +28,7 @@ Read the whole file before: before delegating work to another agent or running m
 | `SMART-RULE-0043` | Work moves between threads through cards | this file; `/shared/skills/delegate-work/`; `/shared/skills/tasks/` | taking, working, releasing or handing over a card; running a scrum-master or team thread |
 | `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
 | `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
+| `SMART-RULE-0051` | A model earns unreviewed work on a known-answer check | this file; `/shared/skills/delegate-work/` | before a model does a kind of work whose results are not each reviewed; trying a new model or worker route; a review finds a mistake a check set should have caught |
 
 ## SMART-RULE-0024 – Delegated parallel work
 
@@ -176,3 +177,24 @@ Read the whole file before: before delegating work to another agent or running m
   paper as above, and only then builds.
 - The check is proportionate: a fix that changes only wording, layout or a message, and no
   decision the system makes, needs none.
+
+## SMART-RULE-0051 – A model earns unreviewed work on a known-answer check
+
+- Before a model does a kind of work whose results no stronger model or person reviews one at a
+  time – a worker route new to the brain, a model on the owner's own computer, a model that
+  changes records by itself in background maintenance – it answers the check set for that kind of
+  work, on the computer where it will run. A check set is a fixed list of invented examples whose
+  right answers are known, as long and as untidy as real work. A script marks the answers; no
+  model judges them.
+- Marking is strictest on the mistake that does harm. A wrong answer that deletes, replaces or
+  closes something true, or that breaks what passed before, is allowed at most once in a set. A
+  mistake that only leaves work undone counts as a plain wrong answer. The pass marks are written
+  beside the set before any model is marked, and a set carries its own version.
+- The result decides what that model may do unreviewed, kind by kind. It is recorded in the
+  owner's memory with the model, the computer, the set's version and the date. A model that fails
+  a kind does that kind only under review. A result is not reused for another version of the set
+  or another computer.
+- A check set holds only invented data (`SMART-RULE-0008`). It gains an example each time review
+  finds a mistake of its kind that the set did not catch, and its version changes with it.
+- Routes whose every result the conductor validates under `SMART-RULE-0024` need no check to go
+  on as they are.
