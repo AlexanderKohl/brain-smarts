@@ -4,14 +4,14 @@ title: The answer comes first; the records follow
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: implemented
 owner: brain-owner
 created: 2026-12-06T08:20:00+10:00
-updated: 2026-12-06T08:27:00+10:00
-rule_id: null
-accepted_by: null
-accepted_at: null
-implemented_at: null
+updated: 2026-12-06T08:32:53+10:00
+rule_id: SMART-RULE-0009
+accepted_by: brain-owner
+accepted_at: 2026-12-06T08:32:00+10:00
+implemented_at: 2026-12-06T08:32:53+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
@@ -132,9 +132,10 @@ Git status.
 
 ## Acceptance
 
-Not yet requested. Ask one direct question that identifies this proposal. Do not treat silence,
-adjacent approval or general agreement as acceptance.
+The owner accepted the revised bullet on 6 December 2026: "accept the revised version", answering
+"Do you accept `PROPOSAL-answer-before-recording` with the reworded bullet?", which quoted it.
 
 ## Implementation record
 
-Not implemented.
+Applied on 6 December 2026: the bullet added to `SMART-RULE-0009` in `/RULES.md` after its seventh
+bullet, as quoted under *Proposed wording*; core files and packs rebuilt; the preflight passes.

@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-12-06T08:05:42+10:00
+updated: 2026-12-06T08:32:53+10:00
 owner: brain-owner
 ---
 
@@ -154,6 +154,16 @@ Contract sections and when to read them, in section order:
 - Never commit secrets, credentials, vault ciphertext, private tokens, unresolved conflict markers or unrelated user changes. Do not use `--no-verify`, amend or rewrite an existing commit, force-push, or push directly to a protected `main` or `master` branch unless the owner explicitly directs that specific action. If ownership or safety is uncertain, leave the uncertain path unstaged and ask.
 - Treat commit and push as separate decisions. A push failure or unavailable remote must never prevent the local commit. Owner-test handoff commits stay local: do not push solely because the owner is being asked to test. Push accumulated agent-created commits to the tracked remote when the unit of work finishes (except a response that is only an owner-test handoff), unless the owner has prohibited pushing or repository policy requires review through another path. While a unit of work continues, no clock decides a push: push when something outside this computer needs the commits – a test, a check or a deployment that runs from the remote, another person, or another computer – and before the thread hands over or stops (`SMART-RULE-0019`). Also push when the owner asked to push.
 - **In a brain repository the reply does not wait for the push.** Once a unit of work in the mechanics, the skill library or the memory is committed, the agent runs `session.py finish <name> --background` and gives its final response; the merge, the checks and the pushes run on in a process of their own. The per-prompt hook reports a finish that failed at the owner's next prompt; the agent opens that reply with the failure and repairs it before other work. No commit is made in a copy while its finish runs. The agent finishes in the foreground instead when the host has no per-prompt hook, when the reply says that something is released or ready for another person or another computer to pull, and when the owner asks. A project repository's push is not covered (`SMART-RULE-0048`).
+- **The answer comes first; the records follow.** When the agent already knows its answer to the
+  owner, it sends that answer as the turn's first message. Only then does it do the work that
+  records it in the brain: starting a session copy; writing or updating a task, a note, a log,
+  state or knowledge entry, or a rule file; rebuilding the task boards; running the checks and
+  committing; and starting the merge and push in the background (`session.py finish
+  --background`). The turn ends with one closing line naming what was recorded and where, then the
+  Git line of `SMART-RULE-0014`; a step that failed is named there and repaired at once. The first
+  message never says the records are written. An answer that reports the outcome of work – a
+  result, a check, a link to a file just made, a message sent – comes after that work, as before.
+  Only the order changes: what is recorded and committed is the same.
 - **Committed work a thread left behind is found by the next one.** A closed or archived thread is asked for no push of its own. `session.py start` names every other session copy whose commits have waited more than twelve hours to reach `main`; the agent that started the session finishes each of them (`--keep`, in the background where the bullet above allows it) without asking the owner, and tells the owner only what could not be merged: a conflict in a hand-written file, a failed check, or uncommitted changes that are not its own.
 - Never silently finish with committable agent-owned changes. The permitted reasons for no commit are: no durable change, no Git repository, the owner explicitly prohibited committing, validation or a hook failed, a merge/rebase/conflict is active, required Git identity or permission is unavailable, or the change cannot be separated safely from uncertain or unrelated files. The reply reports the commit, or the reason, as `SMART-RULE-0014` says.
 
