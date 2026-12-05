@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-11-30T17:23:02+10:00
+updated: 2026-12-06T06:39:04+10:00
 owner: brain-owner
 ---
 
@@ -73,6 +73,7 @@ Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer
 | `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
 | `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
 | `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
+| `SMART-RULE-0051` | A model earns unreviewed work on a known-answer check | this file; `/shared/skills/delegate-work/` | before a model does a kind of work whose results are not each reviewed; trying a new model or worker route; a review finds a mistake a check set should have caught |
 
 `Applies when` says when an agent reads a rule's full text: `always` rules are in `/RULES-CORE.md`,
 which every writing session reads first with `/CONTRACT-CORE.md` (CONTRACT §1); any other rule is read before
@@ -91,7 +92,7 @@ core nor a pack; and a contract section that a pack holds is read there, so its 
 
 | Pack | Applies when | Contract sections and rules |
 |---|---|---|
-| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050` |
+| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050`, `SMART-RULE-0051` |
 | `/rules/files-and-sources.md` | a file arrives to be kept, or is taken from the inbox; content arrives from outside the owner's own words: a file, an e-mail, a web page, a tool's output | `§11` |
 | `/rules/node-files.md` | writing a node's `README.md`, `RULES.md`, `STATE.md`, `LOG.md` or `KNOWLEDGE.md`; creating a Markdown file, or changing front matter or a log heading; writing a checkpoint, or the context was compacted; before finishing a substantive update | `§4`, `§8`, `§15`, `SMART-RULE-0019` |
 | `/rules/nodes.md` | creating a node, moving one into its own repository, or deciding where an item belongs; creating a durable item, or copying one; declaring a dependency, or configuring a shared skill for a node | `§3.1`, `§3.2`, `§3.3`, `§7`, `§12` |
@@ -520,8 +521,9 @@ Contract sections and when to read them, in section order:
 - **Search before repeating.** When something unexpected happens, an approach repeatedly fails, evidence conflicts or progress is blocked, use `/shared/skills/problem-recovery/` to search relevant brain knowledge before reinvestigating. Check the relevant API quirks when applicable. Bound recovery effort across the problem; a failed attempt may lead to research, a materially different hypothesis or a pending investigation.
 - **Bring in external evidence.** After meaningful implementation or investigation, including successful work, research external experience proportionately to improve the learning. This is not a routine prerequisite to experimentation. Distinguish source recommendations from locally verified outcomes and preserve provenance. Six Thinking Hats remains optional.
 - **Cross-check opportunistically.** Later sessions review eligible pending learning. Record the originating and reviewing models when known. Same-model and unknown-model reviews remain useful but do not count as independent-model review. Evidence status and review status are separate: model agreement alone never confirms an empirical claim. Investigate disagreements and their assumptions.
-- **Maintain and forget deliberately.** Agents may reversibly deduplicate, repair, narrow, refute, supersede or withdraw ordinary learning from routine retrieval when evidence supports it. Preserve history and valid exceptions. Age and frequency guide investigation but do not establish truth or justify retirement alone. Validate significant retirement by testing both non-use of obsolete advice and continued access to valid exceptions. Protected governance, owner decisions and raw evidence remain outside this maintenance authority.
+- **Maintain and forget deliberately.** Agents may reversibly deduplicate, repair, narrow, refute, supersede or withdraw ordinary learning from routine retrieval when evidence supports it. Preserve history and valid exceptions. Age and frequency guide investigation but do not establish truth or justify retirement alone. Validate significant retirement by testing both non-use of obsolete advice and continued access to valid exceptions. Protected governance, owner decisions and raw evidence remain outside this maintenance authority. Every such change an agent makes unasked is listed in the next weekly review with how to undo it. A learning the owner confirmed is never superseded or withdrawn this way: the agent asks instead, and an unanswered question changes nothing. A change the owner undoes is recorded on both records and is not made again. When the owner undoes two of the last five unasked changes of one kind, agents make no more of that kind until the weekly review has shown the owner why. A pair of records judged to both stand is recorded as judged and is not judged again without new evidence. One session makes at most ten unasked changes.
 - **Learn from use and owner input.** Distinguish retrieval from application, and usefulness from truth. Record helpful, ineffective, harmful or unknown outcomes with their evidence basis. Preserve owner feedback and classify it as preference, decision, usefulness assessment or factual observation. Apply it within its stated scope; investigate factual contradictions.
+- **Offer a rule the second time.** An owner correction about how to work that is not phrased as a standing instruction (CONTRACT §5.6) is recorded as a learning the first time, in the owner's words. Before recording one, the agent searches the learning records (`recall.py`) for the same correction. When the owner has given it before, in any session, the agent offers to make it a rule at the level CONTRACT §5.6 names, quoting both occasions, as one numbered suggestion with the draft rule text. The offer and the owner's answer are recorded on the learning. An answered offer is not made again unless the owner raises it. Whether two corrections are the same is the agent's judgement, and the offer says so, so the owner can say they differ.
 - **Interrupt only when needed.** Contact the owner when authority is required, a consequential trade-off needs judgement, uncertainty about their goals blocks a useful decision, or a finding materially affects current work. Failure or disagreement alone is not an escalation trigger. Ordinary maintenance stays silent.
 - **Present a weekly review.** When due during an active session, present new learning and substantive changes since the previous delivered review, including retirements and uncertainty. Track delivery; label a possible repeat after uncertain delivery. Presentation is not acceptance of proposed governance changes.
 - **Show each learning with its risk, impact and suggestion.** Whenever an agent shows the owner a learning – in the weekly review, a review of pending records, or a reply – each one states in plain words: the risk (what can go wrong, and how likely it is to happen again), the impact (high, medium or low, with one reason: what it would cost the owner, their business or their customers), and the suggestion (what the agent proposes, or "nothing: accept the risk" with the reason). A learning whose fix is already built says so and names the fix, so the owner is not asked to decide it again. Learnings shown together are listed by impact, highest first.
@@ -818,3 +820,23 @@ Contract sections and when to read them, in section order:
 - The check is proportionate: a fix that changes only wording, layout or a message, and no
   decision the system makes, needs none.
 
+## SMART-RULE-0051 – A model earns unreviewed work on a known-answer check
+
+- Before a model does a kind of work whose results no stronger model or person reviews one at a
+  time – a worker route new to the brain, a model on the owner's own computer, a model that
+  changes records by itself in background maintenance – it answers the check set for that kind of
+  work, on the computer where it will run. A check set is a fixed list of invented examples whose
+  right answers are known, as long and as untidy as real work. A script marks the answers; no
+  model judges them.
+- Marking is strictest on the mistake that does harm. A wrong answer that deletes, replaces or
+  closes something true, or that breaks what passed before, is allowed at most once in a set. A
+  mistake that only leaves work undone counts as a plain wrong answer. The pass marks are written
+  beside the set before any model is marked, and a set carries its own version.
+- The result decides what that model may do unreviewed, kind by kind. It is recorded in the
+  owner's memory with the model, the computer, the set's version and the date. A model that fails
+  a kind does that kind only under review. A result is not reused for another version of the set
+  or another computer.
+- A check set holds only invented data (`SMART-RULE-0008`). It gains an example each time review
+  finds a mistake of its kind that the set did not catch, and its version changes with it.
+- Routes whose every result the conductor validates under `SMART-RULE-0024` need no check to go
+  on as they are.
