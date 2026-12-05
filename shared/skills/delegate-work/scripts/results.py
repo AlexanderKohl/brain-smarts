@@ -80,6 +80,14 @@ def validate_one(root: Path, run: Path, short: str, warnings: list[str] | None =
             warnings.append(f"{display}: changed path is not in this repository, which a worktree packet expects: {changed}")
         else:
             errors.append(f"{display}: changed path does not exist: {changed}")
+    level = packet.get("check_level")
+    if level and level != "none":
+        if result.get("check_level") != level:
+            errors.append(f"{display}: check_level must stay {level}, as the packet names; a bigger "
+                          "change is reported in level_raise (SMART-RULE-0024)")
+        raised = result.get("level_raise")
+        if raised and str(raised).strip().lower() not in ("null", "none"):
+            warnings.append(f"{display}: level_raise: {raised} – the conductor decides the level")
     if result["changed_paths"] and not result["validation"]:
         errors.append(f"{display}: changed paths reported without validation results")
     for artifact in result["artifacts"]:

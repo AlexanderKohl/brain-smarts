@@ -10,7 +10,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/delegation.py
   - /shared/skills/delegate-work/scripts/results.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-06T06:39:04+10:00
+updated: 2026-12-06T07:41:02+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -149,6 +149,7 @@ The script uses only the Python standard library.
 |---|---|---|
 | `context_mode` | `isolated` (default), `fork` | Fresh context from the packet, or inherit the conductor's context. Fork needs `--fork-reason`. |
 | `writes` | `none` (default), `worktree`, `paths` | No repository writes; writes only in an isolated worktree or branch; writes only to the listed `write_paths`. |
+| `check_level` | `none`, `small`, `ordinary`, `whole-build` | The checks the worker runs (`SMART-RULE-0024`; the owner layer defines the levels). `--check-level` is required unless `writes` is `none`, when it is `none`. At `small` and `ordinary` the worker runs only the project's affected-tests command (`SMART-RULE-0049`). The result keeps `check_level` as the packet names it and reports a bigger change in `level_raise`; `validate-result` fails a changed level and shows `level_raise` as a warning for the conductor to decide. |
 | `external` | `none` (default), `read`, `write` | No credentials or external systems; read-only with provenance; side effects only against `external_target`, which must be an owner-confirmed target under CONTRACT section 10.5. |
 | `model` | `inherit` (default) or a name | Honoured only where the host allows a model choice. The result records what actually ran. `--model-reason` is required on every packet, `inherit` included (7 Nov 2026). |
 | `max_tool_calls`, `max_output_words` | integers | Soft budgets the worker is told to respect. |

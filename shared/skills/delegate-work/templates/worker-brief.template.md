@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-10-14T19:50:39+10:00
-updated: 2026-11-29T07:52:42+10:00
+updated: 2026-12-06T07:41:02+10:00
 owner: brain-owner
 ---
 
@@ -67,6 +67,11 @@ evidence; KNOWLEDGE.md, durable dated and sourced claims only.
 Code, when a packet involves it (SMART-RULE-0018, -0021, -0022, -0041, -0008): the project's own
 RULES.md names the rules; keep a file under 800 lines; one canonical implementation; tests prove
 behaviour; no secret in any tracked file; sample data entirely fictional.
+
+Checks (SMART-RULE-0024, -0049): run the checks of your packet's check level and no more. At small
+and ordinary, that is the project's affected-tests command, never the full suite. If your change
+turns out bigger than its level, finish it, check it at its level and say why in level_raise; the
+conductor decides.
 
 Report at the end, in this order: the changed paths; the command you verified with and its exact
 output; how many times you ran the tests and how many fixes you made; every decision the packet
