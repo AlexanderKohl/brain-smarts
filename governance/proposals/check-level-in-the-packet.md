@@ -4,13 +4,13 @@ title: The check level travels in the packet; affected tests per change, the ful
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: accepted
 owner: brain-owner
 created: 2026-12-06T07:29:09+10:00
-updated: 2026-12-06T07:29:09+10:00
-rule_id: null
-accepted_by: null
-accepted_at: null
+updated: 2026-12-06T07:41:02+10:00
+rule_id: SMART-RULE-0048
+accepted_by: brain-owner
+accepted_at: 2026-12-06T07:40:00+10:00
 implemented_at: null
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
@@ -19,6 +19,7 @@ target_files:
   - /memory/RULES.md
   - /shared/skills/delegate-work/SKILL.md
   - /shared/skills/delegate-work/scripts/delegation.py
+  - /shared/skills/delegate-work/scripts/results.py
   - /shared/skills/delegate-work/templates/packet.template.md
   - /shared/skills/delegate-work/templates/worker-brief.template.md
 ---
@@ -222,9 +223,39 @@ the default) and rebuild the core files and rule packs.
 
 ## Acceptance
 
-Not yet requested. Ask one direct question that identifies this proposal. Do not treat silence,
-adjacent approval or general agreement as acceptance.
+The owner accepted the proposal on 6 December 2026, answering "Yes, accept" to "Do you accept
+`PROPOSAL-check-level-in-the-packet` as worded above?", which quoted every new and changed
+wording. The proposal amends `SMART-RULE-0024`, `SMART-RULE-0048`, `SMART-RULE-0049` and
+`MEMORY-RULE-0015` in place; `rule_id` names the rule whose wording changes most.
 
 ## Implementation record
 
-Not implemented.
+Applied on 6 December 2026: the `SMART-RULE-0048` bullet and the `SMART-RULE-0049` bullet in
+`/RULES.md`, the first bullet of `MEMORY-RULE-0015` in `/memory/RULES.md`, and the delegate-work
+option, templates, worker brief, skill text and tests (79 tests pass).
+
+Held: the `SMART-RULE-0024` bullet. While applying it, the owner layer was found to have gained,
+on 5 December 2026, a bullet of `MEMORY-RULE-0015` ("Who runs the full suite, and when") that the
+draft did not take into account: a builder runs only the tests its change touches, and the
+conductor runs the full suite once. The accepted bullet tells a worker at `whole-build` to run the
+full suite, which contradicts it. Under CONTRACT section 13.2 the bullet waits for the owner's
+answer to amendment A1 below; the tooling already tells a `whole-build` worker to run the checks
+that `SMART-RULE-0024` and the owner layer name, so it is right under either answer.
+
+## Amendment A1 – the full suite is the conductor's at every level
+
+Proposed: in the `SMART-RULE-0024` bullet, the sentence
+
+> The worker runs the checks of that level and no more: for `small` and `ordinary`, the project's
+> affected-tests command (`SMART-RULE-0049`); for `whole-build`, the full suite.
+
+becomes
+
+> The worker runs the checks of that level and no more: at every level, the project's
+> affected-tests command (`SMART-RULE-0049`); the full suite is the conductor's, on the merged
+> tree (`SMART-RULE-0048`). A whole build differs in its review and in the conductor's full run
+> before its commit, not in what the worker runs.
+
+Reason: it agrees with the owner layer's 5 December bullet and with the batch run of
+`SMART-RULE-0048`, and it removes the last case in which a worker runs the full suite, which the
+measured week showed was the main cost. Not yet accepted.
