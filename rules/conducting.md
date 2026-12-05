@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-06T06:39:04+10:00
+updated: 2026-12-06T07:41:02+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -156,11 +156,16 @@ Read the whole file before: before delegating work to another agent or running m
   hand to that area's session (the host's offer, where it has one) before doing anything beyond
   answering a quick question. It never carries another area's work on because the owner happened
   to raise it here, and it never leaves the owner to work out which lane a topic belongs to.
-- Every packet that changes code carries the pre-merge checklist. The conductor runs it again on
-  the merged tree before every push: the full unit suite, the code map check, the build, the
-  version and release-note checks, unique migration names, and a safe fallback when a read fails.
-  A push goes only after the checks pass, and CI results are read after each push, before the next
-  merge.
+- Every packet that changes code carries the pre-merge checklist: the project's affected-tests
+  command, the code map check, the build, the version and release-note checks, unique migration
+  names, and a safe fallback when a read fails. The worker runs it at its packet's check level
+  (`SMART-RULE-0024`). The conductor runs it again on the merged tree before each push, with the
+  affected tests of every change merged since the last full pass, and runs the full unit suite on
+  the merged batch once before that push, unless the project's CI runs the full suite on the push
+  itself (then the conductor reads CI's result instead, `SMART-RULE-0049`). When the batch's full
+  suite fails, the conductor reruns each merged branch's affected tests to find the branch that
+  broke it, takes that branch out of the batch and pushes the rest. A push goes only after the
+  checks pass, and CI results are read after each push, before the next merge.
 - When the conductor's context reaches its checkpoint (`SMART-RULE-0019`), it hands over to one
   successor conductor and stops. The successor is the only thread the owner talks to.
 
