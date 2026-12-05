@@ -4,20 +4,21 @@ title: One home for who runs which tests, and when
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: implemented
 owner: brain-owner
 created: 2026-12-06T08:01:56+10:00
-updated: 2026-12-06T08:01:56+10:00
-rule_id: null
-accepted_by: null
-accepted_at: null
-implemented_at: null
+updated: 2026-12-06T08:05:42+10:00
+rule_id: SMART-RULE-0049
+accepted_by: brain-owner
+accepted_at: 2026-12-06T08:05:00+10:00
+implemented_at: 2026-12-06T08:05:42+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
   - /RULES.md
   - /memory/RULES.md
   - /shared/templates/governance-proposal.template.md
+  - /shared/skills/delegate-work/SKILL.md
   - /shared/skills/delegate-work/scripts/delegation.py
   - /shared/skills/delegate-work/templates/worker-brief.template.md
 ---
@@ -256,9 +257,12 @@ then waits again for amendment A1.
 
 ## Acceptance
 
-Not yet requested. Ask one direct question that identifies this proposal. Do not treat silence,
-adjacent approval or general agreement as acceptance.
+The owner accepted the proposal on 6 December 2026, answering "Yes, accept" to "Do you accept
+`PROPOSAL-one-home-for-test-runs` as worded above?", which quoted every new and changed wording.
 
 ## Implementation record
 
-Not implemented.
+Applied on 6 December 2026, as worded: the `SMART-RULE-0049` bullet and the *Applies when* of the
+rule and its pack, the `SMART-RULE-0024` bullet, the `SMART-RULE-0048` bullet, `MEMORY-RULE-0015`,
+the proposal template's guidance, and the delegate-work instruction, brief and skill text (80 tests
+pass). Core files and packs rebuilt; the repository preflight passes.

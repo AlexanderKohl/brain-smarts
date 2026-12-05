@@ -4,14 +4,14 @@ title: The check level travels in the packet; affected tests per change, the ful
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: accepted
+status: implemented
 owner: brain-owner
 created: 2026-12-06T07:29:09+10:00
-updated: 2026-12-06T07:41:02+10:00
+updated: 2026-12-06T08:05:42+10:00
 rule_id: SMART-RULE-0048
 accepted_by: brain-owner
 accepted_at: 2026-12-06T07:40:00+10:00
-implemented_at: null
+implemented_at: 2026-12-06T08:05:42+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
@@ -243,6 +243,10 @@ answer to amendment A1 below; the tooling already tells a `whole-build` worker t
 that `SMART-RULE-0024` and the owner layer name, so it is right under either answer.
 
 ## Amendment A1 – the full suite is the conductor's at every level
+
+Withdrawn on 6 December 2026 in favour of `PROPOSAL-one-home-for-test-runs`, which the owner
+accepted and which applied the held `SMART-RULE-0024` bullet in a shortened form that points to
+`SMART-RULE-0049`. With that, this proposal is fully implemented.
 
 Proposed: in the `SMART-RULE-0024` bullet, the sentence
 

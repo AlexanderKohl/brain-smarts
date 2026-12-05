@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-12-06T07:41:02+10:00
+updated: 2026-12-06T08:05:42+10:00
 owner: brain-owner
 ---
 
@@ -71,7 +71,7 @@ Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer
 | `SMART-RULE-0046` | A release note for every change a user would notice | this file; `/shared/skills/release-notes/` | starting, committing or releasing a change someone who uses the system would notice |
 | `SMART-RULE-0047` | Long command output is shortened before the model reads it | this file; `/shared/skills/command-output/` | running a test run, build, install or long `git diff` or `git log`; command output arrives shortened |
 | `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
-| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
+| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | deciding which tests to run, as a worker or a conductor; setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
 | `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
 | `SMART-RULE-0051` | A model earns unreviewed work on a known-answer check | this file; `/shared/skills/delegate-work/` | before a model does a kind of work whose results are not each reviewed; trying a new model or worker route; a review finds a mistake a check set should have caught |
 
@@ -99,7 +99,7 @@ core nor a pack; and a contract section that a pack holds is read there, so its 
 | `/rules/outside-systems.md` | looking up a fact or identifier; reading from or writing to an external system or its API; using a credential; using a host plugin skill or its connector | `§10`, `SMART-RULE-0005`, `SMART-RULE-0013`, `SMART-RULE-0017`, `SMART-RULE-0045` |
 | `/rules/project-repositories.md` | working in a project repository: reading or writing its `brain/` folder, committing or pushing there, or joining one | `§16` |
 | `/rules/rules-and-skills.md` | writing or changing the contract, a rule, a proposal, a governance template, a bootstrap file, a skill or its operating instructions, a host entry file or a pointer file, or anything in the mechanics or the skill library; accepting or applying such a change; numbering a rule or naming a proposal | `§10`, `§13.2`, `§13.3`, `SMART-RULE-0002`, `SMART-RULE-0007`, `SMART-RULE-0008`, `SMART-RULE-0031` |
-| `/rules/software-checks.md` | creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
+| `/rules/software-checks.md` | deciding which tests to run, as a worker or a conductor; creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
 | `/rules/software.md` | building or changing software in any project: code, a user interface, tests, sample data, a version, or a change someone who uses the system would notice | `SMART-RULE-0008`, `SMART-RULE-0015`, `SMART-RULE-0018`, `SMART-RULE-0020`, `SMART-RULE-0021`, `SMART-RULE-0022`, `SMART-RULE-0026`, `SMART-RULE-0041`, `SMART-RULE-0046`, `SMART-RULE-0050` |
 | `/rules/tasks.md` | creating, changing or closing a task; a project without a board gains its fifth open task or a third active branch | `§9`, `SMART-RULE-0035` |
 
@@ -467,6 +467,14 @@ Contract sections and when to read them, in section order:
   Git accounting under `SMART-RULE-0014`. Never claim parallel execution on a host that ran
   packets in sequence. Record the host and the model that actually ran each packet; never
   invent one.
+- **The check level travels in the packet.** A packet that changes code names its check level –
+  `small`, `ordinary` or `whole-build`, as the owner layer defines them, or `whole-build` where it
+  defines none – chosen by the conductor when it writes the packet (`delegation.py new-packet
+  --check-level`); a packet that changes no code says `none`. The worker tests as `SMART-RULE-0049`
+  says; the level decides the review and the rest of the checklist. A worker whose change turns out
+  bigger than its level – more lines than the level allows, or a new path for a secret, a
+  permission or an outside write – does not raise the level itself: it finishes the change, checks
+  it at its own level, and reports `level_raise` with the reason. The conductor decides.
 
 ## SMART-RULE-0026 – Version every change, and show it
 
@@ -787,16 +795,11 @@ Contract sections and when to read them, in section order:
   hand to that area's session (the host's offer, where it has one) before doing anything beyond
   answering a quick question. It never carries another area's work on because the owner happened
   to raise it here, and it never leaves the owner to work out which lane a topic belongs to.
-- Every packet that changes code carries the pre-merge checklist: the project's affected-tests
-  command, the code map check, the build, the version and release-note checks, unique migration
-  names, and a safe fallback when a read fails. The worker runs it at its packet's check level
-  (`SMART-RULE-0024`). The conductor runs it again on the merged tree before each push, with the
-  affected tests of every change merged since the last full pass, and runs the full unit suite on
-  the merged batch once before that push, unless the project's CI runs the full suite on the push
-  itself (then the conductor reads CI's result instead, `SMART-RULE-0049`). When the batch's full
-  suite fails, the conductor reruns each merged branch's affected tests to find the branch that
-  broke it, takes that branch out of the batch and pushes the rest. A push goes only after the
-  checks pass, and CI results are read after each push, before the next merge.
+- Every packet that changes code carries the pre-merge checklist: the tests `SMART-RULE-0049`
+  names, the code map check, the build, the version and release-note checks, unique migration
+  names, and a safe fallback when a read fails. The conductor runs the checklist again on the
+  merged tree before each push, with the tests `SMART-RULE-0049` gives the conductor. A push goes
+  only after the checks pass, and CI results are read after each push, before the next merge.
 - When the conductor's context reaches its checkpoint (`SMART-RULE-0019`), it hands over to one
   successor conductor and stops. The successor is the only thread the owner talks to.
 
@@ -808,6 +811,20 @@ Contract sections and when to read them, in section order:
 - Avoid duplicate checks only when successful results belong to the exact commit, comparison base and relevant configuration being validated. Restrict docs-only shortcuts to the project's explicit non-product definition; include both sides of renames, and run full checks when scope is unknown. Version and release-note checks still run where required; never skip executable documentation or generated-code inputs merely because of their location or extension.
 - Preserve validation of the exact committed tree, isolation from dirty working files, branch-movement protection, cleanup and all required checks. Unexpected failures or missing results block integration. Warn about local runtime differences from CI. Never use bypass flags or weaken tests to improve timings.
 - Validate cache keys, hit/miss/corruption paths and every skip condition. Record cold and warm per-step timings and concurrency comparisons with failures included. Keep one canonical project implementation of each check, and report which optimisations are active and which are inapplicable.
+- **Who runs which tests, and when.** This bullet is the one place this decision is written; other
+  rules point here.
+  - A worker, or any agent making a change, runs only the project's affected-tests command (next
+    bullet but one), at every check level. It never runs the full suite.
+  - The conductor runs the full suite once on the merged batch before each push, on a quiet
+    machine with no other test run in progress, and never starts two full runs at once. When the
+    project's CI runs the full suite on the push itself, the conductor reads CI's result instead.
+    A change the owner layer counts as a whole build is committed only after a full run that
+    includes it has passed.
+  - A failure in the full run is read before anything is rerun. When the batch's full suite fails,
+    the conductor reruns each merged branch's affected tests to find the branch that broke it,
+    takes that branch out of the batch and pushes the rest.
+  - Before a release to production, the full suite runs on the release tree, with whatever review
+    the owner layer asks for at release. A failure there is fixed before the release.
 - **A failed test is rerun once, alone, and stays named.** A check that runs before integration (a pre-push hook or CI) runs each failed test once more, on its own, after every other step has finished, so nothing else competes with it for the machine. A test that passes then counts as passed and is named in the check's output; one that fails again fails the check. Only the failed tests rerun, never the whole suite, and never more than once. A step with more failures than a small limit the project sets (5 unless it chooses another) is not rerun: that many failures is a fault. Each rerun is recorded outside the repository's tracked files, and the check warns when the same test has needed a rerun in 3 of its last 20 runs; such a test is reported to the owner and fixed, never left to the rerun.
 - **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
 - **Rolling push.** A conductor that merges several workers' branches pushes as soon as a merge is ready and no push is running. While a push's check runs, nothing is merged into the branch being pushed. Branches that finish during a push are merged when it returns and go out together in the next push. No push waits for a batch to be complete, and none is held back to save a check or a deployment.
