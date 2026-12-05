@@ -25,7 +25,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-11-30T17:28:55+10:00
+updated: 2026-12-06T08:43:34+10:00
 owner: brain-owner
 ---
 
@@ -191,6 +191,11 @@ python shared/skills/repository-preflight/scripts/background.py list
   checkout with `sync.py`, and removes each worktree and its
   branch only once `main` contains it. `--keep` merges and pushes but keeps the copy for the next
   unit of work.
+- `start <name>` with the name of an open copy reopens it: a unit of work that waited for the owner
+  goes on in the same copy (`SMART-RULE-0009`, `SMART-RULE-0038`). It merges `origin/main` into
+  each repository's branch first, as `finish` does, and prints the path with "(reopened)". It
+  refuses while a background finish of that copy runs, and refuses a folder of that name that is
+  not the copy.
 - `list` shows every session copy, the commits not yet in `main` and its uncommitted files, so
   work left by a session that ended is found and finished rather than lost.
 - Append-only logs merge by union (`LOG.md merge=union` in `.gitattributes`), so two sessions'
