@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-23T13:00:00+10:00
-updated: 2026-11-22T12:52:34+10:00
+updated: 2026-12-05T09:58:50+10:00
 owner: brain-owner
 skill_refs:
   - /shared/skills/manage-credentials
@@ -69,6 +69,9 @@ person without exception:
 4. **Approving an OAuth consent screen** and signing in to a provider.
 5. **Approving the GitHub sign-in** in the browser (the agent starts it and shows the one-time
    code, B1), and signing in to the AI host.
+6. **Anything that needs administrator rights on Windows:** creating the Dev Drive in Settings
+   and the one PowerShell paste "as administrator" of A.5 and A.6. The agent prepares the paste,
+   and checks the result afterwards.
 
 The agent may show the **last four characters** of a stored secret for confirmation, never more.
 
@@ -125,8 +128,10 @@ the final report, check the `## Setup` table: every row for this machine is `don
 ### 1.6 Everything happens in the chat
 
 The person answers questions in the chat, clicks through provider pages in the browser and
-types secrets into the vault's masked window. They never copy a command into a terminal. The
-agent runs every command itself; where this guide shows a command block, it is the agent's.
+types secrets into the vault's masked window. They never copy a command into a terminal, except
+the one administrator paste each of A.5 and A.6 on Windows, which an agent cannot run. The
+agent runs every other command itself; where this guide shows a command block, it is the
+agent's unless the guide says the person pastes it.
 
 - **One yes for the plan.** After step A, list everything setup will install, create or change
   on this machine and account (the repositories of B, the vault packages and sign-in start-up of
@@ -255,6 +260,112 @@ does not.
 Installed per skill in step D, never globally ahead of need. If the person prefers a virtual
 environment, create it at `<brain_root>/.venv` (already ignored by Git) and use its `python`
 in every command.
+
+### A.5 A Dev Drive for the code folder (Windows 11)
+
+**Done when:** on Windows 11, `C:\dev` lives on a Dev Drive, or the person chose not to have one.
+Skipped on Windows 10 (no Dev Drive there), macOS and Linux. Its own row, `A.5 dev drive`, per
+machine.
+
+**Why:** a Dev Drive is a separate drive made for code. Builds, tests and Git, which read and write
+many small files, run faster on it, and the antivirus checks it more lightly. Doing it now, while
+`C:\dev` holds only the brain, makes the move take seconds; later it takes much longer.
+
+**Agent does:** checks the Windows version (`[Environment]::OSVersion.Version.Build` is 22621 or
+higher on Windows 11) and whether `C:\dev` already points to a Dev Drive:
+
+```powershell
+cd C:\; $d = Get-Item C:\dev -Force; if ($d.LinkType -eq 'Junction') { $t = @($d.Target)[0]; "C:\dev points to $t, file system " + (Get-Volume -DriveLetter $t[0]).FileSystemType } else { 'C:\dev is an ordinary folder' }
+```
+
+`ReFS` there means it is done. Otherwise the agent measures the code folder
+(`(Get-ChildItem C:\dev -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB`)
+and suggests a size of about three times that, and never less than 50 GB, the smallest Dev Drive
+Windows makes (`verify against current host docs`). For example, a 40 GB code folder gets 120 GB.
+
+> **Ask:** Put your code folder on a Dev Drive? It makes builds and tests faster.
+> 1. Yes, about `<size>` GB (recommended)
+> 2. No, keep `C:\dev` as it is
+>
+> **Suggested reply:** `1`
+
+**You do**, for option 1, in Windows Settings:
+
+1. **Settings > System > Storage > Advanced storage settings > Disks and volumes > Create dev
+   drive**, then **Create new VHD**.
+2. Name `DevDrive`, location `C:\DevDrive`, the size the agent suggested, format **VHDX**, type
+   **Dynamically expanding**. Partition style **GPT**.
+3. Label `dev`, the next free drive letter, format **Dev Drive** (ReFS). Tell the agent the letter.
+
+**Good to know:** the Dev Drive is one file, `C:\DevDrive\DevDrive.vhdx`, on your C: drive. It grows
+as you add files, up to the size you chose, and it does not shrink by itself when you delete them.
+So archive finished projects off it, and delete build output (folders such as `node_modules`,
+`.next`, `dist` and `build`) inside it rather than letting it pile up.
+
+**Moving `C:\dev` onto it.** Not yet tried on a real computer: the agent says so before the
+person runs it. `C:\dev` is copied with its rights to the new drive, the old folder is renamed, and
+`C:\dev` becomes a pointer (a junction) to the new place, so every path stays the same. Nothing may
+have a file open in `C:\dev` meanwhile, so the agent first tells the person to:
+
+1. Close every AI host session, this one included, and quit the vault tray if it runs
+   (right-click the icon, **Quit**).
+2. Open PowerShell with **Run as administrator** (Start, type `PowerShell`, right-click it).
+3. Paste this one block, with the drive letter the agent filled in (`D:` here). It stops at the
+   first step that fails and says which; a failed step after the rename puts the old folder back:
+
+```powershell
+cd "C:\"; $new = 'D:\dev'; $code = "C:\dev"; $old = "C:\old-dev"; try { robocopy $code $new /MIR /COPYALL /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NP; if ($LASTEXITCODE -ge 8) { throw "step 1 (copy): robocopy exit code $LASTEXITCODE" }; try { Rename-Item $code $old -ErrorAction Stop } catch { throw "step 2 (rename): $($_.Exception.Message). Close every program using $code and paste again." }; try { New-Item -ItemType Junction -Path $code -Target $new -ErrorAction Stop | Out-Null } catch { Rename-Item $old $code; throw "step 3 (junction): $($_.Exception.Message). The old folder is back." }; if (-not (Test-Path (Join-Path $code 'brain\CONTRACT.md'))) { throw "step 4 (check): the brain is not found through the junction" }; Write-Host "Done: $code now points to $new. The old folder is $old." } catch { Write-Host "FAILED at $_" }
+```
+
+4. Open the AI host again in `C:\dev\brain` and paste the seed prompt (`/SEED_PROMPT.md`): setup
+   resumes here.
+
+**Agent does** after the move: runs `git status` in the brain root and in each repository under
+`C:\dev`, and the repository preflight, to check that everything came across. When all is well,
+`C:\old-dev` stays for a week as the way back; once the memory exists (B4) the agent makes a
+reminder dated a week after the move to delete it, and until then it notes the date in the
+`A.5 dev drive` row. To go back instead: close every session, remove the junction
+(`cmd /c rmdir C:\dev`, which deletes only the pointer) and rename `C:\old-dev` to `C:\dev`.
+
+On a computer that has been in use a while the steps are the same; the copy takes longer, and the
+person must close every agent session, the vault tray and every editor first.
+
+### A.6 Folder rights for the code folder and Python
+
+**Done when:** on Windows, `folder_rights.ps1` in list mode prints `Nothing to change`; on macOS and
+Linux, `stat -f %Lp ~/dev` (macOS) or `stat -c %a ~/dev` (Linux) prints `700`. Its own row,
+`A.6 folder rights`, per machine. Do it after A.5 (the move copies the old rights) and before any
+project, secret or vault goes on the computer (D.1).
+
+**Why:** a folder made directly under `C:\`, such as `C:\dev` or `C:\Python313`, lets every account
+that signs in to the computer change it. Some agent sandboxes (Codex among them) also add a write
+entry for themselves on each folder they work in. The Vault Agent later runs code from these
+folders with your secrets, so only your own account, SYSTEM and Administrators may change them;
+every account may still read them.
+
+**Agent does:** runs the check itself, which changes nothing, and tells the person how many things
+it would change:
+
+```powershell
+cd "C:\dev\brain"; powershell -NoProfile -ExecutionPolicy Bypass -File shared\skills\manage-credentials\scripts\folder_rights.ps1 -EnsureUsersRead
+```
+
+It checks `C:\dev` (following the junction of A.5) and every `C:\Python*` folder; the skill
+(`/shared/skills/manage-credentials/`, *Protect the folders the Vault Agent runs from*) says what
+each change is.
+
+**You do**, when it lists anything: open PowerShell with **Run as administrator** and paste this
+one block. It says which step failed, if one does:
+
+```powershell
+cd "C:\dev\brain"; powershell -NoProfile -ExecutionPolicy Bypass -File shared\skills\manage-credentials\scripts\folder_rights.ps1 -EnsureUsersRead -Apply; if ($LASTEXITCODE -ne 0) { Write-Host "Folder rights NOT set: see the FAILED line above." }
+```
+
+**Agent does** next: runs the check again; `done` when it prints `Nothing to change`.
+
+**macOS and Linux:** no Dev Drive and no administrator step. The code folder sits in the person's
+own home folder, and the agent makes it theirs alone: `chmod 700 ~/dev`. Python installed by
+Homebrew or the system package manager already cannot be changed by other accounts.
 
 ## 4. Step B – Your repositories
 
