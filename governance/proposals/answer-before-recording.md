@@ -1,13 +1,13 @@
 ---
 id: PROPOSAL-answer-before-recording
-title: The answer comes before the recording
+title: The answer comes first; the records follow
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
 status: draft
 owner: brain-owner
 created: 2026-12-06T08:20:00+10:00
-updated: 2026-12-06T08:20:00+10:00
+updated: 2026-12-06T08:27:00+10:00
 rule_id: null
 accepted_by: null
 accepted_at: null
@@ -18,7 +18,7 @@ target_files:
   - /RULES.md
 ---
 
-# The answer comes before the recording
+# The answer comes first; the records follow
 
 Read `/CONTRACT.md` first. This proposal adds one bullet to `SMART-RULE-0009` (Logical checkpoint
 commits) in `/RULES.md`, directly after its bullet "In a brain repository the reply does not wait
@@ -26,18 +26,19 @@ for the push". It is an additive amendment and keeps the rule's identifier (CONT
 
 ## Summary in plain language
 
-- **For the owner:** when the answer is already known, it arrives first, in seconds. The recording
-  that follows it – a task note, a log entry, a commit, the merge – runs after it in the same turn,
+- **For the owner:** when the answer is already known, it arrives first, in seconds. The work that
+  records it – a session copy, a task or note, the boards, the checks and commit, the merge and push
+  – runs after it in the same turn,
   and the turn ends with one line saying where it was recorded and the Git status. Nothing that is
   recorded or committed today is dropped; only the order changes.
-- **For agents:** write the answer as the turn's first message, then do the bookkeeping, then close
+- **For agents:** write the answer as the turn's first message, then do the recording work, then close
   with the recording line and the Git line. When the answer depends on the work – a test result, a
   link to a file just made, a message sent – the work comes first, as today.
 
 ## Current problem
 
 On 6 December 2026 the owner timed a one-line acknowledgement: 45 seconds from his message to the
-reply. About 11 seconds were the agent's own thinking and writing; about 30 were bookkeeping before
+reply. About 11 seconds were the agent's own thinking and writing; about 30 were recording work before
 it – 15 seconds to start a session copy, 15 to add a task note, rebuild the boards, pass the commit
 check and start the background merge. The answer was known in the first few seconds. The owner:
 "Is there any way to give me a reply first and then do the background tasks for finishing the job
@@ -45,7 +46,7 @@ off? Why do I have to wait for these admin tasks to finish?"
 
 `SMART-RULE-0009` already lets the reply go before the push. Nothing lets it go before the commit,
 and `SMART-RULE-0014`'s "do not send the final response until every … change is committed" is read
-as "the answer waits for the bookkeeping", because agents put the answer in the final message.
+as "the answer waits for the recording work", because agents put the answer in the final message.
 
 ## Current wording
 
@@ -62,21 +63,25 @@ No bullet speaks of the order of the answer and the recording.
 
 One bullet added to `SMART-RULE-0009`, directly after the seventh:
 
-- **The answer comes before the recording.** When the answer to the owner is known before the
-  bookkeeping that follows it – a task or a note, a log, state or knowledge entry, a rule file, a
-  commit, a merge, a board – the agent gives the answer as the turn's first message and does the
-  bookkeeping after it, in the same turn. The turn ends with one closing line naming where the item
-  was recorded, then the Git line of `SMART-RULE-0014`; a step that failed is named there and
-  repaired at once. The first message never says the recording is done. An answer that reports
-  the outcome of the work itself – a result, a check, a link to a file just made, a message sent –
-  comes after that work, as before. Only the order changes: what is recorded and committed is the
-  same.
+- **The answer comes first; the records follow.** When the agent already knows its answer to the
+  owner, it sends that answer as the turn's first message. Only then does it do the work that
+  records it in the brain: starting a session copy; writing or updating a task, a note, a log,
+  state or knowledge entry, or a rule file; rebuilding the task boards; running the checks and
+  committing; and starting the merge and push in the background (`session.py finish
+  --background`). The turn ends with one closing line naming what was recorded and where, then the
+  Git line of `SMART-RULE-0014`; a step that failed is named there and repaired at once. The first
+  message never says the records are written. An answer that reports the outcome of work – a
+  result, a check, a link to a file just made, a message sent – comes after that work, as before.
+  Only the order changes: what is recorded and committed is the same.
+
+Revised on 6 December 2026 at the owner's request: "calling it bookkeeping is confusing, be clearer
+what the actions are that will happen later". The bullet now names each action.
 
 ## Reason
 
-The owner's measured wait was two-thirds bookkeeping that the answer did not depend on. A turn's
+The owner's measured wait was two-thirds recording work that the answer did not depend on. A turn's
 text reaches the owner as soon as it is written, so an answer written first is read in seconds,
-and the owner can move on or type the next message while the bookkeeping finishes. The
+and the owner can move on or type the next message while the recording work finishes. The
 alternatives – a single background command for the whole recording, or skipping the session copy
 for small notes – save the same seconds at the cost of new tooling or a change to
 `SMART-RULE-0038`; this change needs neither.
@@ -85,7 +90,7 @@ for small notes – save the same seconds at the cost of new tooling or a change
 
 - Every agent replying to the owner in a turn that writes to a repository, in every host.
 - The owner sees the answer early and a short closing line later; the turn's spinner still runs
-  until the bookkeeping ends.
+  until the recording work ends.
 - No change to what is recorded, checked, committed or pushed.
 
 ## Risks and conflicts
