@@ -295,6 +295,15 @@ class DelegationTestCase(unittest.TestCase):
         result, _ = delegation.load(self.result_path(run, "W01"))
         self.assertEqual(result["check_level"], "small")
 
+    def test_whole_build_worker_never_runs_the_full_suite(self) -> None:
+        run = self.new_run()
+        code, out = self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "whole-build")
+        self.assertEqual(code, 0, out)
+        _, body = delegation.load(self.root / "temp/delegation/runs" / run / "W01.md")
+        self.assertIn("affected-tests", body)
+        self.assertIn("never the full suite", body)
+        self.assertIn("the full suite is the conductor's", body)
+
     def test_result_that_changes_its_level_fails_and_level_raise_warns(self) -> None:
         run = self.new_run()
         self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "ordinary")

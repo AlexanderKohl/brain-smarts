@@ -403,9 +403,9 @@ CHECK_LEVEL_TEXT = {
     "none": "`none`: this packet changes no code.",
     "small": "`small`: run only the project's affected-tests command (`SMART-RULE-0049`).",
     "ordinary": "`ordinary`: run only the project's affected-tests command (`SMART-RULE-0049`); "
-                "the conductor arranges any review.",
-    "whole-build": "`whole-build`: run the checks `SMART-RULE-0024` and the owner layer name for a "
-                   "whole build.",
+                "the conductor arranges the review.",
+    "whole-build": "`whole-build`: run only the project's affected-tests command (`SMART-RULE-0049`); "
+                   "the conductor arranges the review and runs the full suite.",
 }
 
 
@@ -452,11 +452,9 @@ def worker_instructions(fields: dict, result_ref: str) -> str:
     level = fields.get("check_level") or "none"
     if level != "none":
         lines.append(
-            f"10. Check level: `{level}` (`SMART-RULE-0024`). Run the checks of this level and no more: "
-            + ("the project's affected-tests command (`SMART-RULE-0049`), never the full suite. "
-               if level in ("small", "ordinary") else
-               "the checks `SMART-RULE-0024` and the owner layer name for a whole build. ")
-            + "Keep `check_level` in your result as it is. If your change turns out bigger than this "
+            f"10. Check level: `{level}` (`SMART-RULE-0024`). Test with the project's affected-tests "
+            "command only (`SMART-RULE-0049`), never the full suite; the full suite is the conductor's. "
+            "Keep `check_level` in your result as it is. If your change turns out bigger than this "
             "level – more lines than it allows, or a new path for a secret, a permission or an outside "
             "write – finish it, check it at this level, and write the reason in `level_raise`; the "
             "conductor decides.")
