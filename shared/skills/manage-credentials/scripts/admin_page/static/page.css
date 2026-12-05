@@ -85,3 +85,6 @@ pre.event { background: var(--card); border: 1px solid var(--line); padding: 8px
 .tick { cursor: pointer; width: 16px; height: 16px; }
 .counts td, .counts th { text-align: center; }
 .counts td:first-child, .counts th:first-child { text-align: left; }
+/* Stage 2: a changed line of an approval preview, a lost access in the migration comparison */
+tr.changed td { background: #fff7d6; }
+tr.lost td { background: #fde8e8; }

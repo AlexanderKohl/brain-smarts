@@ -174,7 +174,8 @@ def _delete(store: Any, signin: SignIn, group: str | None, verb: str = "replaced
         if current is None or (current.oauth_id, current.grant_id) != (signin.oauth_id, signin.grant_id):
             raise SecretStoreError(f"the sign-in {signin.entry} {signin.field} changed meanwhile; nothing was {verb}")
         return build_signin_delete(store.policy, store.checkpoint.objects, store._index(group), current.oauth_id,
-                                   current.grant_id, store._identity().ed25519)
+                                   current.grant_id, store._identity().ed25519,
+                                   lambda oid: store._open_object(store._tree_object(oid, store.checkpoint)))
     store._write(build)
 
 

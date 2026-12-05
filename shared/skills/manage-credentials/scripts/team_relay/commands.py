@@ -27,8 +27,12 @@ value. Every command that changes the relay or its document is an administrator'
   relay-signout --credential C                 a member: disconnect it, revoked at the provider (16.5)
 
 relay-delete, relay-serve, relay-revoke and relay-revoke-grant are command-line only throughout Stage 1
-of the admin page (design credential-admin-page.md 1.3): their requests carry no expected identity or
-revision, so the page shows their command lines and offers no form."""
+of the admin page (design credential-admin-page.md 1.3). From Stage 2 (R5, R7) relay-serve, relay-delete
+and relay-revoke-grant send conditions: the cid, incarnation and revision relay-status showed for the
+credential (relay-delete also the complete grant set, relay-revoke-grant the grant's), read before the
+confirmation, so the relay refuses (condition-changed) when the row changed meanwhile. A relay that
+reports no cid or incarnation (schema 1, a legacy row) gets the request without one, as before.
+relay-revoke is unchanged (R5, F6). Under schema 2 relay-put and relay-move seal under the record's cid."""
 
 from __future__ import annotations
 
@@ -268,6 +272,55 @@ def _row(client: Any, credential: str) -> dict | None:
     return next((c for c in client.admin("status")["credentials"] if c["name"] == credential), None)
 
 
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def condition_of(row: dict | None) -> dict | None:
+    """The condition of a credential row as relay-status shows it (R7, G3): {cid, incarnation,
+    revision}; None when the relay reports no cid or incarnation (schema 1, or a legacy row)."""
+    if not isinstance(row, dict) or not isinstance(row.get("cid"), str) or not row["cid"]:
+        return None
+    if not _is_count(row.get("incarnation")) or not _is_count(row.get("revision")):
+        return None
+    return {"cid": row["cid"], "incarnation": row["incarnation"], "revision": row["revision"]}
+
+
+def grant_set_of(status: dict, credential: str) -> list[dict] | None:
+    """relay-delete's complete grant set (G4): {person, incarnation, revision} of every grant under the
+    credential, by person; None when a grant reports no incarnation (then no condition is sent)."""
+    found = []
+    for grant in status.get("grants") or ():
+        if grant.get("credential") != credential:
+            continue
+        if not _is_count(grant.get("incarnation")) or not _is_count(grant.get("revision")):
+            return None
+        found.append({"person": grant["person"], "incarnation": grant["incarnation"], "revision": grant["revision"]})
+    return sorted(found, key=lambda g: g["person"])
+
+
+def grant_condition_of(status: dict, credential: str, person: str) -> dict | None:
+    """relay-revoke-grant's condition (R7): {cid, person, incarnation, revision} of person's grant."""
+    grant = next((g for g in status.get("grants") or ()
+                  if g.get("credential") == credential and g.get("person") == person), None)
+    found = condition_of(grant)
+    return None if found is None else {**found, "person": person}
+
+
+def _shown(want: dict | None) -> str:
+    return "" if want is None else f" (incarnation {want['incarnation']}, revision {want['revision']})"
+
+
+def record_cid(view: Any, credential: str) -> str | None:
+    """The record's immutable cid under schema 2 (R7), which a sealed envelope binds; None under schema 1."""
+    if getattr(view, "schema", 1) != 2:
+        return None
+    cid = view.records[credential].get("cid")
+    if not isinstance(cid, str) or not cid:
+        raise SecretStoreError(f"relay.json's record {credential} has no credential id")
+    return cid
+
+
 def relay_put(credential: str, fields: list[str], ask: Callable | None) -> int:
     from . import envelope
     from .client import for_this_computer
@@ -280,7 +333,7 @@ def relay_put(credential: str, fields: list[str], ask: Callable | None) -> int:
         return 1
     row = _row(client, credential)
     revision = (row["revision"] if row else 0) + 1
-    sealed = envelope.seal(view.relay_public, credential, revision, dict(answer[0]))
+    sealed = envelope.seal(view.relay_public, credential, revision, dict(answer[0]), record_cid(view, credential))
     result = client.admin("put", {"credential": credential, "revision": revision, "envelope": sealed})
     print(f"Sent {', '.join(sorted(fields))} of {credential} to the relay. Test: {result['test']}; "
           f"state: {result['state']}.")
@@ -335,7 +388,7 @@ def relay_move(credential: str, entry: str, field: str, confirm: Callable[[str],
         missing = sorted(k for k, v in fields.items() if not v and k != "scope")
         if missing:
             raise SecretStoreError(f"{entry} lacks " + ", ".join(missing))
-        sealed = envelope.seal(view.relay_public, credential, 1, fields)
+        sealed = envelope.seal(view.relay_public, credential, 1, fields, record_cid(view, credential))
         try:
             result = client.admin("put", {"credential": credential, "revision": 1, "envelope": sealed})
         except (RelayUnreachable, OSError):
@@ -443,12 +496,16 @@ def relay_revoke(credential: str, old_entry: str | None, old_field: str, group: 
     return 0
 
 
-def relay_serve(credential: str) -> int:
+def relay_serve(credential: str, condition: dict | None = None) -> int:
+    """Serve credential, on the condition the row is still the one read here (or the one condition
+    names, as the page read it): {cid, incarnation, revision} (R5, G3)."""
     client = _admin_client()
     row = _row(client, credential)
     if row is None or row["state"] != "pending-delete":
         raise SecretStoreError(f"{credential} is not ready to serve (it must be pending-delete)")
-    client.admin("advance", {"credential": credential, "to": "serving"})
+    want = condition if condition is not None else condition_of(row)
+    client.admin("advance", {"credential": credential, "to": "serving",
+                             **({"condition": want} if want is not None else {})})
     print(f"The relay now serves {credential}. Connectors use it through the relay from now on.")
     return 0
 
@@ -537,11 +594,18 @@ def relay_account(credential: str, person: str, account: str | None) -> int:
     return 0
 
 
-def relay_revoke_grant(credential: str, person: str, confirm: Callable[[str], str] | None = None) -> int:
+def relay_revoke_grant(credential: str, person: str, confirm: Callable[[str], str] | None = None,
+                       condition: dict | None = None) -> int:
+    """End person's grant, on the condition it is still the grant relay-status shows once the login is
+    typed again (or the one condition names, as the page read it): {cid, person, incarnation,
+    revision} (R7)."""
     if (confirm or input)(f"Type {person} to end {person}'s own sign-in to {credential}: ").strip() != person:
         print("Nothing was changed.")
         return 1
-    result = _admin_client().admin("revoke-grant", {"credential": credential, "person": person})
+    client = _admin_client()  # nothing reaches the relay before the login is typed again
+    want = condition if condition is not None else grant_condition_of(client.admin("status"), credential, person)
+    result = client.admin("revoke-grant", {"credential": credential, "person": person,
+                                           **({"condition": want} if want is not None else {})})
     return _said_revoked(result["revoked"], f"{person}'s sign-in to {credential}")
 
 
@@ -601,11 +665,27 @@ def relay_signout(credential: str) -> int:
     return _said_revoked(result["revoked"], f"your sign-in to {credential}")
 
 
-def relay_delete(credential: str, confirm: Callable[[str], str] | None = None) -> int:
-    if (confirm or input)(f"Type {credential} to remove it from the relay: ").strip() != credential:
+def relay_delete(credential: str, confirm: Callable[[str], str] | None = None, condition: dict | None = None,
+                 grants: list[dict] | None = None) -> int:
+    """Remove credential with its grants, on the condition the row and the complete grant set are still
+    the ones read before the confirmation (or the ones the page passes): G4. Without a cid or an
+    incarnation to bind (schema 1, a legacy or retired row), the request goes by name, as before."""
+    client = _admin_client()
+    if condition is None:
+        status = client.admin("status")
+        row = next((c for c in status["credentials"] if c["name"] == credential), None)
+        condition, grants = condition_of(row), grant_set_of(status, credential)
+        if condition is None or grants is None:
+            condition, grants = None, None
+    elif grants is None:
+        raise SecretStoreError("a condition on relay-delete comes with the complete grant set")
+    people = f"; its grants of {', '.join(g['person'] for g in grants)} go too" if grants else ""
+    if (confirm or input)(f"Type {credential} to remove it from the relay{_shown(condition)}{people}: "
+                          ).strip() != credential:
         print("Nothing was removed.")
         return 1
-    _admin_client().admin("delete", {"credential": credential})
+    client.admin("delete", {"credential": credential,
+                            **({"condition": condition, "grants": grants} if condition is not None else {})})
     print(f"{credential} is removed from the relay.")
     return 0
 

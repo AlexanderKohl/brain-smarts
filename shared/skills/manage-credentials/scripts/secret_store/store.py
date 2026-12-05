@@ -500,17 +500,40 @@ class SecretStore:
         self.unusable = (self.unusable | {o for o, i in accepted.objects.items() if i.payload is not None and not i.usable}
                          ) - {o for o, i in accepted.objects.items() if i.payload is None or i.usable}
 
+    def _person_indexed(self) -> bool:
+        """A team store under a schema-2 policy: lookup is this computer's person index (L1)."""
+        return bool(self.team and self.policy is not None and getattr(self.policy, "schema", 1) == 2)
+
     def _group(self, group: str | None) -> str:
+        if self._person_indexed():
+            return "p-" + str(self.config["person"])  # the label of this person's index; groups are gone
         if not (group or self.group):
             raise SecretStoreError("name a group")
         return group or self.group
 
     def _index(self, group: str | None = None) -> dict[str, str]:
         self._ready()
+        if self._person_indexed():
+            return self._person_index()
         index_id = INDEX_PREFIX + self._group(group)
         if index_id not in self.checkpoint.objects:
             return {}
         return dict(self._open_object(self._tree_object(index_id, self.checkpoint))["entries"])
+
+    def _person_index(self) -> dict[str, str]:
+        """Entry name -> object id from this person's index (L1), whatever template or direct share
+        gives the access: a credential's name names its static or oauth object, and a sign-in's grant
+        is named as in a group index (name + '#grant'), so lookup and sign-in code read it unchanged."""
+        from .oauth_ops import GRANT_SUFFIX
+        index_id = self.policy.person_index_id(str(self.config["person"]))
+        if index_id not in self.checkpoint.objects:
+            return {}
+        names: dict[str, str] = {}
+        for name, entry in self._open_object(self._tree_object(index_id, self.checkpoint))["entries"].items():
+            for oid in entry["objects"]:
+                kind = self.policy.assignment(oid)[1]
+                names[name + GRANT_SUFFIX if kind == "grant" else name] = oid
+        return names
 
     def list_entries(self, group: str | None = None) -> list[str]:
         return sorted(self._index(group))
@@ -627,7 +650,8 @@ class SecretStore:
                 payload = self.get_record(entry_name, group) if entry_name in index else {}
                 payload.update(fields)
             return build_put(self.policy, self.checkpoint.objects, index, entry_name, payload, kind,
-                             self._identity().ed25519, self._group(group))
+                             self._identity().ed25519, self._group(group),
+                             open_payload=lambda oid: self._open_object(self._tree_object(oid, self.checkpoint)))
         self._write(build, typed=typed)
 
     def delete_entry(self, entry_name: str, group: str | None = None, field: str | None = None) -> None:
@@ -638,7 +662,8 @@ class SecretStore:
             delete_signin(self, entry_name, field, group)
             return
         self._write(lambda: build_delete(self.policy, self.checkpoint.objects, self._index(group), entry_name,
-                                         self._identity().ed25519))
+                                         self._identity().ed25519,
+                                         lambda oid: self._open_object(self._tree_object(oid, self.checkpoint))))
 
     def static_grant_exposures(self) -> list[str]:
         """'group/entry: field, ...' for every static object this computer can read that holds a
@@ -646,7 +671,7 @@ class SecretStore:
         credential listed was readable by the whole group and must be changed at the provider."""
         self._ready()
         grant_keys, found = provider_profiles.grant_fields(), []
-        for group in sorted(self.policy.doc["groups"]):
+        for group in ([None] if self._person_indexed() else sorted(self.policy.doc["groups"])):
             try:
                 index = self._index(group)
             except SecretStoreError:

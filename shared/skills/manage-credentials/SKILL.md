@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.8.0
+  version: 0.9.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-04T22:45:00+10:00
+  updated: 2026-12-05T09:00:00+10:00
 ---
 
 # Credential Management
@@ -544,8 +544,9 @@ old vault is left as it is and never copied over the store, which may be newer.
 On an administrator's computer, `python brain_secrets.py invite --login L --group G` invites the
 person on GitHub, prints the message to send them (the team fingerprint and the `setup_store.py
 --join` command), then waits: it answers their request, shows the four words to compare with the words
-they send back, enrols the computer and admits the person to the groups (a second computer of a
-member keeps its groups). The fingerprint and the four words are not secrets, so a message app carries
+they send back, enrols the computer and admits the person to their first groups, or to their first templates once the team has
+switched (see *Sharing, requests and the switch to templates*); a second computer of a member keeps what the
+person already has. The fingerprint and the four words are not secrets, so a message app carries
 them; the person's passphrase and recovery words never leave their own windows. Both ends must finish
 within the enrolment's ten minutes once the request is written, the comparison of the words included;
 an expired request is replaced by a new one, with new words. `invite` answers only the request it chose
@@ -669,7 +670,8 @@ file of the team repository, signed by the sharer's computer. The other member l
 with `share-accept` and takes one with `share-accept --file PATH [--as NAME]`, which writes it into
 their personal store and removes the file. A shared login cannot be taken back once read: to end it,
 change its password at the provider. An entry the team credential relay holds is refused: the team's
-app credentials are given to a group only by an administrator, through the relay.
+app credentials are given to a person or a template only through the relay, by an administrator or by an
+administrator's approval of a request.
 
 ## The team credential relay
 
@@ -683,7 +685,7 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   with `relay-admit --enrolment FILE` (or `relay-admit --this-computer` on their own).
 - The relay document `relay.json` lives in the private repository `brain-team-relay`, checked out
   beside the team store's clone. It names the relay's address and public key, the relay's
-  administrators, each computer's relay key, and each credential's record: the groups that may use it,
+  administrators, each computer's relay key, and each credential's record: who may use it (before the switch, groups; after it, an owner, co-managers, people and templates),
   its hosts, its allowed and denied method-and-path patterns, the ids a path may name, and whether it is
   relayed. `relay-init` writes the first one; `relay-record --credential C --file RECORD.json` sets a
   record, checked at the relay before it is pushed.
@@ -703,13 +705,12 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   `invite` adds it to relay.json and sends that invitation itself: read only where the repository belongs
   to an organisation, write where it belongs to a person (GitHub allows nothing else there; the relay
   still takes only relay.json commits an administrator signed).
-- The assignment ticks are now on the Groups screen of the credential admin page (see *The credential
-  admin page* below); `relay-page` is kept as another name for `admin-page` and opens the same page. A
-  tick gives a person a credential (through the credential's own group), a group a credential, or a
-  person a group; each is signed here and pushed, and the relay serves it within a minute, with nothing
-  to do on the person's side. A person uses a credential only through a group, administrators
-  included; a person tick that would also give the credential to others already in its own group is
-  refused. Every change to relay.json – a tick, an admission, a `relay-*` command – is one step under a
+- Before the switch to templates, the assignment ticks are on the Groups screen of the credential admin
+  page (see *The credential admin page* below); `relay-page` is kept as another name for `admin-page` and
+  opens the same page. A tick gives a person a credential (through the credential's own group), a group a
+  credential, or a person a group; each is signed here and pushed, and the relay serves it within a
+  minute, with nothing to do on the person's side. After the switch there are no groups: see *Sharing,
+  requests and the switch to templates*. Every change to relay.json – a tick, an admission, a `relay-*` command – is one step under a
   lock on the clone: pull, check against what GitHub holds, sign, push; it counts as made only when
   GitHub's branch holds it, and a version that did not land is dropped from the clone. An enrolment or a
   relay.json that does not verify is never signed or taken as admission.
@@ -717,9 +718,9 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   and `relay-delete` are the administrator's tools; `relay-admit --waiting LOGIN/COMPUTER` admits the
   relay key that a joining computer's setup left, after a manual `enrol-approve --team`; `relay-keygen` makes the relay's own key, writes its
   recovery file sealed to the personal recovery key and sets it in Railway. `relay-status` first names
-  the relay's version and commit (`relay 0.6.0 (abc123def456)`); a relay that names none is 0.5.3 or
+  the relay's version and commit (`relay 0.7.0 (abc123def456)`); a relay that names none is 0.5.3 or
   older, and a command that needs a newer relay refuses it with "deploy brain-relay first".
-- A change to relay.json right after a team policy change (`team-groups`, then `relay-record` at once)
+- A change to relay.json right after a team policy change (`template`, then `relay-record` at once)
   waits for the relay to pull the new policy: when the relay answers that it does not hold the policy
   the change names yet, its status is asked every 5 seconds for up to 90 seconds, the change is checked
   once more and written only when that check passes. Any other refusal stops the change at once, and
@@ -739,18 +740,67 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   the newest team policy no longer holds as an administrator's (`not-newest-admin`).
 - A per-person credential (Google Workspace) shares one client, and each member connects their own
   account, used for their own brain's calls only. The administrator enters the client with `relay-put`,
-  gives the record's group as usual, and names the one account each person may connect with
+  shares it as usual, and names the one account each person may connect with
   `relay-account --credential C --person L --account ADDRESS`. The member then runs
   `relay-signin --credential C`: after the notice of what the relay's operator could read (typed yes),
   the browser opens a one-time address, the member signs in, and the relay refuses any other account
   than the one named. `relay-signout --credential C` revokes the member's own grant at the provider;
   `relay-revoke-grant --credential C --person L` is the administrator's; `relay-disable --person L` also
   stops a sign-in. A person removed from the team policy loses their grants at the relay a day later.
-  The admin page shows who has connected.
+  The admin page shows who has connected. A person's own grant is theirs alone: managing the client gives
+  no right to use another person's grant.
 
 A connector in relay mode (`google-ads-access` first) passes the method, URL, headers, body and a token
 selector to `team_relay/client.py`; the relay adds the credential and filters the answer. When the relay
 cannot be reached, every relayed call fails at once and names the relay's address.
+
+## Sharing, requests and the switch to templates
+
+From 0.9.0 a team shares credentials by person and by template, not by group. This needs relay 0.7.0 or
+later; the relay must be updated first. In plain words:
+
+- **Every credential has an owner**, and the owner may name co-managers. Access comes from four places: the
+  owner and co-managers, people the credential is shared with directly, the people of any template
+  attached to it, and every administrator. A **template** is a named list of people, such as "Google";
+  attaching one to a credential hands its future members to the administrators: whoever they add to the
+  template gets the credential, and the page says so and lists who is affected before you confirm. A
+  template can be renamed or retired, never reused.
+- **Looking up a credential** goes through a list kept for each person, so a credential shared with one
+  person directly is found by that person with no template at all.
+- **Asking and approving.** An owner or co-manager who wants to share, unshare, add a co-manager, move
+  ownership, change a person's account, register a new static credential or delete one makes a
+  **request** (`brain_secrets.py request make ...`, or the Requests screen). It is signed by their
+  computer and lasts at most seven days. An administrator sees exactly what would change, line by line,
+  before and after, and approves or declines (`request approve`, `request decline`). A request that no
+  longer matches what the team now holds is refused as stale; the requester makes a new one. A transfer
+  also needs the new owner's acceptance (`request accept`). An administrator's own change applies at
+  once, with the same checks. Hosts and paths of a relay credential (`relay-record`) and sign-ins
+  stay administrator-only; an administrator creates a shared sign-in, as before.
+- **Suspend and revoke.** `suspend --login L` stops a person using or managing credentials at once, for
+  all of them or for named ones (`--cid`), until an administrator runs it again with `--clear`.
+  `revoke --login L --cid C` removes all of one person's access to one credential. Removing one way of
+  getting access (a direct share or a template) and removing all access are two actions with two
+  previews. Removing a person from the team removes them everywhere; a credential they owned passes to
+  the administrator who removed them, and the provider secrets to change are listed.
+- **Switching from groups to templates** is one short, announced window, done once by an administrator:
+  1. **Announce.** The page writes the message to send: the time, and "update the skill first, change
+     nothing".
+  2. **The gate** (`migrate-templates gate`, or the Migration screen). It checks that this computer runs
+     this skill version or later and that `relay-status` shows relay 0.7.0 or later. It stops here if
+     not. Other computers need no acknowledgement: one on an older version refuses the new documents
+     and cannot read or write the team's vault until it is updated.
+  3. **Compare** (`migrate-templates compare`). It builds the new documents in memory and lists every
+     difference in who can read, who can call through the relay and which account each person needs,
+     using the same functions the relay uses. You accept each difference; a lost access is shown in red.
+  4. **Publish** (`migrate-templates publish`). The team policy goes first, then the relay document. If
+     anything moved meanwhile, the push is refused and you start again at compare.
+  5. **Finish only.** If the first step landed and the relay document did not, the relay refuses every
+     call (`migration-incomplete`) and never serves an older state. The one action is **Finish**
+     (`migrate-templates finish`). **The migration cannot be undone.** There is no undo; groups do not
+     come back. Correct anything afterwards with a new change made by the ordinary tools.
+  Each credential's owner becomes the administrator who migrates, each group becomes a template of the
+  same name, a person ticked on one credential becomes a direct share, and sign-in grants and
+  refreshers stay as they were.
 
 ## The credential admin page
 
@@ -771,8 +821,9 @@ only (127.0.0.1) and is never put on Railway or any other server.
 uncertain first, computers waiting, the running job, store status, skill version); one table of every
 credential across the personal store, the team groups and the relay, with its kind, home, field names,
 who may use it, who refreshes it and its health (`serving`, `ended`, `uncertain`, `disabled on this
-computer` or `unknown`); people, with their groups, computers and per-person sign-ins; groups; this
-computer's store health; and a help screen. The time of the last refresh is shown as unknown for now.
+computer` or `unknown`); people, with their templates, computers and per-person sign-ins; from 0.9.0 the
+Templates, Requests and Migration screens; this computer's store health; and a help screen. The Groups
+screen remains only until the team has switched. The time of the last refresh is shown as unknown for now.
 No secret value ever reaches the page, the address bar or a log: values are typed only into the masked
 window that opens on this computer.
 
@@ -781,8 +832,9 @@ window that opens on this computer.
 `supersede`, `share`, `share-accept`, `unfinished`, `grant-scan`, `recovery-package`, `add-computer`; the relay's `relay-put`,
 `relay-record`, `relay-connect`, `relay-test`, `relay-disable` and `relay-enable`, `relay-account`,
 `relay-signin` and `relay-signout`, `relay-log`; and for people `invite`, approving a waiting computer
-(then `team-admit` and `relay-admit --waiting`), `team-admit`, `team-groups` and `team-remove`, which
-lists the provider secrets to change. The assignment ticks are on the Groups screen. A command's own
+(then `team-admit` and `relay-admit --waiting`), `team-admit` and `team-remove`, which
+lists the provider secrets to change. From 0.9.0 the page also runs `template`, `request`, `suspend` and
+`revoke` and the migration (next section); `team-groups` is gone and says so. A command's own
 question appears on the page, and its answer is checked exactly as in a terminal. One job runs at a
 time. **Cancel** acts only while a job waits for you on the page or in a window, as Ctrl+C at that
 question would; while `invite` waits for the other person's computer it cannot be cancelled, and a
@@ -793,10 +845,11 @@ and computers.
 **What stays on the command line, and why.** These have no button; the help screen shows the exact
 command to copy:
 
-- `relay-delete`, `relay-serve`, `relay-revoke` and `relay-revoke-grant`, until Stage 2. They act on a
-  credential by name, and the relay may have replaced that credential since the page showed it; their
-  requests cannot yet say "only if it is still the one I saw". Stage 2 adds that check and brings them to
-  the page.
+- `relay-revoke`, which revokes the old sign-in at Google before the relay hears of it, so no "only if it
+  is still the one I saw" check can guard it; it comes with Stage 3. From 0.9.0 `relay-delete`,
+  `relay-serve` and `relay-revoke-grant` are on the page: each carries the credential's id, its
+  incarnation and revision (and for a delete the complete list of sign-ins the page showed), and the
+  relay refuses before it contacts the provider when any of it has changed.
 - `relay-move`, which is switched off everywhere until Stage 3 (see *The team credential relay*).
 - Commands not listed above, such as `restore`, the relay's set-up commands (`relay-init`,
   `relay-keygen`, `relay-enrol`) and the setup and migration scripts: they are run rarely, or once per

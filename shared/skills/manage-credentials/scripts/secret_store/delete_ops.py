@@ -13,8 +13,8 @@ from __future__ import annotations
 from typing import Any
 
 from .errors import SecretStoreError
-from .policy import INDEX_PREFIX, Policy, object_hash
-from .store_ops import next_policy, seal_object
+from .policy import INDEX_PREFIX, SCHEMA_2, Policy, object_hash
+from .store_ops import _no_payload, next_policy, person_index_files, seal_object
 
 
 def _path(oid: str) -> str:
@@ -41,10 +41,13 @@ def targets(policy: Policy, index: dict[str, str], name: str) -> set[str]:
 
 
 def _tombstone_commit(policy: Policy, entries: dict, index: dict[str, str], ids: set[str], label: str,
-                      signer: Any) -> tuple[dict, str]:
+                      signer: Any, open_payload: Any = None) -> tuple[dict, str]:
     """(files, message): the empty final revision of every id signed by the administrator, the
     policy change retiring each id with that revision's hash (and dropping a deleted grant's
-    refresher), and the index without the deleted names."""
+    refresher), and the index without the deleted names. Under schema 2 every credential deleted is
+    deleted whole, its id retired for good, and the person index of everyone who read it changes (L1)."""
+    if policy.schema == SCHEMA_2:
+        return _tombstone_commit_2(policy, entries, ids, label, signer, open_payload or _no_payload)
     groups = {policy.assignment(oid)[0] for oid in ids}
     if len(groups) != 1:
         raise SecretStoreError(f"{label} spans more than one group; nothing was deleted")
@@ -67,14 +70,38 @@ def _tombstone_commit(policy: Policy, entries: dict, index: dict[str, str], ids:
     return files, "policy"
 
 
+def _tombstone_commit_2(policy: Policy, entries: dict, ids: set[str], label: str, signer: Any,
+                        open_payload: Any) -> tuple[dict, str]:
+    cids = {policy.credential_of(oid) for oid in ids}
+    if any(set(policy.by_cid[cid]) - ids for cid in cids):
+        raise SecretStoreError(f"{label} would delete part of a credential; nothing was deleted")
+    tombstones = {oid: seal_object(policy, oid, "tombstone", {}, signer, entries.get(oid),
+                                   epoch=policy.epoch + 1, readers=policy.readers_for(oid)) for oid in sorted(ids)}
+
+    def retire(doc: dict) -> None:
+        for oid, tombstone in tombstones.items():
+            del doc["assignments"][oid]
+            doc["refreshers"].pop(oid, None)
+            doc["retired"][oid] = object_hash(tombstone)
+        doc["retired_cids"] = sorted(set(doc["retired_cids"]) | cids)
+
+    new_doc = next_policy(policy, signer, retire)
+    result = Policy(new_doc)
+    files: dict = {"policy.json": new_doc}
+    files.update({_path(oid): tombstone for oid, tombstone in tombstones.items()})
+    files.update(person_index_files(policy, result, entries, signer, open_payload))
+    return files, "policy"
+
+
 def build_delete(policy: Policy, entries: dict, index: dict[str, str], name: str,
-                 signer: Any) -> tuple[dict, str]:
+                 signer: Any, open_payload: Any = None) -> tuple[dict, str]:
     """The deletion of the entry name: its static object and every sign-in under it."""
-    return _tombstone_commit(policy, entries, index, targets(policy, index, name), f"entry {name}", signer)
+    return _tombstone_commit(policy, entries, index, targets(policy, index, name), f"entry {name}", signer,
+                             open_payload)
 
 
 def build_signin_delete(policy: Policy, entries: dict, index: dict[str, str], oauth_id: str, grant_id: str,
-                        signer: Any) -> tuple[dict, str]:
+                        signer: Any, open_payload: Any = None) -> tuple[dict, str]:
     """The deletion of exactly one sign-in, given the oauth and grant ids the store's lookup returned.
     Refused, with nothing built, unless the policy pairs these two ids as one sign-in (the grant's
     refresher names this oauth object) and the index holds both: nothing else is ever deleted."""
@@ -84,4 +111,4 @@ def build_signin_delete(policy: Policy, entries: dict, index: dict[str, str], oa
               and {oauth_id, grant_id} <= set(index.values()))
     if not paired:
         raise SecretStoreError("the sign-in's oauth and grant objects are not a pair in the policy; nothing was deleted")
-    return _tombstone_commit(policy, entries, index, {oauth_id, grant_id}, "the sign-in", signer)
+    return _tombstone_commit(policy, entries, index, {oauth_id, grant_id}, "the sign-in", signer, open_payload)

@@ -159,17 +159,37 @@ class FieldRules(unittest.TestCase):
 
 
 class NotOffered(unittest.TestCase):
-    MUTATIONS = ("relay-delete", "relay-serve", "relay-revoke", "relay-revoke-grant")
+    # Stage 2 (credential-admin-stage-2.md, R5): relay-serve, relay-delete and relay-revoke-grant come to
+    # the page as conditional actions (forms.ACTIONS, POST /api/act); relay-move and relay-revoke stay on
+    # the command line (F6, Stage 3). None of the five is a command form.
+    ON_THE_PAGE = ("relay-delete", "relay-revoke-grant", "relay-serve")
+    COMMAND_LINE = ("relay-move", "relay-revoke")
 
-    def test_the_four_relay_mutations_and_relay_move_have_no_form(self):
+    def test_relay_move_and_relay_revoke_stay_on_the_command_line(self):
         commands = {form.command for form in forms.REGISTRY.values()}
-        for command in self.MUTATIONS + ("relay-move",):
+        for command in self.ON_THE_PAGE + self.COMMAND_LINE:
             self.assertNotIn(command, commands)
-            self.assertIn(command, forms.NOT_OFFERED)
+        self.assertEqual(sorted(forms.NOT_OFFERED), list(self.COMMAND_LINE))
+        for command in self.COMMAND_LINE:
             self.assertTrue(forms.NOT_OFFERED[command]["template"].startswith(command + " "))
-        self.assertEqual(forms.NOT_OFFERED["relay-move"]["comes_with"], "Stage 3")
-        self.assertEqual(set(relay_commands.COMMAND_LINE_ONLY), set(self.MUTATIONS))
+            self.assertEqual(forms.NOT_OFFERED[command]["comes_with"], "Stage 3")
+        self.assertIn("relay-revoke", relay_commands.COMMAND_LINE_ONLY)
         self.assertIn("relay-move", relay_commands.NOT_OFFERED)
+
+    def test_the_three_conditional_mutations_are_page_actions(self):
+        for command in self.ON_THE_PAGE:
+            with self.subTest(command=command):
+                action = forms.action(command)
+                names = {f.name for f in action.fields}
+                self.assertLessEqual({"credential", "cid", "incarnation", "revision"}, names)
+                self.assertNotIn(command, forms.NOT_OFFERED)
+        self.assertIn("grants", {f.name for f in forms.action("relay-delete").fields})
+        self.assertIn("person", {f.name for f in forms.action("relay-revoke-grant").fields})
+        self.assertEqual(forms.action("relay-revoke-grant").who, "administrator")
+        for command in self.COMMAND_LINE:
+            with self.assertRaises(Refused) as caught:
+                forms.action(command)
+            self.assertEqual(caught.exception.code, "unknown-action")
 
     def test_relay_move_is_refused_on_the_command_line_too(self):
         err = io.StringIO()

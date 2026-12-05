@@ -36,7 +36,8 @@ import vault_broker_client  # noqa: E402
 import vault_credentials  # noqa: E402
 import vaultctl  # noqa: E402
 from portable_vault import CredentialError, PortableVault, PortableVaultJsonStore  # noqa: E402
-from secret_store import provider_profiles, typed_write  # noqa: E402
+from secret_store import migrate_templates, provider_profiles, typed_write  # noqa: E402
+from secret_store import team as team_ops  # noqa: E402
 from secret_store.journal import Journal  # noqa: E402
 from secret_store.oauth_ops import find  # noqa: E402
 from vault_agent import VaultAgent  # noqa: E402
@@ -83,6 +84,32 @@ def getpass_fake(prompt: str = "") -> str:
     if "relay key" in prompt.lower():
         return RELAY_KEY_TEXT
     return SECRET
+
+
+class NoRelay:
+    """The Stage 2 commands' RelaySide for a team without a relay: no relay.json, a relay that reports a
+    version (the gate reads it), nothing to publish there."""
+
+    def __init__(self, clone: Path) -> None:
+        self._clone = clone
+
+    def clone(self) -> Path:
+        return self._clone
+
+    def document(self) -> None:
+        return None
+
+    def history(self) -> list:
+        return []
+
+    def status(self) -> dict:
+        return {"version": "9.9.9", "state": "serving", "credentials": [], "grants": []}
+
+    def check(self) -> None:
+        return None
+
+    def publish(self, _store):
+        raise AssertionError("a team without a relay publishes nothing there")
 
 
 # -- scenarios ------------------------------------------------------------------------------------
@@ -167,7 +194,8 @@ class Scenarios:
             bob = lambda: self.world.team("D", "bob")  # noqa: E731
             text = self.cli(["team-init", "--owner", "example-org"], team_factory=admin)
             fingerprint = text.strip().splitlines()[-1]
-            self.cli(["team-groups", "--create", "ops", "--create", "finance"], team_factory=admin)
+            with self.rec.operation(FIXTURE):  # team-groups is gone (Stage 2); a schema-1 team's groups, made here
+                team_ops.create_groups(admin(), ["ops", "finance"])
             self.cli(["put", "--entry", "Ops API", "--secret", "api_key", "--group", "ops"], team_factory=admin, ask=ask)
             text = self.cli(["enrol-request", "--team", "--fingerprint", fingerprint], team_factory=bob)
             rid = text.split("request ", 1)[1].split()[0]
@@ -175,9 +203,13 @@ class Scenarios:
             self.cli(["enrol-request", "--team", "--request", rid], team_factory=bob, display=lambda _t, _w: True)
             self.cli(["enrol-approve", "--team", "--request", rid], team_factory=admin, display=lambda _t, _w: True)
             self.cli(["team-admit", "--login", "bob", "--group", "ops"], team_factory=admin)
-            self.cli(["team-groups", "--login", "bob", "--group", "finance"], team_factory=admin)  # Ops API is re-keyed
+            with self.rec.operation(FIXTURE):
+                team_ops.set_groups(admin(), "bob", ["finance"])  # Ops API is re-keyed
             self.cli(["put", "--entry", "Finance API", "--secret", "api_key", "--group", "finance"], team_factory=admin,
                      ask=ask)  # bob reads it, so team-remove re-keys it
+        with self.rec.named("cli-stage2"):
+            self.stage2(admin, bob, ask)
+        with self.rec.named("cli-team"):
             self.cli(["team-remove", "--login", "bob"], team_factory=admin)
         self.agent_store()
         self.agent_vault()
@@ -192,6 +224,36 @@ class Scenarios:
             with mock.patch.object(provider_profiles, "recovery_refusal", return_value=None):  # no profile is verified
                 self.cli(["supersede", "--all-from", "alec/B", "--to", "alec/A", "--confirmation", "revoked at the provider"],
                          store_factory=a)
+
+    # -- Stage 2 (credential-admin-stage-2.md): the migration, templates, requests, suspension -------------
+    def stage2(self, admin, bob, ask) -> None:
+        relay = NoRelay(self.world.root / "no-relay-clone")
+        needs = {"skill": "0.0.1", "relay": "0.0.1"}  # the gate's versions; the real ones are 2G's ledger
+        with mock.patch.object(migrate_templates, "required", return_value=needs):
+            self.cli(["migrate-templates", "gate"], team_factory=admin, relay=relay)
+            self.cli(["migrate-templates", "compare"], team_factory=admin, relay=relay)
+            self.cli(["migrate-templates", "publish"], team_factory=admin, relay=relay, confirm=lambda _p: "migrate")
+        with self.rec.operation(FIXTURE):
+            ops = next(cid for cid, oids in admin().open().policy.by_cid.items()
+                       if admin().open().policy.doc["assignments"][oids[0]].get("templates") == ["t-ops"])
+        self.cli(["template", "list"], team_factory=admin, relay=relay)
+        text = self.cli(["template", "create", "--name", "Reports", "--person", "bob"], team_factory=admin, relay=relay)
+        tid = text.split("(", 1)[1].split(")", 1)[0]
+        self.cli(["template", "rename", "--id", tid, "--name", "Monthly"], team_factory=admin, relay=relay)
+        self.cli(["template", "people", "--id", tid, "--nobody"], team_factory=admin, relay=relay)
+        self.cli(["template", "retire", "--id", tid], team_factory=admin, relay=relay)
+        self.cli(["request", "make", "--action", "co-manager", "--person", "bob", "--add", "--cid", ops],
+                 team_factory=admin, relay=relay)  # an administrator's own change, applied at once (R2)
+        text = self.cli(["request", "make", "--action", "share", "--template", "t-finance", "--cid", ops],
+                        team_factory=bob, relay=relay)  # a co-manager asks
+        rid = text.split("Request ", 1)[1].split()[0]
+        self.cli(["request", "list"], team_factory=admin, relay=relay)
+        self.cli(["request", "show", "--id", rid], team_factory=admin, relay=relay)
+        self.cli(["request", "approve", "--id", rid], team_factory=admin, relay=relay, confirm=lambda _p: rid)
+        self.cli(["request", "cleanup"], team_factory=admin, relay=relay)
+        self.cli(["suspend", "--login", "bob", "--cid", ops], team_factory=admin, relay=relay)
+        self.cli(["suspend", "--login", "bob", "--cid", ops, "--clear"], team_factory=admin, relay=relay)
+        self.cli(["revoke", "--login", "bob", "--cid", ops], team_factory=admin, relay=relay)
 
     # -- the agent, store-backed and vault-backed, through its pipe handler ----------------------------
     def agent_store(self) -> None:

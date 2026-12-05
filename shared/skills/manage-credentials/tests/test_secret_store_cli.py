@@ -137,9 +137,12 @@ class TeamCommandTests(CliCase):
         text = self.run_cli(["team-init", "--owner", "example-org"], team_factory=admin)
         self.assertIn("The team secrets store is set up.", text)
         fingerprint = text.strip().splitlines()[-1]
-        self.assertIn("Created ops, finance.", self.run_cli(
-            ["team-groups", "--create", "ops", "--create", "finance"], team_factory=admin))
+        # Stage 2 (credential-admin-stage-2.md, P, 2E): team-groups is gone and names template; a schema-1
+        # team still has its groups, made here through team.create_groups, until it migrates.
+        gone = self.run_cli(["team-groups", "--create", "ops", "--create", "finance"], expect=2, team_factory=admin)
+        self.assertIn("template", gone)
         self.run_cli(["team-groups"], expect=2, team_factory=admin)
+        team_module.create_groups(admin(), ["ops", "finance"])
         ask = lambda title, fields: ({"api_key": VALUE}, None)  # noqa: E731
         self.run_cli(["put", "--entry", "Ops API", "--secret", "api_key", "--group", "ops"],
                      team_factory=admin, ask=ask)
@@ -159,8 +162,8 @@ class TeamCommandTests(CliCase):
 
         self.assertIn("Admitted bob to ops.", self.run_cli(
             ["team-admit", "--login", "bob", "--group", "ops"], team_factory=admin))
-        self.assertIn("bob is now in: ops, finance.", self.run_cli(
-            ["team-groups", "--login", "bob", "--group", "ops", "--group", "finance"], team_factory=admin))
+        team_module.set_groups(admin(), "bob", ["ops", "finance"])
+        self.assertEqual(sorted(admin().open().policy.doc["groups"]["finance"]), ["bob"])
         self.run_cli(["delete", "--entry", "Ops API", "--group", "ops"], team_factory=admin,
                      confirm=lambda prompt: "Ops API")
         self.assertIn("Removed and re-keyed.", self.run_cli(["team-remove", "--login", "bob"], team_factory=admin))

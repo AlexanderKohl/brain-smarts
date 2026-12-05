@@ -47,7 +47,6 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
                    "its writes are enrol-approve's (the challenge sealed, every object re-keyed) and team-admit's, run "
                    "by the scenarios cli-enrol and cli-team, and tests/test_secret_store_invite.py runs both ends"),
         "team-admit": (_POLICY_WRITE, _NONE, "cli-team", "objects whose readers change are re-keyed"),
-        "team-groups": (_POLICY_WRITE, _NONE, "cli-team", "objects whose readers change are re-keyed"),
         "team-remove": (_POLICY_WRITE, _NONE, "cli-team", "every object the removed computer could read is re-keyed"),
         "handover-release": (_STORE_WRITE, _NONE, "cli-handover", "the grant re-sealed to the new refresher"),
         "handover-accept": (_STORE_READ + ("package", "hpke-seal"), _NONE, "cli-handover", "the policy change and the "
@@ -59,6 +58,38 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
         "grant-scan": (_STORE_READ, _NONE, "cli-grant-scan", "static payloads opened; names printed"),
         "unfinished": (_STORE_WRITE, ("package",), "cli-unfinished", "list and --discard read records; --apply writes "
                        "through the normal path, and a record that adds an entry changes the policy (package)"),
+        # Stage 2 (credential-admin-stage-2.md, P, 2E): the migration, templates, requests, suspension and
+        # revocation; scenario cli-stage2 runs each on a team without a relay (the relay side is a stand-in that
+        # reports a version and holds no relay.json), so a relay-home request is never made there
+        "migrate-templates": (_POLICY_WRITE, _NONE, "cli-stage2", "gate, compare and publish: compare opens what "
+                              "it compares, publish writes policy epoch n+1 with the person indexes and retires the "
+                              "group indexes; finish needs a relay clone"),
+        "template": (_STORE_READ + ("package", "hpke-seal"), ("seal",), "cli-stage2", "list, create, rename, people, "
+                     "retire: a policy change and the package; seal when the template is on a credential whose "
+                     "readers change (objects re-keyed, person indexes rewritten), which the scenario's new "
+                     "template is not"),
+        "request": (_POLICY_WRITE, _NONE, "cli-stage2", "make (an administrator's own change applied at once, a "
+                    "member's signed request file), list, show, approve (the policy, re-keyed objects and indexes in "
+                    "one commit) and cleanup"),
+        "suspend": (_POLICY_WRITE, _NONE, "cli-stage2", "a policy change: the suspended person's readers are "
+                    "removed, objects re-keyed, person indexes rewritten; --clear restores them"),
+        "revoke": (_POLICY_WRITE, _NONE, "cli-stage2", "every source of one person on one credential removed and "
+                   "the person suspended there; objects re-keyed"),
+        # the steps and choices of the Stage 2 commands, which the scanner reads as operation names: each runs
+        # only as part of its command above, which records it
+        **{step: (_NONE, _NONE, None, f"a step of {command}, recorded under {command}, whose scenario "
+                  "cli-stage2 runs it") for step, command in (
+            ("cleanup", "request"), ("compare", "migrate-templates"), ("create", "template"),
+            ("finish", "migrate-templates"), ("gate", "migrate-templates"), ("make", "request"),
+            ("people", "template"), ("publish", "migrate-templates"), ("rename", "template"),
+            ("retire", "template"))},
+        "register": (_NONE, _NONE, None, "a step of request: a member's static credential typed into the masked "
+                     "window (a display) and staged as a sealed object; tests/test_stage2_requests_unit.py runs "
+                     "it on real team stores with the values injected"),
+        "relay": (_NONE, _NONE, None, "not an operation: the --home choice of request make, naming where the "
+                  "credential lives"),
+        "team": (_NONE, _NONE, None, "not an operation: the --home choice of request make, naming where the "
+                 "credential lives"),
         # design team-credential-relay.md 8.6: a member's own login; tests/test_secret_store_share.py runs both with
         # two members' throwaway stores, which the scenarios' single-person world does not have
         "share": (_STORE_WRITE, ("package",), None, "needs a second member enrolled in a team store and both members' "

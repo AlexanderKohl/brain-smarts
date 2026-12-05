@@ -6,6 +6,7 @@ commit judged by accept.py; messages name people, computers, groups and entries,
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -17,7 +18,7 @@ import child_process  # the scripts folder is on sys.path wherever secret_store 
 
 from . import keys, recovery
 from .errors import SecretStoreError
-from .policy import INDEX_PREFIX, NAME, create_trust_root, public_entry
+from .policy import ACCESS_FIELDS, INDEX_PREFIX, NAME, SCHEMA_2, create_trust_root, public_entry
 from .store import SecretStore, _default_words_window
 from .store_ops import build_policy_change, safe_name
 
@@ -157,7 +158,20 @@ def _transact(store: SecretStore, change: Callable[[dict], None]) -> None:
     store._write(build)
 
 
+TEMPLATES_INSTEAD = "this team shares through templates and people, not groups: use template"
+
+
+def _no_groups(doc: dict) -> None:
+    if doc.get("schema") == SCHEMA_2:
+        raise SecretStoreError(TEMPLATES_INSTEAD)
+
+
 def _check_groups(doc: dict, groups: list[str]) -> None:
+    if doc.get("schema") == SCHEMA_2:  # under templates a person's first "groups" are template ids
+        unknown = [t for t in groups if t not in doc["templates"] or doc["templates"][t]["retired"]]
+        if unknown:
+            raise SecretStoreError("no such template: " + ", ".join(unknown))
+        return
     unknown = [g for g in groups if g not in doc["groups"]]
     if unknown:
         raise SecretStoreError("no such group: " + ", ".join(unknown))
@@ -165,6 +179,7 @@ def _check_groups(doc: dict, groups: list[str]) -> None:
 
 def create_groups(store: SecretStore, names: list[str]) -> None:
     def change(doc: dict) -> None:
+        _no_groups(doc)
         for name in names:
             if not isinstance(name, str) or not NAME.fullmatch(name) or name in doc["groups"]:
                 raise SecretStoreError(f"group {name} is malformed or exists already")
@@ -175,6 +190,7 @@ def create_groups(store: SecretStore, names: list[str]) -> None:
 def set_groups(store: SecretStore, login: str, groups: list[str]) -> None:
     """Make login a member of exactly these groups; objects whose readers change are re-keyed."""
     def change(doc: dict) -> None:
+        _no_groups(doc)
         if login not in doc["people"]:
             raise SecretStoreError(f"{login} is not enrolled; enrol a computer of theirs first")
         _check_groups(doc, groups)
@@ -195,6 +211,9 @@ def admit(store: SecretStore, login: str, groups: list[str]) -> None:
     doc = _ready(store).policy.doc
     if login not in doc["people"]:
         raise SecretStoreError(f"{login} has no enrolled computer; run the team enrolment first")
+    if doc.get("schema") == SCHEMA_2:  # groups are templates: their first templates, by id
+        template_add_person(store, login, groups)
+        return
     if any(login in members for members in doc["groups"].values()):
         raise SecretStoreError(f"{login} is admitted already; change their groups instead")
     set_groups(store, login, groups)
@@ -209,7 +228,9 @@ def entry_names(store: SecretStore) -> dict[str, str]:
                 index = store._open_object(store._tree_object(oid, store.checkpoint))
             except SecretStoreError:
                 continue
-            names.update({v: k for k, v in index["entries"].items()})
+            for name, value in index["entries"].items():
+                for oid in (value["objects"] if isinstance(value, dict) else [value]):
+                    names[oid] = name  # a schema-2 person index lists a credential's objects
     return names
 
 
@@ -226,15 +247,28 @@ def remove(store: SecretStore, login: str, computer: str | None = None) -> list[
     exposed = sorted({names[oid] for oid in store.checkpoint.objects
                       if oid in names and gone & set(policy.readers_for(oid))})
 
+    me = store.config["person"]
+
     def change(doc: dict) -> None:
         for grant, r in doc["refreshers"].items():
             if r["person"] == login and (computer is None or r["computer"] == computer):
                 raise SecretStoreError(f"{login} refreshes grant {grant}; move its refresher first")
         if computer is None:
             del doc["people"][login]
-            for members in doc["groups"].values():
+            for members in doc.get("groups", {}).values():
                 if login in members:
                     members.remove(login)
+            for template in doc.get("templates", {}).values():
+                if login in template["people"]:
+                    template["people"].remove(login)
+            for a in doc["assignments"].values() if doc.get("schema") == SCHEMA_2 else ():
+                for field in ("co_managers", "people", "suspended"):
+                    if login in a[field]:
+                        a[field].remove(login)
+                if a["owner"] == login:  # R1: the removing administrator becomes the owner
+                    a["owner"] = me
+                    if me in a["co_managers"]:
+                        a["co_managers"].remove(me)
             if login in doc["administrators"]:
                 doc["administrators"].remove(login)
             if not doc["administrators"]:
@@ -246,3 +280,179 @@ def remove(store: SecretStore, login: str, computer: str | None = None) -> list[
                 record["disabled_refresher"].remove(computer)
     _transact(store, change)
     return exposed
+
+
+# -- schema 2: templates, sharing, suspension (design credential-admin-stage-2.md, R1 and R5) ---------
+def _templates_only(doc: dict) -> None:
+    if doc.get("schema") != SCHEMA_2:
+        raise SecretStoreError("this team still shares through groups; migrate it to templates first")
+
+
+def _template(doc: dict, tid: str, live: bool = True) -> dict:
+    template = doc["templates"].get(tid) if isinstance(tid, str) else None
+    if template is None:
+        raise SecretStoreError(f"there is no template {tid}")
+    if live and template["retired"]:
+        raise SecretStoreError(f"template {template['name']} is retired")
+    return template
+
+
+def _new_tid(doc: dict) -> str:
+    while True:
+        tid = "t-" + secrets.token_hex(6)
+        if tid not in doc["templates"]:
+            return tid
+
+
+def template_create(store: SecretStore, name: str, people: list[str] | None = None) -> str:
+    """A new template with a display name and its first people; returns its immutable id."""
+    made: list[str] = []
+
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        tid = _new_tid(doc)
+        doc["templates"][tid] = {"name": name, "people": sorted(set(people or [])), "retired": False}
+        made[:] = [tid]
+    _transact(store, change)
+    return made[0]
+
+
+def template_rename(store: SecretStore, tid: str, name: str) -> None:
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        _template(doc, tid)["name"] = name
+    _transact(store, change)
+
+
+def template_retire(store: SecretStore, tid: str) -> None:
+    """Retire a template for good (its id never returns). Refused while a credential names it: taking
+    it off a credential is its own change, with its own preview."""
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        template = _template(doc, tid)
+        on = sorted({a["cid"] for a in doc["assignments"].values() if tid in a["templates"]})
+        if on:
+            raise SecretStoreError(f"template {template['name']} is on {len(on)} credential(s); take it off first")
+        template["retired"] = True
+    _transact(store, change)
+
+
+def template_people(store: SecretStore, tid: str, people: list[str]) -> None:
+    """Set exactly who a template gives its credentials to (the delegation of R1)."""
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        _template(doc, tid)["people"] = sorted(set(people))
+    _transact(store, change)
+
+
+def template_add_person(store: SecretStore, login: str, tids: list[str]) -> None:
+    """Add login to each named template (admission of a new person under schema 2)."""
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        for tid in tids:
+            template = _template(doc, tid)
+            if login not in template["people"]:
+                template["people"] = sorted([*template["people"], login])
+    _transact(store, change)
+
+
+def _credential(doc: dict, cid: str) -> list[dict]:
+    found = [a for a in doc["assignments"].values() if a["cid"] == cid]
+    if not found:
+        raise SecretStoreError(f"there is no credential {cid}")
+    return found
+
+
+def change_access(store: SecretStore, cid: str, edit: Callable[[dict, dict], None]) -> None:
+    """One administrator change of one credential's access fields: edit(access, policy document)
+    changes a copy of them, which every object of the credential then carries (R1)."""
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        objects = _credential(doc, cid)
+        fields = {f: (list(objects[0][f]) if isinstance(objects[0][f], list) else objects[0][f]) for f in ACCESS_FIELDS}
+        edit(fields, doc)
+        for f in ("co_managers", "people", "templates", "suspended"):
+            fields[f] = sorted(set(fields[f]))
+        for a in objects:
+            a.update(copy_fields(fields))
+    _transact(store, change)
+
+
+def copy_fields(fields: dict) -> dict:
+    return {f: (list(v) if isinstance(v, list) else v) for f, v in fields.items()}
+
+
+def share(store: SecretStore, cid: str, person: str | None = None, template: str | None = None,
+          on: bool = True) -> None:
+    """Share (on) or unshare one source: a direct person or a template."""
+    if (person is None) == (template is None):
+        raise SecretStoreError("name one person or one template")
+
+    def edit(access: dict, doc: dict) -> None:
+        if template is not None:
+            _template(doc, template, live=on)
+        field, value = ("people", person) if person is not None else ("templates", template)
+        if on and value not in access[field]:
+            access[field].append(value)
+        elif not on and value in access[field]:
+            access[field].remove(value)
+    change_access(store, cid, edit)
+
+
+def co_manager(store: SecretStore, cid: str, login: str, on: bool = True) -> None:
+    def edit(access: dict, _doc: dict) -> None:
+        if login == access["owner"]:
+            raise SecretStoreError(f"{login} owns the credential")
+        if on and login not in access["co_managers"]:
+            access["co_managers"].append(login)
+        elif not on and login in access["co_managers"]:
+            access["co_managers"].remove(login)
+    change_access(store, cid, edit)
+
+
+def transfer(store: SecretStore, cid: str, to: str) -> None:
+    """The owner becomes to; the old owner a co-manager (R2, the administrator's own action)."""
+    def edit(access: dict, _doc: dict) -> None:
+        old, access["owner"] = access["owner"], to
+        if to in access["co_managers"]:
+            access["co_managers"].remove(to)
+        if old != to and old not in access["co_managers"]:
+            access["co_managers"].append(old)
+    change_access(store, cid, edit)
+
+
+def suspend(store: SecretStore, login: str, cids: list[str] | None = None, on: bool = True) -> None:
+    """Suspend login on the named credentials (every credential when cids is None), or clear it.
+    Suspension outranks every source and management (R1); only an administrator clears it."""
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        if login not in doc["people"]:
+            raise SecretStoreError(f"{login} is not in the policy")
+        if login in doc["administrators"]:
+            raise SecretStoreError(f"{login} is an administrator, and an administrator is never suspended")
+        wanted = set(cids) if cids is not None else {a["cid"] for a in doc["assignments"].values()}
+        for cid in sorted(wanted):
+            _credential(doc, cid)
+        for a in doc["assignments"].values():
+            if a["cid"] in wanted:
+                if on and login not in a["suspended"]:
+                    a["suspended"] = sorted([*a["suspended"], login])
+                elif not on and login in a["suspended"]:
+                    a["suspended"].remove(login)
+    _transact(store, change)
+
+
+def revoke(store: SecretStore, login: str, cid: str) -> None:
+    """Remove all access of login to one credential: every source this credential names for them
+    (direct share, co-management) and a suspension, which outranks the templates they stay in."""
+    def edit(access: dict, doc: dict) -> None:
+        if login == access["owner"]:
+            raise SecretStoreError(f"{login} owns the credential; transfer it first")
+        if login in doc["administrators"]:
+            raise SecretStoreError(f"{login} is an administrator, and an administrator reads every credential")
+        for field in ("people", "co_managers"):
+            if login in access[field]:
+                access[field].remove(login)
+        if login not in access["suspended"]:
+            access["suspended"].append(login)
+    change_access(store, cid, edit)

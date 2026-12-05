@@ -182,6 +182,8 @@ class StoreBackend:
     def _groups(self, st: Any) -> list[str]:
         if st.group:
             return [st.group]
+        if getattr(st.policy, "schema", 1) == 2:
+            return [st._group(None)]  # one person index, whatever gives the access (L1)
         person = st.config["person"]
         return sorted(g for g in st.policy.doc.get("groups", {}) if person in st.policy.members(g))
 

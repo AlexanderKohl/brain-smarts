@@ -8,7 +8,13 @@ client secret}). The computer that stores a sign-in becomes its refresher. Index
 grant fields never depends on the entry's name (provider_profiles.grant_fields); the provider is
 recorded in the oauth object's shared settings under PROVIDER_KEY and decides the token fields.
 Every revision carries the group of its policy assignment. The store's own helpers (store.py)
-are used as they are; messages never carry values."""
+are used as they are; messages never carry values.
+
+Under a schema-2 policy (design credential-admin-stage-2.md, R1, R4, L1) a new sign-in is one
+credential: its oauth and grant ids share a fresh credential id (cid) and one access shape (owner,
+co-managers, people, templates, suspended), the creating administrator as owner unless an access is
+handed in; a static object created beside it is a credential of its own with the same access. Only
+an administrator creates one (R4), and the commit carries the person index of everyone who reads it."""
 
 from __future__ import annotations
 
@@ -20,8 +26,9 @@ from typing import Any
 from . import envelope, provider_profiles, signing, static_fields
 from .errors import SecretStoreError
 from .keys import key_id
-from .policy import INDEX_PREFIX, Policy, object_hash
-from .store_ops import GROUP, build_put, new_object_id, next_policy
+from .access import ACCESS_FIELDS
+from .policy import INDEX_PREFIX, SCHEMA_2, Policy, object_hash
+from .store_ops import GROUP, build_policy_change, build_put, new_assignment, new_cid, new_object_id, next_policy
 
 GRANT_SUFFIX = "#grant"
 DEFAULT_FIELD = "oauth_token_json"
@@ -111,6 +118,25 @@ def _path(oid: str) -> str:
 
 def _me(store: Any) -> tuple[str, str]:
     return store.config["person"], store.config["computer"]
+
+
+def _opener(store: Any) -> Any:
+    """Opens an object of the store's checkpoint: what build_policy_change re-keys and names from."""
+    return lambda oid: store._open_object(store._tree_object(oid, store.checkpoint))
+
+
+def signin_access(policy: Policy, person: str, access: dict | None = None) -> dict:
+    """The schema-2 access fields of a new sign-in (R1): person, an administrator, as owner and its
+    only source, or the access handed in (every field of ACCESS_FIELDS, nothing else). A new sign-in
+    is an administrator's (R4, G6): anyone else is refused before anything is built."""
+    if person not in policy.doc["administrators"]:
+        raise SecretStoreError("a new sign-in is created by an administrator; ask one to create it")
+    if access is None:
+        base = new_assignment("", "oauth", person)
+        return {f: base[f] for f in ACCESS_FIELDS}
+    if not isinstance(access, dict) or set(access) != set(ACCESS_FIELDS):
+        raise SecretStoreError("a sign-in's access names exactly: " + ", ".join(ACCESS_FIELDS))
+    return {f: (access[f] if f == "owner" else list(access[f])) for f in ACCESS_FIELDS}
 
 
 def _open(store: Any, oid: str) -> dict:
@@ -205,13 +231,20 @@ def _static_files(store: Any, policy: Policy, plan: tuple | None) -> dict:
 
 
 def _new_signin_files(store: Any, entry: str, field: str, shared: dict, grant: dict,
-                      group: str, provider: str | None = None, static: dict | None = None) -> tuple[Policy, dict]:
+                      group: str, provider: str | None = None, static: dict | None = None,
+                      access: dict | None = None) -> tuple[Policy, dict]:
     """A new sign-in (policy, oauth and grant revision 1 carrying the first authorisation's
-    operation id, index) and, with static, a new static object for the entry in the same commit."""
+    operation id, index) and, with static, a new static object for the entry in the same commit.
+    Under schema 2 the assignments carry a credential id and the access shape (signin_access) and
+    the commit carries every person index that changes (L1); access is ignored under schema 1."""
     policy, signer, index = store.policy, store._identity().ed25519, store._index(group)
     oname, gname = signin_names(entry, field)
     if gname in index:
         raise SecretStoreError(f"the store already holds a grant named {gname}")
+    if policy.schema == SCHEMA_2:
+        if oname in index:
+            raise SecretStoreError(f"the store already holds {oname}")
+        fields = signin_access(policy, _me(store)[0], access)
     oauth_id = new_object_id(policy)
     grant_id = new_object_id(policy)
     while grant_id == oauth_id:
@@ -220,6 +253,30 @@ def _new_signin_files(store: Any, entry: str, field: str, shared: dict, grant: d
     while static is not None and static_id in (None, oauth_id, grant_id):
         static_id = new_object_id(policy)
     person, computer = _me(store)
+    operation = new_operation()  # the first authorisation: revision 1 is accepted only with it
+
+    if policy.schema == SCHEMA_2:
+        cid = new_cid(policy)
+        static_cid = None
+        while static_id is not None and static_cid in (None, cid):
+            static_cid = new_cid(policy)
+
+        def change_2(doc: dict) -> None:
+            bound = {"provider": provider} if provider else {}
+            doc["assignments"][oauth_id] = {"cid": cid, "kind": "oauth", **fields, **bound}
+            doc["assignments"][grant_id] = {"cid": cid, "kind": "grant", **fields, **bound}
+            doc["refreshers"][grant_id] = {"person": person, "computer": computer, "oauth": oauth_id}
+            if static_id is not None:
+                doc["assignments"][static_id] = {"cid": static_cid, "kind": "static", **fields}
+
+        names = {cid: oname, **({static_cid: entry} if static_id is not None else {})}
+        files = build_policy_change(policy, store.checkpoint.objects, change_2, signer, _opener(store), names=names)
+        result = Policy(files["policy.json"])
+        files[_path(oauth_id)] = seal_revision(result, oauth_id, "oauth", shared, signer, None, operation)
+        files[_path(grant_id)] = seal_revision(result, grant_id, "grant", grant, signer, None, operation)
+        if static_id is not None:
+            files[_path(static_id)] = seal_revision(result, static_id, "static", static, signer, None)
+        return result, files
 
     def change(doc: dict) -> None:
         # The provider is bound in the policy (immutable) so a supersession can be checked
@@ -235,7 +292,6 @@ def _new_signin_files(store: Any, entry: str, field: str, shared: dict, grant: d
     result = Policy(doc)
     names = dict(index)
     names[oname], names[gname] = oauth_id, grant_id
-    operation = new_operation()  # the first authorisation: revision 1 is accepted only with it
     files = {"policy.json": doc,
              _path(oauth_id): seal_revision(result, oauth_id, "oauth", shared, signer, None, operation),
              _path(grant_id): seal_revision(result, grant_id, "grant", grant, signer, None, operation)}
@@ -249,10 +305,12 @@ def _new_signin_files(store: Any, entry: str, field: str, shared: dict, grant: d
 
 
 def put_signin(store: Any, entry: str, field: str, record: dict, grant_fields: dict | None = None,
-               replace: bool = False, group: str | None = None, typed: Any = None) -> None:
+               replace: bool = False, group: str | None = None, typed: Any = None,
+               access: dict | None = None) -> None:
     """Store a rotating sign-in with this computer as its refresher (one commit). A static field
     of the same name (a placeholder) and every grant field of the entry's static object leave the
-    static object in that commit; the grant fields move into the grant."""
+    static object in that commit; the grant fields move into the grant. Under schema 2, access
+    gives a new sign-in's access fields (signin_access); a revision of an existing one keeps its own."""
     group = store._group(group)
     provider = provider_profiles.provider_for(entry) or provider_profiles.UNKNOWN
     shared, token = split_record(record, provider)
@@ -271,7 +329,7 @@ def put_signin(store: Any, entry: str, field: str, record: dict, grant_fields: d
             created.append(True)
             grant = {"token": token, "fields": moved}
             first = {**kept_settings(store, entry, field, group), **shared}
-            result, files = _new_signin_files(store, entry, field, first, grant, group, provider)
+            result, files = _new_signin_files(store, entry, field, first, grant, group, provider, access=access)
             return {**files, **_static_files(store, result, plan)}, "policy"
         if not replace:
             raise SecretStoreError(f"the store already holds {entry}#{field}; use replace to overwrite it")
@@ -327,7 +385,8 @@ def put_fields(store: Any, entry: str, plain: dict, grant_fields: dict, group: s
         grant = dict(_open_grant(store, signin.grant_id))
         grant["fields"] = {**grant.get("fields", {}), **moved, **grant_fields}
         if sid is None:
-            files, message = build_put(store.policy, cp, index, entry, static, "static", signer, group)
+            files, message = build_put(store.policy, cp, index, entry, static, "static", signer, group,
+                                       open_payload=_opener(store))
             result = Policy(files["policy.json"])
         else:
             result, message = store.policy, "update"

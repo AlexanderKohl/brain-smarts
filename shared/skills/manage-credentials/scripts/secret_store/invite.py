@@ -77,7 +77,10 @@ def open_request(store, login: str, now: float) -> tuple[str, str] | None:
 
 
 def groups_of(store, login: str) -> list[str]:
-    return sorted(name for name, members in store.policy.doc["groups"].items() if login in members)
+    doc = store.policy.doc
+    if doc.get("schema") == 2:  # templates: the live ones that hold login
+        return sorted(t for t, v in doc["templates"].items() if not v["retired"] and login in v["people"])
+    return sorted(name for name, members in doc["groups"].items() if login in members)
 
 
 def check_can_invite(store, groups: list[str]) -> None:
