@@ -10,10 +10,13 @@ value. Every command that changes the relay or its document is an administrator'
   relay-keygen --recovery-file FILE --railway-project ID --railway-environment ID --railway-service ID
                                                administrator: the relay's key pair (6.1, 6.3)
   relay-record --credential C (--file RECORD.json | --remove)   administrator: a credential's record
-  relay-put --credential C --secret FIELD [...]   administrator: fields typed straight to the relay
+  relay-put --credential C --secret FIELD [...] [--operation OP]
+                                               administrator: fields typed straight to the relay; a refresh
+                                               token of a rotating provider goes as an operation (H4) with
+                                               its cid and digest, and --operation retries one
   relay-connect --credential C                 administrator: the relay's own browser sign-in
-  relay-move --credential C --entry E [--field F]  refused: the handover comes with Stage 3 of the admin page
-  relay-revoke --credential C (--old-entry E [--old-field F] [--group G] | --no-old-secret)
+  relay-move --credential C --entry E [--field F] [--group G]   an alias of handover start (Stage 3, H)
+  relay-revoke --credential C (--old-entry E [--old-field F] [--group G] | --no-old-secret) [--operation OP]
   relay-serve --credential C                   administrator: serve, once the store copy is deleted
   relay-test --credential C                    administrator: test a credential waiting in pending-test again
   relay-status | relay-log [--person L] [--credential C] [--since DATE]
@@ -32,12 +35,16 @@ and relay-revoke-grant send conditions: the cid, incarnation and revision relay-
 credential (relay-delete also the complete grant set, relay-revoke-grant the grant's), read before the
 confirmation, so the relay refuses (condition-changed) when the row changed meanwhile. A relay that
 reports no cid or incarnation (schema 1, a legacy row) gets the request without one, as before.
-relay-revoke is unchanged (R5, F6). Under schema 2 relay-put and relay-move seal under the record's cid."""
+From Stage 3 (V1) relay-revoke's advance to pending-delete carries the row's condition read at that step,
+and with --operation the put operation that recorded the rotation (H3 step 5). Under schema 2 relay-put
+seals under the record's cid."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
+import secrets
 import sys
 import time
 import webbrowser
@@ -53,7 +60,8 @@ COMMANDS = ("relay-account", "relay-admit", "relay-connect", "relay-delete", "re
             "relay-status", "relay-test")
 # Design credential-admin-page.md 1.3: the page offers no form for these, whatever the relay reports.
 COMMAND_LINE_ONLY = ("relay-delete", "relay-serve", "relay-revoke", "relay-revoke-grant")
-NOT_OFFERED = {"relay-move": "comes with Stage 3: the sign-in handover (design credential-admin-stage-3.md)"}
+NOT_OFFERED: dict[str, str] = {}  # Stage 3: relay-move is an alias of handover start (credential-admin-stage-3.md)
+OPERATION = re.compile(r"[0-9a-f]{16}")
 SIGNIN_WAIT = 300
 # What a member is told before their first sign-in (design 16.9, D5); they type yes to go on.
 DISCLOSURE = ("Your own account will be connected to the team credential relay. The relay keeps your sign-in, "
@@ -103,10 +111,12 @@ def parser() -> argparse.ArgumentParser:
     put = sub.add_parser("relay-put")
     put.add_argument("--credential", required=True)
     put.add_argument("--secret", action="append", required=True, metavar="FIELD")
-    move = sub.add_parser("relay-move")
+    put.add_argument("--operation", help="retry the put operation with this id (the same values)")
+    move = sub.add_parser("relay-move", help="an alias of handover start")
     move.add_argument("--credential", required=True)
     move.add_argument("--entry", required=True)
     move.add_argument("--field", default="oauth_token_json")
+    move.add_argument("--group")
     sub.add_parser("relay-connect").add_argument("--credential", required=True)
     sub.add_parser("relay-delete").add_argument("--credential", required=True)
     sub.add_parser("relay-serve").add_argument("--credential", required=True)
@@ -118,6 +128,7 @@ def parser() -> argparse.ArgumentParser:
     old.add_argument("--no-old-secret", action="store_true")
     revoke.add_argument("--old-field", default="oauth_token_json")
     revoke.add_argument("--group")
+    revoke.add_argument("--operation", help="the put operation that recorded the rotation (relay-put printed it)")
     sub.add_parser("relay-status")
     sub.add_parser("relay-page")
     account = sub.add_parser("relay-account")
@@ -321,99 +332,59 @@ def record_cid(view: Any, credential: str) -> str | None:
     return cid
 
 
-def relay_put(credential: str, fields: list[str], ask: Callable | None) -> int:
-    from . import envelope
+def relay_put(credential: str, fields: list[str], ask: Callable | None, operation: str | None = None) -> int:
+    """Fields typed straight to the relay. A refresh token of a provider whose refresh rotates it, or a
+    put naming operation (a retry), goes as an operation (H4): the operation id, the record's cid and the
+    payload digest, revision 1, so the relay keeps the operation row its advance to pending-delete needs.
+    Any other put goes by revision, as before."""
+    from . import envelope, payload
     from .client import for_this_computer
     client, (_store, view, _clone) = for_this_computer(admin=True)
     if credential not in view.records:
         raise SecretStoreError(f"relay.json has no record for {credential}; run relay-record first")
+    if operation is not None and not OPERATION.fullmatch(operation):
+        raise SecretStoreError(f"{operation!r} is not an operation id (16 hex)")
     answer = (ask or _ask_window)(f"Relay {credential}", list(fields))
     if answer is None:
         print("Cancelled; nothing was sent.")
         return 1
+    values, cid = dict(answer[0]), record_cid(view, credential)
+    rule = payload.PUT_RULES.get(view.records[credential].get("provider"))
+    if operation is not None or ("refresh_token" in values and rule is not None and rule["rotates"]):
+        return _put_operation(client, view, credential, values, cid, operation or secrets.token_hex(8))
     row = _row(client, credential)
     revision = (row["revision"] if row else 0) + 1
-    sealed = envelope.seal(view.relay_public, credential, revision, dict(answer[0]), record_cid(view, credential))
+    sealed = envelope.seal(view.relay_public, credential, revision, values, cid)
     result = client.admin("put", {"credential": credential, "revision": revision, "envelope": sealed})
     print(f"Sent {', '.join(sorted(fields))} of {credential} to the relay. Test: {result['test']}; "
           f"state: {result['state']}.")
     return 0 if result["test"] != "failed" else 1
 
 
-def relay_move(credential: str, entry: str, field: str, confirm: Callable[[str], str] | None = None) -> int:
-    """Move a rotating sign-in that only its owner's personal store has ever held into the relay
-    (the owner's choice for HighLevel: the existing app and key, no new installation). Under the
-    store's refresh lock for the entry, so no refresh here can run meanwhile: the grant is read, the
-    client id and secret, the refresh token, the company id and the redirect address the sign-in was
-    made with are sealed to the relay, and the relay tests them. HighLevel rotates the refresh token on
-    the relay's first refresh, which leaves the store's copy dead: that rotation is the revocation of
-    10.1, step 2. This computer's refresher is switched off when the token was rotated, or when the
-    outcome is unknown; it stays on only when the relay certainly did not use the token."""
-    import os
+def _put_operation(client: Any, view: Any, credential: str, values: dict, cid: str | None, operation: str) -> int:
+    """H4: the put names its operation, cid and digest; an identical retry continues the operation."""
+    from . import envelope, payload
+    if cid is None:
+        raise SecretStoreError("a put operation needs a schema-2 relay.json, whose record names the credential id")
+    sealed = envelope.seal(view.relay_public, credential, 1, values, cid)
+    result = client.admin("put", {"credential": credential, "revision": 1, "envelope": sealed,
+                                  "operation": operation, "cid": cid, "digest": payload.digest(values)})
+    code = f" ({result['code']})" if result.get("code") else ""
+    print(f"Sent {', '.join(sorted(values))} of {credential} to the relay as operation {operation}: "
+          f"{result.get('stage')}, outcome {result.get('outcome') or 'none yet'}{code}; state: {result.get('state')}.")
+    if result.get("stage") != "settled":
+        print(f"Run relay-put again with --operation {operation} and the same values to continue it.")
+    elif result.get("outcome") == "passed" and result.get("rotated"):
+        print(f"Next: brain_secrets.py relay-revoke --credential {credential} --no-old-secret --operation {operation}")
+    return 0 if result.get("outcome") == "passed" else 1
 
-    from secret_store import oauth_ops
-    from secret_store.journal import Journal
-    from secret_store.store import SecretStore
 
-    from . import envelope, revoke
-    from .client import RelayUnreachable, for_this_computer
-    client, (_store, view, _clone) = for_this_computer(admin=True)
-    if credential not in view.records or view.records[credential].get("provider") != "highlevel":
-        raise SecretStoreError(f"relay.json has no HighLevel record {credential}; only a HighLevel sign-in is moved")
-    if _row(client, credential) is not None:
-        raise SecretStoreError(f"the relay already holds {credential}; it is moved in once")
-    if (confirm or input)(f"Type {credential} to move {entry} into the relay; this computer stops refreshing it: "
-                          ).strip() != credential:
-        print("Nothing was moved.")
-        return 1
-    store = SecretStore().open()
-    signin = oauth_ops.find(store, entry, field)
-    if signin is None or not signin.mine:
-        raise SecretStoreError(f"{entry} is not a sign-in this computer refreshes")
-    journal = Journal(store.config["checkpoint_dir"], store._identity().x25519)
-    key = signin.journal_key
-    with journal.lock(key):
-        record = journal.read(key)
-        if record is not None and record["state"] == "calling":
-            raise SecretStoreError(f"{entry} has an uncertain refresh; it cannot be moved")
-        store.open()  # the latest verified state, read under the lock: no refresh here can rotate it now
-        signin = oauth_ops.find(store, entry, field)
-        shared, grant = oauth_ops.read_shared(store, signin), oauth_ops.read_grant(store, signin)
-        fields = {"client_id": str(store.get_record(entry).get("client_id", "")),
-                  "client_secret": str(revoke.find_token(grant, "client_secret") or ""),
-                  "refresh_token": str(revoke.find_token(grant, "refresh_token") or ""),
-                  "company_id": str(revoke.find_token(shared, "company_id") or ""),
-                  "scope": str(revoke.find_token(shared, "scope") or ""),
-                  "redirect_uri": os.environ.get("GHL_REDIRECT_URI", "").strip() or "http://localhost:8766/oauth/callback"}
-        missing = sorted(k for k, v in fields.items() if not v and k != "scope")
-        if missing:
-            raise SecretStoreError(f"{entry} lacks " + ", ".join(missing))
-        sealed = envelope.seal(view.relay_public, credential, 1, fields, record_cid(view, credential))
-        try:
-            result = client.admin("put", {"credential": credential, "revision": 1, "envelope": sealed})
-        except (RelayUnreachable, OSError):
-            journal.set_disabled(key)  # the relay may have rotated the token: never refresh it here again
-            print("No answer from the relay: the token may already be rotated there. This computer no longer "
-                  "refreshes the entry. Run relay-status before anything else.")
-            return 1
-        if result.get("rotated") or result.get("uncertain"):
-            journal.set_disabled(key)  # the store's token is dead, or may be: never sent from here again
-    print(f"Moved {entry} into the relay as {credential}. Test: {result['test']}; state: {result.get('state')}.")
-    if not result.get("rotated"):
-        print("The relay did not rotate the refresh token. " + (
-            "Its refresh was uncertain, so the store's copy may be dead; this computer no longer refreshes it. "
-            "Sign in again at the relay with relay-connect." if result.get("uncertain") else
-            "The relay holds nothing; the store's copy works as before and this computer still refreshes it."))
-        return 1
-    if result["test"] != "passed":
-        print("HighLevel rotated the token, so the relay holds the only working copy, but its test failed; the "
-              f"store's copy is dead. Run relay-status, then relay-test --credential {credential}; if the relay "
-              f"shows the sign-in ended, sign in again at the relay with relay-connect --credential {credential}.")
-        return 1
-    client.admin("advance", {"credential": credential, "to": "pending-delete"})
-    print(f"The refresh token was rotated at HighLevel, so the store's copy is dead. Next: brain_secrets.py delete "
-          f"--entry {entry} --field {field}, then brain_secrets.py relay-serve --credential {credential}")
-    return 0
+def relay_move(credential: str, entry: str, field: str, confirm: Callable[[str], str] | None = None,
+               group: str | None = None, side: Any = None) -> int:
+    """An alias of handover start (design credential-admin-stage-3.md, V and H): the sign-in is fenced,
+    sealed, put as an operation, and advanced on the relay's own record of the rotation."""
+    import brain_secrets_relay
+    return brain_secrets_relay.handover_start(credential, entry, field, group, confirm, side)
 
 
 def _ask_window(title: str, fields: list[str]):
@@ -458,15 +429,28 @@ def _old_signin(entry: str, field: str, group: str | None) -> dict:
     return oauth_ops.read(store, signin)
 
 
+def _to_pending_delete(client: Any, credential: str, operation: str | None) -> None:
+    """The advance to pending-delete with the row's condition read now (V1) and, when named, the put
+    operation that recorded the rotation (H3 step 5)."""
+    if operation is not None and not OPERATION.fullmatch(operation):
+        raise SecretStoreError(f"{operation!r} is not an operation id (16 hex)")
+    want = condition_of(_row(client, credential))
+    if operation is not None and want is None:
+        raise SecretStoreError(f"the relay's row {credential} reports no cid or incarnation for the operation")
+    client.admin("advance", {"credential": credential, "to": "pending-delete",
+                             **({"condition": want} if want is not None else {}),
+                             **({"operation": operation} if operation is not None else {})})
+
+
 def relay_revoke(credential: str, old_entry: str | None, old_field: str, group: str | None,
-                 no_old_secret: bool, confirm: Callable[[str], str] | None = None) -> int:
+                 no_old_secret: bool, confirm: Callable[[str], str] | None = None, operation: str | None = None) -> int:
     from . import revoke
     client = _admin_client()
     row = _row(client, credential)
     if row is None or row["state"] != "pending-revoke":
         raise SecretStoreError(f"{credential} is not waiting for its old secret to be revoked")
     if no_old_secret:
-        client.admin("advance", {"credential": credential, "to": "pending-delete"})
+        _to_pending_delete(client, credential, operation)
         print(f"{credential} had no old secret; next: brain_secrets.py relay-serve --credential {credential}")
         return 0
     record = _old_signin(old_entry, old_field, group)
@@ -489,7 +473,7 @@ def relay_revoke(credential: str, old_entry: str | None, old_field: str, group: 
                  "Check the Google account's third-party access page and remove the old app's access there, "
                  "then run relay-revoke again."))
         return 1
-    client.admin("advance", {"credential": credential, "to": "pending-delete"})
+    _to_pending_delete(client, credential, operation)
     flag = f" --group {group}" if group else ""
     print(f"Next: brain_secrets.py delete --entry {old_entry} --field {old_field}{flag}, then "
           f"brain_secrets.py relay-serve --credential {credential}")
@@ -718,12 +702,14 @@ def main(argv: list[str], ask: Callable | None = None, confirm: Callable | None 
         if args.command == "relay-record":
             return relay_record(args.credential, args.file, args.remove)
         if args.command == "relay-put":
-            return relay_put(args.credential, args.secret, ask)
+            return relay_put(args.credential, args.secret, ask, args.operation)
+        if args.command == "relay-move":
+            return relay_move(args.credential, args.entry, args.field, confirm, args.group)
         if args.command == "relay-connect":
             return relay_connect(args.credential)
         if args.command == "relay-revoke":
             return relay_revoke(args.credential, args.old_entry, args.old_field, args.group, args.no_old_secret,
-                                confirm)
+                                confirm, args.operation)
         if args.command == "relay-serve":
             return relay_serve(args.credential)
         if args.command == "relay-test":

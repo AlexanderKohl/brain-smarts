@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 
 import child_process
-from secret_store import canonical, hpke, keys, signing
+from secret_store import accept_rules, canonical, hpke, keys, signing
 from secret_store.errors import SecretStoreError
 from secret_store.policy import NAME, REQUEST_ID, SCHEMA_2, object_hash
 from secret_store.store_ops import find_brain_root, project_repos_root
@@ -177,8 +177,11 @@ def check_link(previous: dict | None, doc: dict, retired: dict) -> dict:
     for name, record in before.items():
         if (now.get(name) or {}).get("cid") != record["cid"] and record["cid"] not in live:
             gone[record["cid"]] = name
+    by_cid = {record["cid"]: record for record in before.values()}
     for name, record in now.items():
         cid = record["cid"]
+        # Stage 3 (P), as relay authority.py: `private` and a private credential's owner never change.
+        accept_rules.check_private_link(name, by_cid.get(cid), record)
         if cid in gone:
             raise SecretStoreError(f"relay.json record {name} reuses a retired credential id")
         if name in before and before[name]["cid"] != cid:
@@ -252,6 +255,7 @@ def check_records_2(doc: dict, policy_doc: dict) -> None:
             raise SecretStoreError(f"relay.json record {name} names an unknown or retired template")
         if set(record["suspended"]) & set(policy_doc["administrators"]):
             raise SecretStoreError(f"relay.json record {name} suspends an administrator")
+        accept_rules.check_private_record(name, record)  # Stage 3 (P): a private record shares with nobody
     if not isinstance(doc["credentials"], dict):
         raise SecretStoreError("relay.json's credentials is not an object")
 

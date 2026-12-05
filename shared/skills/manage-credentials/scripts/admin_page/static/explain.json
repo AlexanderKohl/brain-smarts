@@ -24,7 +24,7 @@
       "homes": [
         "relay"
       ],
-      "greyed": "A shared sign-in lives on the relay. Sign-ins already held in a vault keep their refresher; moving them to the relay comes with Stage 3."
+      "greyed": "A new shared sign-in lives on the relay. A sign-in already held in a vault is handed over to the relay on the Move screen."
     },
     {
       "id": "per-person-signin",
@@ -66,27 +66,27 @@
     "ended": "Ended: the sign-in no longer works and must be made again.",
     "uncertain": "Uncertain: a refresh may or may not have landed.",
     "disabled on this computer": "Switched off on this computer.",
-    "unknown": "Unknown: the page has no source for it in Stage 1 (another computer's journal, or the relay not reachable)."
+    "unknown": "Unknown: the page has no source for it (another computer's journal, or the relay not reachable)."
   },
-  "last_refresh": "Last refresh is shown as unknown until Stage 3 adds it at the relay.",
+  "last_refresh": "Last refresh: the relay's own record of the last successful refresh (relay 0.8.0 and later). A vault's sign-in shows unknown: only the computer that refreshes it knows.",
   "stages": [
     {
       "stage": "Stage 1",
       "text": "A thin front end on today's commands: each action runs the same command with the same checks as on the command line."
     },
     {
-      "stage": "Stage 2 (this page)",
+      "stage": "Stage 2",
       "text": "Owners and co-managers of each credential, live templates in place of groups, assignment requests that an administrator approves, the migration from groups, and relay-serve, relay-delete and relay-revoke-grant on the page with conditions. relay-revoke stays on the command line."
     },
     {
-      "stage": "Stage 3",
-      "text": "Moves between homes, the sign-in handover (relay-move), shared sign-ins always on the relay, private credentials on the relay, and the last-refresh time."
+      "stage": "Stage 3 (this page)",
+      "text": "Moves between homes (Move screen), the sign-in handover to the relay for a provider that rotates its refresh token, private credentials on the relay, and the last-refresh time."
     }
   ],
   "later": {
     "activity": "This list is this session's jobs, kept in memory only. A lasting record of who changed what comes with Stage 2; the relay's own log is under relay-log.",
-    "roles": "Owners, co-managers and requests are on the Credential detail and Requests screens. Moving a credential between homes comes with Stage 3.",
-    "move": "Moving a credential between homes, and handing a sign-in to the relay, come with Stage 3.",
+    "roles": "Owners, co-managers and requests are on the Credential detail and Requests screens. Moving a credential between homes is on the Move screen.",
+    "move": "Move it to another home, or hand a sign-in over to the relay, on the Move screen.",
     "groups": "Groups are Stage 1's way to share. Stage 2 replaces them with people and live templates: run the migration (Migration screen).",
     "publication": "The page shows the command's own result, as the terminal does. Whether a change has reached GitHub and the relay is tracked from Stage 2."
   },
@@ -159,7 +159,26 @@
     "migration-incomplete": "The relay refuses every call until the migration is finished.",
     "policy-invalid": "The relay refuses every call: a newer document does not verify.",
     "credential-not-serving": "The credential is not serving at the relay.",
-    "disabled": "Switched off at the relay."
+    "disabled": "Switched off at the relay.",
+    "credential-held": "The relay already holds a secret for this credential; a handover puts a new one only.",
+    "handover-operation-required": "This sign-in's token arrived by a put: advance it through its handover (Move screen: resume or recover).",
+    "not-rotated": "No settled, passed operation with a recorded rotation backs this step. Resume or recover the handover.",
+    "not-rotating": "This provider keeps its refresh token, so a move would leave two live copies. Sign in again at the relay, test it, then sign out here.",
+    "operation-conflict": "This operation was sent before with another payload. Recover the handover.",
+    "progressed": "The step ran. The Move screen shows where it stands; the terminal that started the page says what happened.",
+    "stage3-relay-old": "The relay is older than 0.8.0. Moves to or from the relay and the sign-in handover wait until it is updated.",
+    "no-operation": "There is no open move or handover with that id on this computer. Read the page again.",
+    "no-handover": "The relay has no handover for this provider. Only HighLevel sign-ins are handed over.",
+    "no-cid": "The relay record has no credential id: the team still shares through groups. Finish the migration first.",
+    "source-changed": "The credential changed in its old home after it was copied to the relay, so the relay holds an older value. Nothing was retired. Drop the move and start it again.",
+    "suspension-incomplete": "Part of the suspension or its clearing failed; the parts listed were done. Run it again.",
+    "switch-off": "The relay switched the person off for their private credentials.",
+    "switch-on": "The relay switched the person on again for their private credentials.",
+    "switch-left-off": "The relay's switch for the person is off, but no suspension mark says a suspension did it, so it was left off. Switch them on at the relay if that is meant.",
+    "relay-records-changed": "The shared relay records changed.",
+    "team-vault-changed": "The team vault changed.",
+    "suspension-marked": "The team policy now marks the person as suspended on every credential. The relay switch is turned back on only while this mark is there.",
+    "suspension-unmarked": "The mark of the person-wide suspension is removed. Clearing is complete."
   },
   "events": {
     "invitation": {
@@ -190,5 +209,46 @@
     "remove_all": "Takes every source this credential names for the person (a direct share, co-management) and suspends them on it, which outranks the templates they stay in. Only an administrator clears a suspension.",
     "remove_one": "Takes this one source away. The person keeps any access another source gives.",
     "signin_by_admin": "A shared sign-in is still created by an administrator in Stage 2: it needs its refresher and grant, which a request cannot carry."
+  },
+  "stage3": {
+    "intro": "Every move is copy, verify, switch, retire: the source is never retired before the new copy is verified, and a move stays open until the old copy is gone from GitHub. Each row offers only its next step.",
+    "keeps_token": "This provider keeps its refresh token, so a move would leave two live copies. Sign in again at the relay, test it, then sign out here.",
+    "keeps_steps": [
+      "Sign in again at the relay (relay-connect).",
+      "Test it at the relay (relay-test).",
+      "Sign out here: delete this sign-in from its vault."
+    ],
+    "privacy_note": "Others may still hold the old value: the team vault gave it to them. Rotate it at the provider before you treat it as yours alone.",
+    "relocation": "This is a relocation, not privacy: the team vault gave the value to others, who may still hold it.",
+    "fresh": "The relay returns no value. Type the credential afresh in the masked window; the page then asks you to make one call with it from its new home before the relay copy is deleted.",
+    "shared_stays": "A shared sign-in cannot leave the relay.",
+    "handover": "The handover fences this computer's refresher first, then sends the sign-in to the relay. From then on at most one refresher is authorised: this computer never refreshes it again unless the relay never stored the token.",
+    "recovery": "The source stays switched off. The client material is put at the relay again; then sign in afresh at the relay.",
+    "abandoned": "The relay never stored the token, so this computer refreshes the sign-in again.",
+    "elsewhere": "No record of this handover on this computer. The computer that started it resumes it; if that computer is lost, an administrator finishes it from the relay's own record.",
+    "private_vault": "Only your computers ever hold it.",
+    "private_relay": "The relay's operator can read it; it refreshes centrally; every one of your computers can use it without holding it.",
+    "private_rules": "Only you call it, from your own computers; administrators see its name and state and may retire it, but never call it or read it. It can never be shared: sharing needs a new credential.",
+    "move_stages": {
+      "copied": "Copy and verify",
+      "verified": "Switch to the new home",
+      "switched": "Retire the old copy",
+      "retire-committed": "Push the retire",
+      "retire-on-GitHub": "Check the old copy is gone",
+      "finished": "Finished",
+      "dropped": "Dropped"
+    },
+    "handover_states": {
+      "fenced": "Fenced: this computer no longer refreshes it",
+      "sealed": "Sealed for the relay, not sent",
+      "sent": "Sent; waiting for the relay's answer",
+      "tested": "Tested at the relay",
+      "activated": "The relay serves it",
+      "retire-committed": "Retire committed here, not on GitHub yet",
+      "retired": "Retired",
+      "abandoned": "Abandoned: never stored",
+      "recovery": "Recovery: sign in afresh at the relay",
+      "finished": "Finished"
+    }
   }
 }

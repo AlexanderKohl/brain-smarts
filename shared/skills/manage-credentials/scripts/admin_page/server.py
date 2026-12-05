@@ -26,7 +26,9 @@ Routes (1.8 row 1D):
   POST /api/act                  {"action", "fields"}: one Stage 2 action (forms.ACTIONS), applied in this
                                  process by Operations under inventory.LOCK, never beside a job; the
                                  result is a registered code, with the comparison or the gate's codes
-                                 for the migration (design credential-admin-stage-2.md, packet 2D)
+                                 for the migration (design credential-admin-stage-2.md, packet 2D); Stage 3's
+                                 moves and handover steps (forms.STAGE3_ACTIONS) through operations.Moves
+                                 answer "progressed" with the stage (design credential-admin-stage-3.md, 3D)
 
 Every /api route needs X-Admin-Page with the session value. Every request needs the exact Host
 127.0.0.1:PORT, every POST the exact Origin http://127.0.0.1:PORT. A bad request is answered 403 or
@@ -56,6 +58,7 @@ from typing import Any, Callable
 
 from . import codes, forms, inventory, jobs, windows
 from .codes import Refused
+from . import operations
 from .operations import _grant, _condition, _difference, Operations
 
 HERE = Path(__file__).resolve().parent
@@ -63,6 +66,7 @@ PAGE = HERE / "page.html"
 STATIC = {
     "/static/page.js": ("page.js", "text/javascript; charset=utf-8"),
     "/static/screens.js": ("screens.js", "text/javascript; charset=utf-8"),
+    "/static/moves.js": ("moves.js", "text/javascript; charset=utf-8"),
     "/static/page.css": ("page.css", "text/css; charset=utf-8"),
     "/static/explain.json": ("explain.json", "application/json; charset=utf-8"),
 }
@@ -210,11 +214,15 @@ class Sources:
     def operations(self) -> "Operations":
         return Operations()
 
+    def moves(self, ops: "Operations") -> "operations.Moves":
+        return operations.Moves(ops)
+
 
 # ---------------------------------------------------------------- Stage 2 actions (packet 2D)
 
 
 REGISTER = "page-register"  # the job command of a member's register request; never one of today's commands
+MOVE = "page-move"  # the job command of a move off the relay (Stage 3): the values typed afresh
 
 
 def register_main(argv: list[str], ask: Callable[..., Any], store_factory: Callable[[], Any] | None = None,
@@ -245,6 +253,8 @@ def page_main(real: Callable[..., Any] | None) -> Callable[..., Any]:
     def main(argv: list[str], **hooks: Any) -> Any:
         if argv and argv[0] == REGISTER:
             return register_main(argv, hooks["ask"])
+        if argv and argv[0] == MOVE:
+            return operations.move_main(argv, hooks["ask"], hooks["confirm"])
         return (real or jobs._default_main())(argv, **hooks)
     return main
 
@@ -384,6 +394,8 @@ class App:
             job = self.runner.start(found.id, [REGISTER, values["name"], *values["fields"]],
                                     {"name": values["name"], "fields": list(values["fields"])})
             return {"result": "started", "job": job}
+        if found.id in forms.STAGE3_ACTIONS:
+            return self._stage3(found.id, values, identity)
         with inventory.LOCK:
             try:
                 if self.operations is None:
@@ -395,11 +407,37 @@ class App:
                 traceback.print_exc(file=sys.stderr)
                 return {"result": "refused", "code": codes.of_exception(error)}
         out: dict[str, Any] = {"result": codes.emit(result.get("result"))}
+        if "code" in result:
+            out["code"] = codes.emit(result["code"])
+        if "parts" in result:  # a person-wide suspension: every part done, as a registered code
+            out["parts"] = [codes.emit(p) for p in result["parts"]]
         if "problems" in result:
             out["problems"] = [codes.emit(p) for p in result["problems"]]
         if "comparison" in result:
             out["comparison"] = result["comparison"]
         return out
+
+    def _stage3(self, action: str, values: dict, identity: dict) -> dict:
+        """One move or handover step (packet 3D), never beside a job. A move off the relay is a job: its
+        values are typed afresh into the masked window (MOVE)."""
+        if action == "move-start" and values["source"] == "relay":
+            if values["kind"] not in ("to-team", "to-personal") or not values.get("fields"):
+                raise Refused("bad-field")
+            job = self.runner.start(action, [MOVE, values["kind"], values["name"], values.get("group") or "",
+                                             *values["fields"]], {k: values[k] for k in ("kind", "name", "fields")})
+            return {"result": "started", "job": job}
+        with inventory.LOCK:
+            try:
+                if getattr(self, "moves", None) is None:
+                    self.moves = self.sources.moves(self.operations or self.sources.operations())
+                result = self.moves.run(action, values, identity)
+            except Refused:
+                raise
+            except Exception as error:  # noqa: BLE001 - the terminal has the text; the page a code
+                traceback.print_exc(file=sys.stderr)
+                return {"result": "refused", "code": codes.of_exception(error)}
+        return {"result": codes.emit(result.get("result")), "kind": result.get("kind"),
+                "stage": codes.stage(result.get("stage"), result.get("kind")), "operation": result.get("operation")}
 
     # the pasted relay record
 

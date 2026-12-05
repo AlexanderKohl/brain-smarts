@@ -12,8 +12,11 @@ Stage 1 shows only the health today's sources give, and nothing it cannot know:
   health.worst(states) -> str
       one state for a row with several sign-ins: the first of SEVERITY present
   health.LAST_REFRESH
-      "unknown": no source gives a last-refresh time in Stage 1 (Journal._finish removes a successful
-      record; the relay's last_refresh comes with Stage 3)
+      "unknown": a vault's sign-in has no last-refresh time (Journal._finish removes a successful record)
+  health.last_refresh(row) -> str
+      Stage 3: a relay credential's last successful refresh, from the last_refresh relay 0.8.0 `status`
+      gives for its row, as that ISO time; LAST_REFRESH where the row gives none (an older relay, no
+      refresh yet, no row, a malformed time)
 
 Every result is one of STATES. Nothing here reads, returns or keeps a value: the journal record is
 opened only for its state, which is all that leaves this module.
@@ -21,6 +24,7 @@ opened only for its state, which is all that leaves this module.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 SERVING = "serving"
@@ -34,6 +38,7 @@ STATES = (SERVING, ENDED, UNCERTAIN, DISABLED, UNKNOWN)
 SEVERITY = (ENDED, UNCERTAIN, DISABLED, UNKNOWN, SERVING)
 
 LAST_REFRESH = "unknown"
+_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?([+-][0-9]{2}:[0-9]{2}|Z)?")
 
 
 def of_relay_row(row: Any) -> str:
@@ -49,6 +54,12 @@ def of_relay_row(row: Any) -> str:
     if row.get("state") == "serving":
         return SERVING
     return UNKNOWN
+
+
+def last_refresh(row: Any) -> str:
+    """The relay row's last_refresh (relay 0.8.0) when it is an ISO time, else LAST_REFRESH."""
+    value = row.get("last_refresh") if isinstance(row, dict) else None
+    return value if type(value) is str and _TIME.fullmatch(value) else LAST_REFRESH
 
 
 def _journal_of(store: Any) -> Any:

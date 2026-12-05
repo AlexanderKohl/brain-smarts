@@ -266,6 +266,62 @@ def check_index_payload(payload: dict, oid: str, result: Policy) -> None:
         _refuse(f"index {oid}: its ids are not exactly the policy's assignments for the group", "index-content", oid)
 
 
+# -- private credentials on the relay (design credential-admin-stage-3.md, P) ----------------------
+# A private relay record carries `private: true`; its owner's computers are its only callers
+# (access.readers_v2). These invariants are the relay's (relay/records.py and relay/authority.py of
+# relay 0.8.0) applied on this side: team_relay/document.py checks every relay record and link with
+# them, and a policy change is checked against the relay document with check_private_owners.
+PRIVATE_SHARING = ("co_managers", "people", "templates", "suspended")
+
+
+def is_private(record: Any) -> bool:
+    return isinstance(record, dict) and record.get("private") is True
+
+
+def check_private_record(name: str, record: dict) -> None:
+    """One relay record: `private` is true or false when present (absent is false); a private record
+    shares with nobody, for ever: no co-managers, people, templates, suspended or per-person grants."""
+    private = record.get("private", False)
+    if not isinstance(private, bool):
+        _refuse(f"relay record {name} has a malformed private mark", "object-shape")
+    if private and (any(record.get(f) for f in PRIVATE_SHARING) or record.get("per_person") is True):
+        _refuse(f"private credential {name} shares with nobody: no co-managers, people, templates, suspended "
+                "or per-person grants", "object-assignment")
+
+
+def check_private_link(name: str, earlier: dict | None, record: dict) -> None:
+    """A later revision of one credential id (earlier: the previous version's record with the same
+    cid, or None when the id is new): `private` and a private credential's `owner` never change. A
+    revision of a private cid without `private`, or with it false, is refused, and so is marking an
+    existing shared cid private (sharing needs a new credential, the old one retired by cid)."""
+    if earlier is None:
+        return
+    was, now = is_private(earlier), is_private(record)
+    if (was or now) and (was != now or earlier.get("owner") != record.get("owner")):
+        _refuse(f"credential {name} changes its private mark or a private credential's owner", "object-assignment")
+
+
+def private_owned(relay_doc: dict | None, login: str) -> list[str]:
+    """The names of the private credentials login owns in a relay document, alphabetical."""
+    records = relay_doc.get("credentials") if isinstance(relay_doc, dict) else None
+    return sorted(name for name, record in (records.items() if isinstance(records, dict) else ())
+                  if is_private(record) and record.get("owner") == login)
+
+
+def check_private_owners(result_doc: dict, relay_doc: dict | None) -> None:
+    """Removal blocked (P): a policy that no longer enrols the owner of a live private credential of
+    the relay document is refused, naming the credentials to retire first. The owner is never
+    reassigned (Stage 2 R1's rule for removal does not apply to a private credential)."""
+    people = result_doc.get("people") if isinstance(result_doc, dict) else None
+    records = relay_doc.get("credentials") if isinstance(relay_doc, dict) else None
+    owners = sorted({r.get("owner") for r in (records.values() if isinstance(records, dict) else ())
+                     if is_private(r) and isinstance(r.get("owner"), str)})
+    for login in owners:
+        if not isinstance(people, dict) or login not in people:
+            _refuse(f"{login} owns the private credentials {', '.join(private_owned(relay_doc, login))}; "
+                    "retire them before removing them", "policy-transition")
+
+
 def check_person_index(payload: dict, oid: str, result: Policy) -> None:
     """L1: a person index is {"entries": {name: {"cid", "objects"}}} listing exactly the credentials
     the policy lets that person read, each with exactly its object ids, one name per credential."""

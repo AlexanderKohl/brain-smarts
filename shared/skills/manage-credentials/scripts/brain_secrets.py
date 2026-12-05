@@ -37,7 +37,15 @@
   brain_secrets.py revoke --login L --cid C       administrator: remove all of L's access to one credential
   brain_secrets.py migrate-templates gate | compare | publish | finish
                                                   administrator: the migration from groups (M1 to M4); no undo
-  brain_secrets.py team-remove --login L [--computer C]
+  brain_secrets.py team-remove --login L [--computer C]   refused while L owns a private relay credential
+  brain_secrets.py handover start --credential C --entry E [--field F] [--group G]
+                         | resume --operation OP [--group G] | recover --operation OP [--group G]
+                                                  hand a rotating sign-in over to the relay (design
+                                                  credential-admin-stage-3.md, H); relay-move is an alias of start
+  brain_secrets.py move start --name N --to personal|team|relay [--from HOME] [--credential C] [--private]
+                         [--group G] [--secret FIELD ...] | resume --operation OP
+                                                  copy, verify, switch, retire (V); --secret: values typed
+                                                  afresh for a move off the relay
   brain_secrets.py handover-release --entry E --to PERSON/COMPUTER [--group G]   old refresher: release
   brain_secrets.py handover-accept --entry E [--group G]                         administrator: move it
   brain_secrets.py supersede --entry E --to PERSON/COMPUTER --confirmation TEXT [--group G]
@@ -61,7 +69,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from brain_secrets_relay import (
     RelaySide, _fmt, _payload, _snapshot, _resolve, _relay_edit, _request_make, _preview_lines,
-    _request, _template, _relay_cids, _suspend, _revoke, _migrate, _ask_window,
+    _request, _template, _relay_cids, _suspend, _revoke, _migrate, _ask_window, STAGE_3, Stage3Side, stage_3,
 )
 
 _GROUPED = ("list", "put", "get-check", "delete", "handover-release", "handover-accept", "supersede",
@@ -141,6 +149,7 @@ def _parser() -> argparse.ArgumentParser:
     admit.add_argument("--login", required=True)
     admit.add_argument("--group", action="append", required=True)
     _stage_2_parsers(sub)
+    _stage_3_parsers(sub)
     remove = sub.add_parser("team-remove", help="remove a person or one of their computers")
     remove.add_argument("--login", required=True)
     remove.add_argument("--computer")
@@ -219,6 +228,32 @@ def _stage_2_parsers(sub) -> None:
     revoke.add_argument("--cid", required=True)
     sub.add_parser("migrate-templates", help="administrator: the migration from groups to templates"
                    ).add_argument("step", choices=("compare", "finish", "gate", "publish"))
+
+
+def _stage_3_parsers(sub) -> None:
+    """The Stage 3 commands (design credential-admin-stage-3.md, K, packet 3E)."""
+    handover = sub.add_parser("handover", help="hand a rotating sign-in over to the relay")
+    hsub = handover.add_subparsers(dest="step", required=True)
+    start = hsub.add_parser("start")
+    start.add_argument("--credential", required=True, help="the relay record it goes to")
+    start.add_argument("--entry", required=True)
+    start.add_argument("--field", default="oauth_token_json")
+    start.add_argument("--group")
+    for step in ("recover", "resume"):
+        again = hsub.add_parser(step)
+        again.add_argument("--operation", required=True)
+        again.add_argument("--group")
+    move = sub.add_parser("move", help="move a static credential between your vault, the team vault and the relay")
+    msub = move.add_subparsers(dest="step", required=True)
+    begin = msub.add_parser("start")
+    begin.add_argument("--name", required=True)
+    begin.add_argument("--to", required=True, choices=("personal", "relay", "team"))
+    begin.add_argument("--from", dest="source", choices=("personal", "relay", "team"))
+    begin.add_argument("--credential", help="the relay record a move to the relay fills (the name when none)")
+    begin.add_argument("--private", action="store_true", help="a private relay credential (decision 3)")
+    begin.add_argument("--group")
+    begin.add_argument("--secret", action="append", default=[], metavar="FIELD")
+    msub.add_parser("resume").add_argument("--operation", required=True)
 
 
 REQUEST_ACTIONS = ("account", "co-manager", "delete", "share", "transfer", "unshare")
@@ -475,11 +510,12 @@ def _share(args, team_factory=None, personal_factory=None) -> int:
 
 
 def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=None, display=None, say=print,
-         event=None, relay=None) -> int:
+         event=None, relay=None, stage3=None) -> int:
     """Run one command. The hooks (design credential-admin-page.md 1.1): ask opens the masked window,
     confirm answers a command's own typed prompt, display shows the words window, say takes the progress
     lines of a waiting command, event takes the three typed events (print_event, today's text, when None);
-    relay is the RelaySide of the Stage 2 commands (a new one when None)."""
+    relay is the RelaySide of the Stage 2 commands and team-remove (a new one when None); stage3 is the
+    Stage3Side of handover and move (a new one when None)."""
     words = sys.argv[1:] if argv is None else list(argv)
     if words and words[0] == "team-groups":  # design credential-admin-stage-2.md, P: removed, naming template
         print(TEAM_GROUPS_GONE, file=sys.stderr)
@@ -508,6 +544,12 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
     args = _parser().parse_args(argv)
     if args.command in ("share", "share-accept"):
         return _share(args)
+    if args.command in STAGE_3:  # design credential-admin-stage-3.md, K (3E): each opens its own stores
+        try:
+            return stage_3(args, ask, confirm, stage3 or Stage3Side())
+        except (SecretStoreError, CredentialError) as error:
+            print(f"Secrets store: {error}", file=sys.stderr)
+            return 1
     if args.command == "restore":  # no configured store: the target folder is the whole store
         return _restore(args, ask, (SecretStoreError, CredentialError))
     group = getattr(args, "group", None) if args.command in _GROUPED else None
@@ -602,7 +644,9 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
                 return _revoke(store, args, relay)
             return _migrate(store, args.step, relay, confirm)
         elif args.command == "team-remove":
-            names = team_ops.remove(store.open(), args.login, args.computer)
+            # Stage 3 (P): the relay document's private credentials block their owner's removal
+            relay_doc = None if args.computer else (relay or RelaySide()).document()
+            names = team_ops.remove(store.open(), args.login, args.computer, relay_doc=relay_doc)
             (event or print_event)("rotate-after-removal", {"login": args.login, "secrets": list(names),
                                                              **({"computer": args.computer} if args.computer else {})})
         elif args.command == "handover-release":

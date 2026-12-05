@@ -8,8 +8,8 @@ from typing import Any
 
 from . import envelope
 from .accept_rules import (_MISSING, RuleRefusal, check_chain, check_index_payload, check_oauth_payload,
-                           check_object_shape, check_readers, check_release, check_supersession, coded,
-                           protected_fields, split_files)
+                           check_object_shape, check_private_owners, check_readers, check_release,
+                           check_supersession, coded, protected_fields, split_files)
 from .checkpoint import Checkpoint, advance
 from .errors import SecretStoreError
 from .policy import INDEX_PREFIX, SCHEMA_2, Policy, object_hash, validate_transition
@@ -30,10 +30,14 @@ class Accepted:
 
 
 def accept_commit(current: Policy, checkpoint: Checkpoint, files: dict[str, Any], my_keys: dict,
-                  latest_payloads: dict[str, dict] | None = None) -> Accepted:
+                  latest_payloads: dict[str, dict] | None = None, relay_doc: dict | None = None) -> Accepted:
     """files: repository path -> parsed JSON of every file the commit changes. my_keys: reader key
     id -> this computer's X25519 private key. latest_payloads: object id -> latest verified payload
-    this computer holds (the oauth field-rule baseline). Raises SecretStoreError on any failure."""
+    this computer holds (the oauth field-rule baseline). relay_doc: the relay document (relay.json)
+    the writer has at hand, passed by the store's write (SecretStore.relay_doc, which team.remove sets
+    for its commit); a policy change that no longer enrols the owner of one of its private credentials
+    is refused (design credential-admin-stage-3.md, P). A follower's sync passes none. Raises
+    SecretStoreError on any failure."""
     latest_payloads = latest_payloads or {}
     if (current.hash, current.epoch, current.repository) != (
             checkpoint.policy_hash, checkpoint.policy_epoch, checkpoint.repository):
@@ -42,6 +46,8 @@ def accept_commit(current: Policy, checkpoint: Checkpoint, files: dict[str, Any]
     # A policy change is validated first; objects are then judged against the resulting policy.
     with coded("policy-transition"):
         result = validate_transition(current, policy_doc) if policy_doc is not None else current
+        if policy_doc is not None and relay_doc is not None:
+            check_private_owners(result.doc, relay_doc)
     if records and policy_doc is None:
         raise RuleRefusal("release and supersession records need a policy change in the same commit", "record-shape")
     releases: dict[str, dict] = {}

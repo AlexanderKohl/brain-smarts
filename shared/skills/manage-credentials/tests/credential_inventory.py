@@ -211,8 +211,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("admin_page/server.py", "serve"),
         ("team_relay/commands.py", "relay_connect"), ("team_relay/commands.py", "relay_delete"),
         ("team_relay/commands.py", "relay_enrol"), ("team_relay/commands.py", "relay_init"),
-        ("team_relay/commands.py", "relay_log"), ("team_relay/commands.py", "relay_move"),
-        ("team_relay/commands.py", "relay_put"),
+        ("team_relay/commands.py", "relay_log"), ("team_relay/commands.py", "relay_put"),
         ("team_relay/commands.py", "relay_record"), ("team_relay/commands.py", "relay_revoke"),
         ("team_relay/commands.py", "relay_serve"), ("team_relay/commands.py", "relay_status"),
         ("team_relay/commands.py", "relay_switch"), ("team_relay/commands.py", "relay_test"),
@@ -230,18 +229,32 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("brain_secrets_relay.py", "_suspend"), ("brain_secrets_relay.py", "_template"),
         ("admin_page/server.py", "App.act"), ("admin_page/operations.py", "Operations._applied"),
         ("admin_page/operations.py", "Operations._migration"), ("admin_page/operations.py", "Operations.relay"),
-        ("admin_page/server.py", "register_main")}),
+        ("admin_page/server.py", "register_main"),
+        # Stage 3 (credential-admin-stage-3.md, 3D and 3E): a move's or a handover's message (entries, credentials,
+        # stages, states, operation ids and codes, never a value); an operation put's stage and outcome; the page's
+        # tracebacks and step messages to this terminal only (the page gets the stage and the operation id)
+        ("brain_secrets_relay.py", "_said"), ("brain_secrets_relay.py", "handover_start"),
+        ("brain_secrets_relay.py", "handover_step"), ("brain_secrets_relay.py", "move_step"),
+        ("team_relay/commands.py", "_put_operation"),
+        ("admin_page/operations.py", "Moves._progressed"), ("admin_page/operations.py", "Moves.check"),
+        ("admin_page/operations.py", "Moves.store"), ("admin_page/operations.py", "move_main"),
+        ("admin_page/operations.py", "stage3_state"), ("admin_page/server.py", "App._stage3")}),
     # input(): a typed confirmation (an entry name, a write id), never a value; setup_store.py takes the
     # pasted team fingerprint, which is public
     "input": frozenset({("brain_secrets.py", "_delete"), ("brain_secrets.py", "_unfinished"), ("vault_credentials.py", "main"),
                         ("brain_secrets.py", "main"),  # enrol-approve, invite, add-computer: input is confirm's default
                         ("setup_store.py", "Setup.__init__"),
                         # a credential's name typed again before a revocation or a removal at the relay
-                        ("team_relay/commands.py", "relay_delete"), ("team_relay/commands.py", "relay_move"),
+                        ("team_relay/commands.py", "relay_delete"),
                         ("team_relay/commands.py", "relay_revoke"), ("team_relay/commands.py", "relay_revoke_grant"),
                         ("team_relay/commands.py", "relay_signin"),  # a login typed again; yes to the notice
                         # Stage 2: a request id typed again before Approve; "migrate" typed before publish
-                        ("brain_secrets_relay.py", "_migrate"), ("brain_secrets_relay.py", "_request")}),
+                        ("brain_secrets_relay.py", "_migrate"), ("brain_secrets_relay.py", "_request"),
+                        # Stage 3: the relay credential's name before a handover, the operation id before a
+                        # recovery, the entry's name before a move, and the name again once a call through the
+                        # new home worked (a move off the relay)
+                        ("brain_secrets_relay.py", "_typed_test.test"), ("brain_secrets_relay.py", "handover_start"),
+                        ("brain_secrets_relay.py", "handover_step"), ("brain_secrets_relay.py", "move_step")}),
     # sys.stdin.read: a value piped in (vault_credentials.py put --stdin)
     "stdin-read": frozenset({("vault_credentials.py", "_secret_value")}),
     # os.environ[...] =, del, update, pop, setdefault, clear, os.putenv, os.unsetenv
@@ -404,7 +417,9 @@ DIRECT_CALLERS: dict[str, dict[tuple[str, str], str]] = {
              "the entry name of each journal record, to find a retired grant's",
              ("secret_store/store.py", "SecretStore._open_object"): "the store's one reader of an object",
              ("secret_store/share.py", "accept"): "a login shared with this person, opened with this computer's key",
-             ("team_relay/keygen.py", "open_recovery"): "the relay key's recovery file, with the recovery key"},
+             ("team_relay/keygen.py", "open_recovery"): "the relay key's recovery file, with the recovery key",
+             ("secret_store/handover_record.py", "HandoverRecord._open"): "a sign-in handover record (Stage 3, H1), "
+             "this computer's key only"},
     "hpke-open": {("secret_store/enrol.py", "prove"): "the challenge sealed to this computer",
                   ("team_relay/envelope.py", "open_"): "a relay envelope (the relay's own use of the copied file)",
                   ("secret_store/envelope.py", "open_"): "the object's data key",
@@ -462,7 +477,9 @@ DIRECT_CALLERS: dict[str, dict[tuple[str, str], str]] = {
              "a pending-write record", ("secret_store/replace_ops.py", "_write"): "a hand-over file",
              ("secret_store/store_ops.py", "seal_object"): "a store object",
              ("secret_store/share.py", "share.build"): "a shared login, to the other member's computers",
-             ("team_relay/keygen.py", "seal_recovery"): "the relay key, to the personal recovery key"},
+             ("team_relay/keygen.py", "seal_recovery"): "the relay key, to the personal recovery key",
+             ("secret_store/handover_record.py", "HandoverRecord.write"): "a sign-in handover record (Stage 3, H1), "
+             "to this computer's key only"},
     "hpke-seal": {("secret_store/enrol.py", "answer"): "the challenge", ("secret_store/envelope.py", "seal"): "the data key",
                   ("team_relay/envelope.py", "seal"): "a credential's fields, to the relay's key",
                   ("secret_store/recovery_package.py", "build"): "the package's data key"},
@@ -485,7 +502,15 @@ DIRECT_CALLERS: dict[str, dict[tuple[str, str], str]] = {
                              ("team_relay/join.py", "leave_enrolment"): "made at a team join when it has none",
                              ("team_relay/commands.py", "relay_enrol"): "made when this computer has none"},
     "relay-seal": {("team_relay/commands.py", "relay_put"): "typed fields, sealed before they leave this computer",
-                   ("team_relay/commands.py", "relay_move"): "a sign-in its owner alone held, sealed before it leaves"},
+                   # Stage 3: relay_move is an alias of handover start and seals nothing itself
+                   ("team_relay/commands.py", "_put_operation"): "typed fields of a rotating sign-in, put as an "
+                   "operation with its cid and digest (H4)",
+                   ("team_relay/handover.py", "_seal"): "the handover payload of the latest grant, under the "
+                   "journal's lock, after the source is fenced (H3 step 2)",
+                   ("team_relay/handover.py", "recover"): "the client material only, never the token, when the "
+                   "relay holds no row (H3, R)",
+                   ("secret_store/move.py", "_copy_relay"): "a static credential's values from its source vault, "
+                   "sealed to the relay under the record's cid (V)"},
     "relay-open": {},  # the relay opens envelopes; nothing in the brain does
     "relay-key-make": {("team_relay/commands.py", "main"): "relay-keygen"},
     "relay-railway": {("team_relay/keygen.py", "relay_keygen"): "the new key, once"},
@@ -597,6 +622,17 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "team_relay/keys.py": "this computer's relay signing key, made, stored and loaded",
     "team_relay/revoke.py": "an old refresh token sent once to the revocation endpoint; an old access token to the "
                             "probe",
+    # Stage 3 (design credential-admin-stage-3.md, H and V)
+    "secret_store/handover_record.py": "a handover record: the source's ids and revisions and the envelope sealed "
+                                       "to the relay (its payload holds the refresh token), sealed to this "
+                                       "computer's key and opened by it",
+    "secret_store/move.py": "a static credential's values read from its source home and written to its "
+                            "destination (a vault put, or sealed to the relay); a register or delete request for a "
+                            "member",
+    "team_relay/handover.py": "the handover payload of a rotating sign-in (its refresh token) sealed to the relay; "
+                              "an answered journal record published before the seal",
+    "team_relay/payload.py": "the handover payload built from the sign-in's shared settings, grant and static "
+                             "record: client secret and refresh token; checked by name, digested, never printed",
 }
 NO_CREDENTIAL: dict[str, str] = {  # module -> why none does
     "agent_update.py": "skill versions and file hashes; the tray's self-check and restart through child_process.py, "

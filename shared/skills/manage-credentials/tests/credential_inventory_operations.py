@@ -96,6 +96,24 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
                   "personal stores; tests/test_secret_store_share.py runs it end to end with throwaway stores"),
         "share-accept": (_STORE_WRITE, ("package",), None, "needs a share file from a second member in a team store; "
                          "tests/test_secret_store_share.py runs it end to end with throwaway stores"),
+        # Stage 3 (credential-admin-stage-3.md, H, V, K packet 3E): each talks to the deployed relay (relay 0.8.0
+        # operation rows) or a second home, which no scenario has; tests/test_handover_states.py,
+        # test_handover_crashes.py and test_move.py run their logic against stand-in relays and stores
+        "handover": (_STORE_WRITE + ("relay-seal",), ("package",), None, "needs the deployed relay at 0.8.0 or "
+                     "later: start, resume, recover; the sign-in read and its answered journal record published "
+                     "(seal), the handover record sealed and opened, the payload sealed to the relay (relay-seal); "
+                     "step 7's retire is a store write and may write the package; tests/test_handover_states.py and "
+                     "test_handover_crashes.py run every step and crash boundary with a stand-in relay"),
+        "move": (_POLICY_WRITE + ("relay-seal",), ("window",), None, "needs a second home (the team store, or the "
+                 "deployed relay at 0.8.0 or later): start and resume; values read from the source vault and "
+                 "written to the destination or sealed to the relay, the source retired; a move off the relay "
+                 "types the values afresh in the masked window (a display); tests/test_move.py and "
+                 "test_stage3_move_unit.py run it with stand-in homes"),
+        **{step: (_NONE, _NONE, None, f"a step of handover and move, recorded under them: {why}")
+           for step, why in (("resume", "continue an operation from its record"),
+                             ("start", "a new operation"))},
+        "personal": (_NONE, _NONE, None, "not an operation: a --to and --from choice of move, naming a home; "
+                     "relay and team, the other two, are listed above"),
     },
     # the team credential relay's commands (team_relay/commands.py): every one talks to the deployed relay or
     # pushes brain-team-relay, which no scenario has; the stand-in tests are in tests/test_team_relay.py
@@ -117,11 +135,13 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
                          "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; Railway's API takes the relay's private key; the recovery file is sealed to the "
                          "personal recovery key"),
         "relay-log": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; rows of the use log, never a value"),
-        "relay-move": (("keychain-read", "open", "hpke-open", "relay-seal", "hpke-seal") + _PULL, _NONE, None,
-                       "NETWORK; reads the owner's sign-in under the store's refresh lock, switches this computer's "
-                       "refresher off and seals the fields to the relay, whose first refresh rotates the token"),
+        "relay-move": (("keychain-read", "open", "hpke-open", "seal", "hpke-seal", "relay-seal") + _PULL, ("package",),
+                       None, "NETWORK; Stage 3: an alias of brain_secrets.py handover start (team_relay/handover.py): "
+                       "the sign-in is fenced under the journal's lock, its payload sealed to the relay and put as "
+                       "an operation, advanced only on the relay's record of the rotation; tests/test_team_relay.py "
+                       "and test_handover_states.py run it with a stand-in relay"),
         "relay-put": (("keychain-read", "window", "relay-seal", "hpke-seal") + _PULL, _NONE, None,
-                      "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; typed values sealed to the relay's key before they leave"),
+                      "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; typed values sealed to the relay's key before they leave; a rotating sign-in's refresh token goes as an operation with its cid and digest (H4)"),
         "relay-record": (("keychain-read",) + _PULL, _NONE, None, "needs the deployed relay or a GitHub remote for brain-team-relay; tests/test_team_relay.py drives its logic with the relay replaced by a stand-in; a credential's record, checked at the relay "
                          "and pushed; no value"),
         "relay-revoke": (("keychain-read", "token-endpoint") + _PULL, ("revoke-probe",), None,

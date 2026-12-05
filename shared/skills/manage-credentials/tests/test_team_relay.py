@@ -21,7 +21,10 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey  #
 from secret_store import SecretStoreError, canonical  # noqa: E402
 from secret_store.journal import ProviderNotCalled, ProviderRefused  # noqa: E402
 from secret_store.policy import Policy, create_trust_root, public_entry  # noqa: E402
-from team_relay import client, commands, document, envelope, keygen, keys, revoke  # noqa: E402
+from team_relay import client, commands, document, envelope, keygen, keys, payload, revoke  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from handover_fixtures import CID, CREDENTIAL, ENTRY, OLD, HandoverCase, Side, retire_patch  # noqa: E402
 
 VALUE = "fictional-relay-value-55501-not-a-secret"
 
@@ -328,74 +331,79 @@ class Commands(unittest.TestCase):
         self.assertEqual(admin.rows[0]["state"], "serving")
 
 
-class Move(unittest.TestCase):
-    """relay-move: the local refresher is switched off before the sign-in leaves; the state moves on only
-    when the relay's first refresh rotated the refresh token."""
+class Move(HandoverCase):
+    """relay-move, since Stage 3 an alias of handover start (design credential-admin-stage-3.md, V, H3):
+    this computer's refresher is switched off before the sign-in leaves; the relay is advanced to
+    pending-delete only on its own record of the rotation; only a token the relay never stored is
+    refreshed here again. The store and the relay are stand-ins (tests/handover_fixtures.py)."""
 
     def setUp(self):
-        out = io.StringIO()
+        super().setUp()
+        self.out = io.StringIO()
         stack = contextlib.ExitStack()
-        stack.enter_context(contextlib.redirect_stdout(out))
+        stack.enter_context(contextlib.redirect_stdout(self.out))
+        stack.enter_context(retire_patch(self))
         self.addCleanup(stack.close)
-        self.out = out
+        self.order, set_disabled = [], self.journal.set_disabled
 
-    def run_move(self, put_answer, held=None):
-        order = []
-        relay_key = X25519PrivateKey.generate()
-        admin = FakeAdmin([] if held is None else [held])
-        admin.admin_put = put_answer
+        def fence(key):
+            self.order.append("disabled")
+            set_disabled(key)
+        self.journal.set_disabled = fence
 
-        def answer(action, args=None):
-            order.append(action)
-            if action == "put":
-                order.append(("sealed", envelope.open_(relay_key, "highlevel", 1, args["envelope"])))
-                return put_answer
-            if action == "advance":
-                return {"state": args["to"]}
-            return FakeAdmin.admin(admin, action, args)
-        admin.admin = answer
-        view = mock.Mock(records={"highlevel": {"provider": "highlevel"}}, relay_public=relay_key.public_key())
-        signin = mock.Mock(mine=True, journal_key="ghl#oauth_token_json @ repo/grant")
-        store = mock.Mock(config={"checkpoint_dir": "unused"})
-        store.open.return_value = store
-        store.get_record.return_value = {"client_id": "app55501-x"}
-        journal = mock.Mock()
-        journal.read.return_value = None
-        journal.lock.return_value = contextlib.nullcontext()
-        journal.set_disabled.side_effect = lambda key: order.append("disabled")
-        with mock.patch.object(client, "for_this_computer", return_value=(admin, (None, view, None))),                 mock.patch("secret_store.store.SecretStore", return_value=store),                 mock.patch("secret_store.oauth_ops.find", return_value=signin),                 mock.patch("secret_store.oauth_ops.read_shared", return_value={"company_id": "Comp55501"}),                 mock.patch("secret_store.oauth_ops.read_grant",
-                           return_value={"refresh_token": VALUE, "client_secret": "hl-secret-55501"}),                 mock.patch("secret_store.journal.Journal", return_value=journal):
-            code = commands.relay_move("highlevel", "ghl-agency-oauth", "oauth_token_json",
-                                       confirm=lambda _p: "highlevel")
-        return code, order
+    def run_move(self, mode="passed", provider="highlevel"):
+        self.relay.mode = mode
+        admin = self.relay.admin
+
+        def logged(action, args=None):
+            self.order.append(action)
+            return admin(action, args)
+        self.relay.admin = logged
+        with mock.patch("team_relay.handover.Journal", lambda folder, key: self.journal):
+            return commands.relay_move(CREDENTIAL, ENTRY, "oauth_token_json", confirm=lambda _p: CREDENTIAL,
+                                       side=Side(self, provider=provider))
 
     def test_rotated_moves_on_and_then_the_refresher_is_off(self):
-        code, order = self.run_move({"test": "passed", "state": "pending-revoke", "rotated": True})
+        code = self.run_move()
         self.assertEqual(code, 0)
-        self.assertLess(order.index("put"), order.index("disabled"))
-        sealed = next(item[1] for item in order if isinstance(item, tuple))
-        self.assertEqual((sealed["refresh_token"], sealed["company_id"]), (VALUE, "Comp55501"))
-        self.assertIn("advance", order)
-        self.assertNotIn(VALUE, self.out.getvalue())
+        self.assertLess(self.order.index("disabled"), self.order.index("put"))  # fenced before it leaves
+        (put,) = self.puts()
+        self.assertEqual((put["cid"], len(put["digest"])), (CID, 64))
+        sealed = envelope.open_(self.relay.key, CREDENTIAL, 1, put["envelope"], CID)
+        self.assertEqual((sealed["refresh_token"], sealed["company_id"]), (OLD, "fictional-company-3"))
+        advances = [a for action, a in self.relay.calls if action == "advance"]
+        self.assertEqual([(a["to"], a.get("operation")) for a in advances],
+                         [("pending-delete", put["operation"]), ("serving", None)])
+        self.assertTrue(self.journal.disabled(self.key))
+        self.assertNotIn(OLD, self.out.getvalue())
 
-    def test_not_rotated_stops_and_the_store_keeps_refreshing(self):
-        code, order = self.run_move({"test": "failed", "state": None, "rotated": False})
+    def test_not_stored_unfences_and_the_store_keeps_refreshing(self):
+        code = self.run_move("refused")
         self.assertEqual(code, 1)
-        self.assertNotIn("advance", order)
-        self.assertNotIn("disabled", order)
+        self.assertNotIn("advance", self.order)
+        self.assertFalse(self.journal.disabled(self.key))
 
-    def test_rotated_but_failed_or_uncertain_switches_the_refresher_off(self):
-        for answer in ({"test": "failed", "state": "pending-test", "rotated": True},
-                       {"test": "failed", "state": "pending-test", "rotated": False, "uncertain": True}):
-            code, order = self.run_move(answer)
-            self.assertEqual(code, 1)
-            self.assertIn("disabled", order)
-            self.assertNotIn("advance", order)
+    def test_without_a_rotation_or_uncertain_the_refresher_stays_off_and_nothing_advances(self):
+        for mode in ("passed-unrotated", "uncertain", "failed-deleted"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.assertEqual(self.run_move(mode), 1)
+                self.assertIn("disabled", self.order)
+                self.assertNotIn("advance", self.order)
+                self.assertTrue(self.journal.disabled(self.key))
 
     def test_a_credential_the_relay_already_holds_is_never_moved_again(self):
-        with self.assertRaises(SecretStoreError):
-            self.run_move({}, held={"name": "highlevel", "revision": 3, "state": "serving"})
+        self.relay.rows[CREDENTIAL] = {"name": CREDENTIAL, "cid": CID, "incarnation": 1, "revision": 3,
+                                       "state": "serving"}
+        with self.assertRaisesRegex(SecretStoreError, "already holds"):
+            self.run_move()
+        self.assertNotIn("disabled", self.order)
 
+    def test_a_provider_that_keeps_its_refresh_token_is_refused_before_anything(self):
+        with self.assertRaises(SecretStoreError) as caught:
+            self.run_move(provider="google-ads")
+        self.assertEqual(str(caught.exception), payload.KEEPS_TOKEN)
+        self.assertEqual(self.order, [])
 
 class FakeTime:
     def __init__(self):

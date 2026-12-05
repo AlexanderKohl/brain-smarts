@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 0.9.0
+  version: 1.0.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-05T09:00:00+10:00
+  updated: 2026-12-05T12:30:00+10:00
 ---
 
 # Credential Management
@@ -694,11 +694,10 @@ is the owner's `team-credential-relay.md`; the brain's side is `scripts/team_rel
   itself. The relay tests it, then `relay-revoke` revokes the old grant at the provider and shows it
   dead, the store's copy is deleted with `delete --entry E --field F`, and `relay-serve` starts serving.
   Until then connectors keep using the store's copy; after it, `gads.py connect` and the like refuse.
-- Moving a rotating sign-in from a personal store into the relay (`relay-move`) is switched off from
-  0.8.0: the command refuses with "comes with Stage 3". It sent the refresh token to the relay before
-  this computer had recorded that it stops refreshing, so a crash between the two steps could leave two
-  refreshers. The safe handover comes with Stage 3 of the credential admin page. Until then, enter the
-  credential fresh at the relay with `relay-put` or `relay-connect`.
+- Moving a rotating sign-in from a personal store into the relay is the handover (from 1.0.0,
+  `handover start`; `relay-move` is another name for it). It stops the old refresher before anything is
+  sent, so a crash between the steps never leaves two refreshers: see *Moving credentials and handing a
+  sign-in over*.
 - Joining is one command for a new member: `setup_store.py --join` (from the invitation message), once
   the computer is enrolled and admitted, also accepts the read-only invitation to `brain-team-relay`,
   clones it, makes the relay key and leaves its enrolment in the team repository; the administrator's
@@ -802,6 +801,84 @@ later; the relay must be updated first. In plain words:
   same name, a person ticked on one credential becomes a direct share, and sign-in grants and
   refreshers stay as they were.
 
+## Moving credentials and handing a sign-in over
+
+From 1.0.0 a credential can move between your own vault, the team vault and the relay, and a
+sign-in that rotates can be handed over to the relay. **This needs relay 0.8.0 or later.** Update the
+relay first: on an older relay, or while the relay reports `migration-incomplete`, every move to or from
+the relay and every handover is switched off, and the page and the commands say why. Moves between your
+vault and the team vault do not touch the relay.
+
+**The rule of every move: copy, check, switch, retire.** The old copy is never removed before the new
+home has been tested. If the computer or the page stops half way, nothing is lost: the move stays open
+and shows where it stopped, and you carry on from that step (`move resume`). A move counts as finished
+only when the old copy is gone from GitHub too, not just on your computer.
+
+**Moving one credential (`move start`, `move resume`).** In plain words:
+
+- **Your vault to the team vault.** The team copy is made from yours and checked; an administrator
+  approves it (a request, unless you are one); only then is yours removed.
+- **Your vault or the team vault to the relay.** The value is sealed on this computer and sent to the
+  relay, which tests it. Once it is serving, the old copy is removed. A team copy is removed by an
+  administrator.
+- **The relay to a vault.** The relay never gives a value back. You type or sign in again in the new
+  home, the page tests it there, and then the relay's copy is deleted. A sign-in the whole team shares
+  cannot leave the relay.
+- **The team vault to your own vault.** This is a relocation, not privacy: others may already hold the
+  old value. The page says so and offers to change it at the provider before it shows the credential as
+  yours alone.
+
+```powershell
+cd <brain-root>   # the folder holding CONTRACT.md (brain_root in /memory/OWNER.md)
+python shared/skills/manage-credentials/scripts/brain_secrets.py move start --name NAME --to personal|team|relay [--from HOME] [--credential RELAY-RECORD] [--private] [--group G] [--secret FIELD ...]
+python shared/skills/manage-credentials/scripts/brain_secrets.py move resume --operation ID
+```
+
+**Handing a sign-in over (`handover start`, `resume`, `recover`).** A sign-in that rotates (HighLevel
+today) is moved to the relay so that the relay is its one and only refresher. At every moment at most one
+side may refresh it:
+
+1. `handover start --credential C --entry E` is used first. It stops this computer refreshing, packs the
+   latest token, sends it to the relay, lets the relay test it, and only then switches the relay on and
+   removes the old copy. `relay-move` is now the same command under the old name.
+2. `handover resume --operation ID` is used when the page or the computer stopped in the middle: it
+   carries on from the step recorded, and never sends the token again once the relay has it.
+3. `handover recover --operation ID` is used only when the relay says the token may be lost (an answer
+   that was never confirmed, or a test that failed after the provider rotated). The old computer stays
+   stopped. The client details are sent again and you sign in once more with `relay-connect`; nothing is
+   handed back.
+
+The only time the old computer is started again by itself is when the relay shows the token was never
+stored. Anything else needs an administrator's typed step. While a handover is half done the health
+screen shows the sign-in as stopped on this computer, on purpose.
+
+**Google Ads and Google Workspace sign-ins are not moved.** Their provider keeps the same refresh token
+for ever, so a move would leave two live copies. The page and the command refuse and say: "This provider
+keeps its refresh token, so a move would leave two live copies. Sign in again at the relay, test it, then
+sign out here." Sign in again at the new home with `relay-connect` (a Workspace person signs in for their
+own account), test it, and then sign out of the old one.
+
+**Private credentials on the relay.** You may keep a credential private and still have the relay hold it
+(`move start --to relay --private`, or the choice in step 2 of Add on the page). The trade-off, shown beside
+the choice: the relay's operator can read it, and it refreshes centrally, so every one of your computers
+can use it without holding it; in your personal vault only your computers ever hold it, and that stays
+the default. A private credential:
+
+- can be used only by your own computers, and by no one else, administrators included. Administrators see
+  its name and health and may delete it, but never use it or read its value;
+- has no sharing, co-managers or templates, now or later, and cannot be handed to another owner; to share
+  it, create a new credential and delete the private one;
+- cannot lose its owner: removing you from the team is refused until each private credential of yours is
+  deleted;
+- is cut off when you are suspended as a person (`relay-disable --person`, or the suspend on the page):
+  your computers are refused and nobody else gains a way to use it.
+
+**The page's Move screen.** The Move screen lists this computer's open moves and handovers, each with its
+stage and only the button for the next step. Choose a credential, then where it should go; the page shows
+what will happen, the privacy note where it applies, the refusal text for a provider that keeps its token,
+and the private choice. It reads the relay's state again before each step, so a change made by someone
+else is shown, not overwritten. Every button runs the command above with the same checks.
+
 ## The credential admin page
 
 From 0.8.0 one local web page lets a person look after the team's credentials without an AI beside
@@ -823,7 +900,8 @@ credential across the personal store, the team groups and the relay, with its ki
 who may use it, who refreshes it and its health (`serving`, `ended`, `uncertain`, `disabled on this
 computer` or `unknown`); people, with their templates, computers and per-person sign-ins; from 0.9.0 the
 Templates, Requests and Migration screens; this computer's store health; and a help screen. The Groups
-screen remains only until the team has switched. The time of the last refresh is shown as unknown for now.
+screen remains only until the team has switched. From 1.0.0 there is also the Move screen, and a
+relay credential's last refresh time comes from the relay (relay 0.8.0), shown as unknown only where it gives none.
 No secret value ever reaches the page, the address bar or a log: values are typed only into the masked
 window that opens on this computer.
 
@@ -846,11 +924,12 @@ and computers.
 command to copy:
 
 - `relay-revoke`, which revokes the old sign-in at Google before the relay hears of it, so no "only if it
-  is still the one I saw" check can guard it; it comes with Stage 3. From 0.9.0 `relay-delete`,
+  is still the one I saw" check can guard it. From 0.9.0 `relay-delete`,
   `relay-serve` and `relay-revoke-grant` are on the page: each carries the credential's id, its
   incarnation and revision (and for a delete the complete list of sign-ins the page showed), and the
   relay refuses before it contacts the provider when any of it has changed.
-- `relay-move`, which is switched off everywhere until Stage 3 (see *The team credential relay*).
+- `relay-move`, which is now `handover start`: the Move screen runs it (see *Moving credentials and
+  handing a sign-in over*).
 - Commands not listed above, such as `restore`, the relay's set-up commands (`relay-init`,
   `relay-keygen`, `relay-enrol`) and the setup and migration scripts: they are run rarely, or once per
   computer, and stay in the terminal.
@@ -890,13 +969,13 @@ This authenticates with the current passphrase, then re-encrypts the vault with 
 
 ## Version
 
-The skill's version is `metadata.version` above, and nowhere else (`SMART-RULE-0026`); it stays below
-1.0.0 until the owner declares the skill released. `python scripts/skill_version.py` prints it, and
+The skill's version is `metadata.version` above, and nowhere else (`SMART-RULE-0026`); it was
+raised to 1.0.0, the first released version, with the moves and the sign-in handover. `python scripts/skill_version.py` prints it, and
 `--verbose` adds the commit, the branch and whether the checkout has changes; `brain_secrets.py
 --version` and `setup_store.py --version` print the same, and `setup_store.py` names it first, so a
 person reports which version they ran. Every change to a file of the skill raises the version in the
 same commit (a fix the last number, a new command or behaviour the middle one, a change people must
-act on the middle one too while below 1.0.0, named as breaking in the commit), then `python
+act on the middle one, named as breaking in the commit), then `python
 scripts/skill_version.py --record` writes the version and the files' fingerprint into
 `VERSION-LEDGER.json`; `tests/test_skill_version.py` fails while the two disagree.
 

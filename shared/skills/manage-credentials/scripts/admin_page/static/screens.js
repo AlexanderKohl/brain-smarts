@@ -1,4 +1,4 @@
-// The credential admin page's screens from Credentials to Help, moved unchanged out of page.js so
+// The credential admin page's screens from Credentials to Help (the Move screen is moves.js), moved out of page.js so
 // that each file stays under the size limit. page.js, loaded after this file, calls AdminPageScreens
 // once with the helpers and the state these screens use, takes back the renderers it dispatches to and
 // removes the name again. Text is always set with textContent, never as HTML.
@@ -85,7 +85,7 @@ window.AdminPageScreens = function (core) {
         action("relay-disable-credential", {credential: c.name}, "Switch off at the relay", {danger: true}), action("relay-enable-credential", {credential: c.name}, "Switch on at the relay"),
         action("relay-account", {credential: c.name}, "Set a person's account"), action("relay-account-remove", {credential: c.name, remove: true}, "Remove a person's account"));
       if (c.kind === "per-person-signin") acts.push(action("relay-signin", {credential: c.name}, "Connect my own account"), action("relay-signout", {credential: c.name}, "Disconnect my own account"));
-      for (const item of S.data.not_offered) if (item.command !== "relay-move" || c.kind !== "static") notOffered.push(h("div", {}, h("strong", {}, item.command), " ", h("span", {class: "muted small"}, item.why + ". Comes with " + item.comes_with + "."), commandLine(item.command_line)));
+      for (const item of S.data.not_offered) if (item.command !== "relay-move") notOffered.push(h("div", {}, h("strong", {}, item.command), " ", h("span", {class: "muted small"}, item.why + ". Comes with " + item.comes_with + "."), commandLine(item.command_line)));
     }
     const relay = c.relay ? h("div", {class: "grid2"}, Object.entries(c.relay).filter(([k]) => k !== "condition").map(([k, v]) => [h("div", {class: "k"}, k), h("div", {}, String(v))])) : null;
     fill(section,
@@ -105,7 +105,8 @@ window.AdminPageScreens = function (core) {
       h("h2", {}, "Actions"),
       h("div", {class: "actions"}, acts.filter(Boolean).length ? acts.filter(Boolean) : h("p", {class: "muted"}, "Nothing this computer's identity may run here.")),
       notOffered.length ? [h("h2", {}, "On the command line only"), notOffered] : null,
-      later(S.explain.later.move + " " + S.explain.later.roles));
+      h("h2", {}, "Move"), h("p", {class: "muted"}, S.explain.later.move),  // Stage 3: the Move screen, this credential chosen
+      h("div", {class: "actions"}, h("button", {class: "act", type: "button", onclick: () => { S.move = {key: c.home + "/" + (c.group || "") + "/" + c.name, target: "", field: ""}; show("moves"); }}, "Move to another home")));
   }
 
   // Sharing of one credential (R1, R5): an administrator's change is applied at once; an owner's or
@@ -178,7 +179,7 @@ window.AdminPageScreens = function (core) {
   // ------------------------------------------------------------ Add a credential (guided)
 
   function renderAdd() {
-    const w = S.wizard || (S.wizard = {step: 1, kind: null, home: null, group: "", name: "", fields: "", record: "", groups: [], people: [], templates: []});
+    const w = S.wizard || (S.wizard = {step: 1, kind: null, home: null, private: false, group: "", name: "", fields: "", record: "", groups: [], people: [], templates: []});
     if (schema2()) w.group = "team";  // under schema 2 the label only selects the team store
     const section = $("screen-add");
     const steps = h("div", {class: "steps"}, ["1 Kind", "2 Home", "3 Name and fields", "4 Who may use it"].map((t, i) => h("span", {class: w.step === i + 1 ? "on" : ""}, t)));
@@ -201,8 +202,9 @@ window.AdminPageScreens = function (core) {
           const why = !kind.homes.includes(x.id) ? kind.greyed : x.id === "relay" && !isAdmin() ? "Only an administrator adds to the relay." :
             x.id === "relay" && !relayUsable() ? "The relay is not reachable now." : x.id === "team" && !groups.length ? (schema2() ? "This computer is not enrolled in the team store." : "You are in no team group.") : null;
           return homeCard(x, {class: can ? " pick" + (w.home === x.id ? " chosen" : "") : " greyed",
-            onclick: can ? () => { w.home = x.id; renderAdd(); } : null, extra: why ? h("p", {class: "small warn"}, why) : null});
+            onclick: can ? () => { w.home = x.id; w.private = false; renderAdd(); } : null, extra: why ? h("p", {class: "small warn"}, why) : null});
         })));
+      if (w.kind !== "per-person-signin") body.push(...privateChoice(w, kind));
       if (w.home === "team" && !schema2()) body.push(h("label", {}, "Group: ", groupSelect));
       body.push(nav(true, () => { if (w.home && (w.home !== "team" || w.group)) { w.step = 3; renderAdd(); } }));
     } else if (w.step === 3) {
@@ -217,7 +219,8 @@ window.AdminPageScreens = function (core) {
       body.push(nav(true, () => { w.name = name.value.trim(); w.fields = fields.value.trim(); w.record = record.value; if (w.name) { w.step = 4; renderAdd(); } }));
     } else {
       if (w.home === "personal") body.push(h("p", {}, "Only you, on your own computers."));
-      if (schema2() && w.home !== "personal") body.push(...whoMayUse(w));
+      if (w.private) body.push(h("p", {}, S.explain.stage3.private_rules));
+      else if (schema2() && w.home !== "personal") body.push(...whoMayUse(w));
       else if (w.home === "team") body.push(h("p", {}, "The members of group " + w.group + " (and the administrators, who can read every team-vault entry)."));
       if (w.home === "relay" && !schema2()) {
         body.push(h("p", {}, "Tick the groups whose people get calls with it:"));
@@ -294,8 +297,40 @@ window.AdminPageScreens = function (core) {
     return out;
   }
 
+  // Add step 2 (P): only for you, in the personal vault (the default) or as a private credential at the
+  // relay, with the trade-off beside the choice. A private record is made by an administrator here.
+  function privateChoice(w, kind) {
+    const st = inv().stage3 || {};
+    const can = isAdmin() && relayUsable() && !st.gate && schema2();
+    const why = !isAdmin() ? "Only an administrator adds to the relay." : !relayUsable() ? "The relay is not reachable now."
+      : st.gate ? S.explain.codes[st.gate] || st.gate : !schema2() ? "A private credential needs the team on templates (Migration screen)." : null;
+    const vault = kind.homes.includes("personal");
+    return [h("h3", {}, "Only for you?"), h("div", {class: "cards"},
+      homeCard({icon: "1", title: "Personal vault (the default)", line: S.explain.stage3.private_vault}, {class: vault ? " pick" + (w.home === "personal" ? " chosen" : "") : " greyed",
+        onclick: vault ? () => { w.home = "personal"; w.private = false; renderAdd(); } : null, extra: vault ? null : h("p", {class: "small warn"}, kind.greyed)}),
+      homeCard({icon: "R", title: "Private at the relay", line: S.explain.stage3.private_relay, means: S.explain.stage3.private_rules}, {class: can ? " pick" + (w.private ? " chosen" : "") : " greyed",
+        onclick: can ? () => { w.home = "relay"; w.private = true; renderAdd(); } : null, extra: why ? h("p", {class: "small warn"}, why) : null}))];
+  }
+
+  // The pasted record of a private credential (P): private and owned by this person, nothing shared, for ever.
+  function privateRecord(text) {
+    try {
+      const record = JSON.parse(text);
+      if (!record || typeof record !== "object" || Array.isArray(record)) return text;
+      for (const k of ["co_managers", "people", "templates", "suspended"]) record[k] = [];
+      delete record.per_person;
+      return JSON.stringify({...record, private: true, owner: identity().person});
+    } catch (error) { return text; }
+  }
+
   function addPlan(w) {
     const names = w.fields.split(/[\s,]+/).filter(Boolean);
+    if (w.private) {
+      const steps = [{label: "relay-record (private, owned by you)", form: "relay-record", fields: {credential: w.name, record: privateRecord(w.record)}}];
+      if (w.kind === "static" && names.length) steps.push({label: "relay-put (masked window)", form: "relay-put", fields: {credential: w.name, secret: names}});
+      if (w.kind === "shared-signin") steps.push({label: "relay-connect (the relay's own sign-in)", form: "relay-connect", fields: {credential: w.name}});
+      return steps;
+    }
     if (schema2() && w.home === "team" && !isAdmin()) {
       return w.kind === "static" && names.length ? [{label: "a register request (masked window)", act: {id: "register-request", fields: {name: w.name, fields: names}}}] : [];
     }
@@ -589,7 +624,7 @@ window.AdminPageScreens = function (core) {
       h("div", {class: "cards"}, S.explain.stages.map((s) => h("div", {class: "card"}, h("div", {class: "title"}, s.stage), h("p", {}, s.text)))),
       h("h2", {}, "Not offered on the page"),
       h("p", {class: "muted"}, "These run only on the command line. Copy the line into PowerShell; replace the capitals."),
-      S.data.not_offered.map((item) => h("div", {class: "card"}, h("strong", {}, item.command), h("p", {}, item.why + ". Comes with " + item.comes_with + "."), commandLine(item.command_line))),
+      S.data.not_offered.filter((item) => item.command !== "relay-move").map((item) => h("div", {class: "card"}, h("strong", {}, item.command), h("p", {}, item.why + ". Comes with " + item.comes_with + "."), commandLine(item.command_line))),
       h("h2", {}, "Command line only"),
       S.data.command_line_only.map((item) => h("div", {class: "card"}, h("strong", {}, item.command), h("p", {}, item.why + "."), commandLine(item.command_line))),
       h("h2", {}, "Every action on this page as a command"),

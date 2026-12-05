@@ -20,6 +20,10 @@ reaches the browser through this module.
 Stage 2 (design credential-admin-stage-2.md, packet 2D) adds STAGE2: the page's own results and
 refusals of its in-process actions (templates, sharing, requests, the migration and the conditional
 relay mutations), and RELAY: the fixed codes the relay refuses those mutations with.
+
+Stage 3 (design credential-admin-stage-3.md, packet 3D) adds STAGE3, the relay 0.8.0 refusals, and
+  codes.MOVE_STAGES, codes.HANDOVER_STATES   the stages a move and a handover report
+  codes.stage(value, kind) -> str           value when it is a stage of kind, else "unregistered"
 """
 
 from __future__ import annotations
@@ -108,13 +112,54 @@ STAGE2 = frozenset({
     "Stopped", "MovedOn", "HalfPublished",  # migrate_templates' own exceptions, by class name
 })
 
-# The relay's fixed refusals of the conditional mutations and the Stage 2 gate (relay 0.7.0).
+# The relay's fixed refusals of the conditional mutations and the Stage 2 gate (relay 0.7.0), and of the
+# handover's operation rows and the rotation-gated advance (relay 0.8.0, Stage 3 H4).
 RELAY = frozenset({
     "condition-changed", "cid-mismatch", "not-manager", "not-admin", "unknown-credential",
     "migration-incomplete", "policy-invalid", "credential-not-serving", "disabled",
+    "credential-held", "handover-operation-required", "not-rotated", "not-rotating", "operation-conflict",
 })
 
-REGISTRY = frozenset(LIFECYCLE | REQUEST | LOAD | EVENT_KINDS | EXCEPTIONS | COMMIT_REFUSALS | STAGE2 | RELAY)
+# Stage 3 (design credential-admin-stage-3.md, packet 3D): the results and refusals of moves and the
+# sign-in handover. "not-rotating" (RELAY) is also the page's own refusal of a provider that keeps its
+# refresh token, before anything is fenced: the same meaning, so the same code.
+STAGE3 = frozenset({
+    "progressed",             # a move's or a handover's step ran; its stage follows (MOVE_STAGES, HANDOVER_STATES)
+    "stage3-relay-old",       # the relay is older than 0.8.0: every move to or from it and every handover is off
+    "no-operation",           # no open move or handover with that operation id on this computer
+    "no-handover",            # the relay has no handover for this provider (only HighLevel is handed over)
+    "no-cid",                 # the relay record has no credential id (schema 1): migrate first
+    "source-changed",         # a move to the relay whose source changed after the copy: drop it, start again
+})
+
+# A person-wide suspension or its clearing (brain_secrets_relay.suspend_person): each part done, in the
+# order written, and the refusal when a part failed after others were done.
+SUSPENSION = frozenset({
+    "suspension-incomplete",  # a part failed; the parts done before it follow
+    "switch-off",             # the relay's person switch turned off (the owner of private credentials)
+    "switch-on",              # the person switch turned on again on clearing a person-wide suspension
+    "switch-left-off",        # the switch is off, but no marker says a suspension did it: left off
+    "suspension-marked",      # the team policy marks the person as suspended person-wide (written first)
+    "suspension-unmarked",    # the marker removed (the last part of clearing)
+    "relay-records-changed",  # the shared relay records changed (one relay.json version)
+    "team-vault-changed",     # the team vault changed
+})
+
+REGISTRY = frozenset(LIFECYCLE | REQUEST | LOAD | EVENT_KINDS | EXCEPTIONS | COMMIT_REFUSALS | STAGE2 | RELAY
+                     | STAGE3 | SUSPENSION)
+
+# The stages a move and a handover report with "progressed" (secret_store/move.py STAGES and ENDS;
+# secret_store/handover_record.py STATES, and "finished" once handover.py removes the record). They are
+# states, as a relay row's state is, not codes; the page shows each with its own text.
+MOVE_STAGES = ("copied", "verified", "switched", "retire-committed", "retire-on-GitHub", "finished", "dropped")
+HANDOVER_STATES = ("fenced", "sealed", "sent", "tested", "activated", "retire-committed", "retired", "abandoned",
+                   "recovery", "finished")
+
+
+def stage(value: Any, kind: str) -> str:
+    """value when it is a stage of kind ("move" or "handover"), else "unregistered" (the value is dropped)."""
+    known = MOVE_STAGES if kind == "move" else HANDOVER_STATES if kind == "handover" else ()
+    return value if type(value) is str and value in known else UNREGISTERED
 
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_-]{0,127}"
 _STORE_NAME = r"[A-Za-z0-9_-]{1,128}"  # every name the store takes (secret_store/policy.py NAME): may start with "-"

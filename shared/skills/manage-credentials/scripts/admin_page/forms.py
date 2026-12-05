@@ -34,6 +34,10 @@ have no command line of today's script; the store's and the relay's own checks s
 "who" of an action: "administrator", "member" (any enrolled person; the store decides, so a manager's
 change becomes a request) or "own" (this computer's person).
 
+Stage 3 (design credential-admin-stage-3.md, packet 3D): move-start, move-resume, move-drop,
+handover-start, handover-resume and handover-recover (forms.STAGE3_ACTIONS) are ACTIONS too, applied by
+operations.Moves; a move off the relay is a job, its values typed afresh into the masked window.
+
 Who may run a form follows today's enforcement (1.6): "own" (this person's own computers),
 "member" (a team member computer), "group-member" (a member of the form's --group, or an
 administrator) and "administrator". The page shows a form only where its row allows; the command's
@@ -67,6 +71,9 @@ RULES: dict[str, str] = {
     "hash": r"[0-9a-f]{64}",                             # policy.object_hash
     "home": r"team|relay",
     "grant": NAME + r":[1-9][0-9]{0,17}:[1-9][0-9]{0,17}",  # PERSON:INCARNATION:REVISION of one grant
+    "move-kind": r"to-team|to-personal|to-relay",        # secret_store/move.py KINDS
+    "source": r"personal|team|relay",                    # a move's source home
+    "vault": r"personal|team",                           # the vault a handed-over sign-in lives in
 }
 NUMBER_LIMIT = 10 ** 18
 RECORD_LIMIT = 64 * 1024
@@ -411,7 +418,25 @@ def _actions() -> list[Action]:
         Action("relay-serve", "Serve at the relay", member, CONDITION),
         Action("relay-delete", "Delete at the relay", member, CONDITION + (_a("grants", "grant", required=False, many=True),)),
         Action("relay-revoke-grant", "Revoke a person's own sign-in", admin, CONDITION + (WHO_,)),
+        # Stage 3 (design credential-admin-stage-3.md V, V1, H, P; packet 3D): moves and the sign-in
+        # handover, each step through secret_store/move.py or team_relay/handover.py, whose own checks
+        # and the relay's stay the last word. A move off the relay types the values afresh in the
+        # masked window of a job (server.MOVE); "fields" are their names.
+        Action("move-start", "Move a credential to another home", member,
+               (_a("kind", "move-kind"), _a("name"), _a("source", "source"), _a("group", required=False),
+                _a("credential", required=False), _a("private", "flag", required=False),
+                _a("fields", many=True, required=False))),
+        Action("move-resume", "Take a move's next step", member, (_a("operation", "id"),)),
+        Action("move-drop", "Drop a move that never verified", member, (_a("operation", "id"),)),
+        Action("handover-start", "Hand a sign-in over to the relay", admin,
+               (_a("credential"), _a("entry"), _a("field"), _a("home", "vault"), _a("group", required=False))),
+        Action("handover-resume", "Take a handover's next step", admin, (_a("operation", "id"),)),
+        Action("handover-recover", "Recover a handover: restage, then sign in at the relay", admin,
+               (_a("operation", "id"),)),
     ]
+
+
+STAGE3_ACTIONS = ("move-start", "move-resume", "move-drop", "handover-start", "handover-resume", "handover-recover")
 
 
 ACTIONS: dict[str, Action] = {a.id: a for a in _actions()}

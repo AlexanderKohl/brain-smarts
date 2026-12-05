@@ -70,6 +70,11 @@ def readers_v2(policy_doc: dict, access: Any) -> set[str]:
     """The people who read a non-grant team object or call a relay record under schema 2: every
     source, every administrator, minus the suspended; only people the policy enrols."""
     enrolled = set(policy_doc["people"])
+    if _field(access, "private") is True:
+        # Stage 3 (P): a private credential's callers are its owner's current computers and no one else,
+        # administrators included; its sharing lists are empty, and a suspended owner calls nothing.
+        owner = _field(access, "owner")
+        return ({owner} - set(_field(access, "suspended") or ())) & enrolled if isinstance(owner, str) else set()
     everyone = sources(policy_doc, access) | set(policy_doc["administrators"])
     return (everyone - set(_field(access, "suspended") or ())) & enrolled
 

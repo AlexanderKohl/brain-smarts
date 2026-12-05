@@ -15,13 +15,16 @@ SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from admin_page import forms  # noqa: E402
+from admin_page import operations as page_operations  # noqa: E402
 from admin_page import server  # noqa: E402
 from secret_store import access, delete_ops, enrol, handover, invite, migrate_templates, replace_ops, store_ops  # noqa: E402
+from secret_store import move  # noqa: E402
 from secret_store import request as requests  # noqa: E402
 from secret_store import team as team_ops  # noqa: E402
 from secret_store.policy import Policy  # noqa: E402
 from team_relay import client as relay_client  # noqa: E402
 from team_relay import commands as relay_commands  # noqa: E402
+from team_relay import handover as relay_handover  # noqa: E402
 from team_relay import page as relay_page  # noqa: E402
 
 # Row of 1.6 -> (forms and the `who` each must carry, [(enforcing function, tokens its source holds)]).
@@ -105,6 +108,19 @@ ACTION_ROWS = {
     "relay-revoke-grant: administrators (person scope)": (
         {"relay-revoke-grant": "administrator"},
         [(server.Operations.run, ('"revoke-grant"',))]),
+    # Stage 3 (credential-admin-stage-3.md, V, V1, H, P; packet 3D): the page offers each step, and
+    # secret_store/move.py, team_relay/handover.py, the stores and the relay decide. A member's copy into
+    # the team vault is a register request and their retire a delete request; a private move is the
+    # owner's own; only an administrator hands a sign-in over, and never a provider that keeps its token
+    "moves: start, resume, drop: any member; a member's team copy and retire are requests (V)": (
+        {a: "member" for a in ("move-start", "move-resume", "move-drop")},
+        [(page_operations.Moves.run, ("move.to_relay", "move.resume", "move.drop")),
+         (move._copy, ("delete_ops._is_admin(dest)", '"register"')),
+         (move.to_relay, ("not yours", "comes from the personal vault"))]),
+    "handover: start, resume, recover: administrators; a provider that keeps its token refused (V, H)": (
+        {a: "administrator" for a in ("handover-start", "handover-resume", "handover-recover")},
+        [(page_operations.Moves.hooks, ('"not-rotating"', '"no-handover"')),
+         (relay_handover.run, ("check_provider", "refuse_other"))]),
 }
 
 
@@ -129,7 +145,7 @@ class Matrix(unittest.TestCase):
                     for token in tokens:
                         self.assertIn(token, source, f"{row}: {function.__qualname__} lacks {token!r}")
 
-    def test_every_stage_2_action_is_in_a_row(self):
+    def test_every_stage_2_and_stage_3_action_is_in_a_row(self):
         covered = {action_id for who, _ in ACTION_ROWS.values() for action_id in who}
         self.assertEqual(sorted(set(forms.ACTIONS) ^ covered), [])
 

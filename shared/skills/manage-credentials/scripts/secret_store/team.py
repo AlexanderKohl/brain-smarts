@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import child_process  # the scripts folder is on sys.path wherever secret_store is importable
 
-from . import keys, recovery
+from . import accept_rules, keys, recovery
 from .errors import SecretStoreError
 from .policy import ACCESS_FIELDS, INDEX_PREFIX, NAME, SCHEMA_2, create_trust_root, public_entry
 from .store import SecretStore, _default_words_window
@@ -234,9 +234,12 @@ def entry_names(store: SecretStore) -> dict[str, str]:
     return names
 
 
-def remove(store: SecretStore, login: str, computer: str | None = None) -> list[str]:
+def remove(store: SecretStore, login: str, computer: str | None = None, relay_doc: dict | None = None) -> list[str]:
     """Remove a person (computer None) or one computer: one commit re-keying everything they could
-    read. Returns the entry names whose provider secrets must be changed."""
+    read. Returns the entry names whose provider secrets must be changed. relay_doc is the relay
+    document (relay.json) where the team has one: removing the owner of a private credential still in
+    it is refused until that credential is retired (design credential-admin-stage-3.md, P); the owner
+    is never reassigned."""
     policy = _ready(store).policy
     _require_admin(store)
     gone = {enc for (person, comp), (enc, _s) in policy.computers.items()
@@ -261,6 +264,8 @@ def remove(store: SecretStore, login: str, computer: str | None = None) -> list[
             for template in doc.get("templates", {}).values():
                 if login in template["people"]:
                     template["people"].remove(login)
+            if login in (doc.get("suspended_people") or []):  # the marker names only enrolled people
+                doc["suspended_people"].remove(login)
             for a in doc["assignments"].values() if doc.get("schema") == SCHEMA_2 else ():
                 for field in ("co_managers", "people", "suspended"):
                     if login in a[field]:
@@ -273,12 +278,17 @@ def remove(store: SecretStore, login: str, computer: str | None = None) -> list[
                 doc["administrators"].remove(login)
             if not doc["administrators"]:
                 raise SecretStoreError("removing the last administrator is refused")
+            accept_rules.check_private_owners(doc, relay_doc)
         else:
             record = doc["people"][login]
             del record["computers"][computer]
             if computer in record["disabled_refresher"]:
                 record["disabled_refresher"].remove(computer)
-    _transact(store, change)
+    store.relay_doc = relay_doc  # the write's verify checks the commit itself against it (accept_commit)
+    try:
+        _transact(store, change)
+    finally:
+        store.relay_doc = None
     return exposed
 
 
@@ -440,6 +450,47 @@ def suspend(store: SecretStore, login: str, cids: list[str] | None = None, on: b
                 elif not on and login in a["suspended"]:
                     a["suspended"].remove(login)
     _transact(store, change)
+
+
+class SuspensionIncomplete(SecretStoreError):
+    """A part of a person-wide suspension or its clearing (brain_secrets_relay.suspend_person) failed;
+    parts are the codes of the parts done before it."""
+    code = "suspension-incomplete"
+
+    def __init__(self, parts, failed: str, error: BaseException) -> None:
+        self.parts = tuple(parts)
+        done = ", ".join(self.parts) or "nothing"
+        super().__init__(f"the suspension is incomplete: {failed} failed ({error}); done before it: {done}. "
+                         "Run the same command again")
+
+
+class RelayNotReachable(SecretStoreError):
+    """The team has a relay, but its relay.json cannot be read now: a person-wide change is refused."""
+    code = "relay-not-reachable"
+
+
+def suspended_people(store: SecretStore) -> list[str]:
+    """The person-wide suspension markers of the verified policy (policy.SUSPENDED_PEOPLE)."""
+    return list((_ready(store).policy.doc.get("suspended_people") or []))
+
+
+def mark_suspended(store: SecretStore, login: str, on: bool) -> bool:
+    """Write, or remove, login's person-wide suspension marker: one administrator commit, made only when
+    it changes something (a retry finds it done). True when a commit was made. The marker grants and
+    withholds nothing; suspend_person writes it first on suspend and removes it last on clearing."""
+    if (login in suspended_people(store)) == on:
+        return False
+
+    def change(doc: dict) -> None:
+        _templates_only(doc)
+        if login not in doc["people"]:
+            raise SecretStoreError(f"{login} is not in the policy")
+        if login in doc["administrators"]:
+            raise SecretStoreError(f"{login} is an administrator, and an administrator is never suspended")
+        rest = [p for p in doc.get("suspended_people") or [] if p != login]
+        doc["suspended_people"] = sorted(rest + [login]) if on else rest
+    _transact(store, change)
+    return True
 
 
 def revoke(store: SecretStore, login: str, cid: str) -> None:

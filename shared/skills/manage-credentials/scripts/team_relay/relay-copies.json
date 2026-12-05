@@ -1,12 +1,12 @@
 {
-  "about": "The files the team credential relay (repository brain-relay) copies from this skill, with the hash of each as copied (line ends as LF). tests/test_relay_copies.py fails when one changes here; change the relay's copy and its VENDORED.json in the same piece of work, then the hash here.",
+  "about": "The files the team credential relay (repository brain-relay) copies from this skill, with the hash of each as copied (line ends as LF). tests/test_relay_copies.py fails when one changes here; change the relay's copy and its VENDORED.json in the same piece of work, then the hash here. The rules entry records the relay's put rule as payload.PUT_RULES copies it; no test hashes it, so it is changed by hand with PUT_RULES.",
   "files": {
     "secret_store/__init__.py": {
       "sha256": "0b3043b8ef5bf85385bd5a5c554991d76743743f8b0d4697dbedff7b7f5be338",
       "part": "whole file"
     },
     "secret_store/access.py": {
-      "sha256": "f60ce68e472ffda352f220de60eebccc04e8d38061d8d19148ee4d1c14ec5a50",
+      "sha256": "f52f00f0cf3a8bba0310add3f6098ba63a478b86a0294805fab08599f6627e39",
       "part": "whole file"
     },
     "secret_store/canonical.py": {
@@ -30,7 +30,7 @@
       "part": "whole file"
     },
     "secret_store/policy.py": {
-      "sha256": "40e0a87a68bd8eec184913578e37098f3ca7c3ae70836f9ca61b5ecb650d7765",
+      "sha256": "bec5c09b0b2f29380bb7cf7135c5072c175337e900524e449b000f973b781722",
       "part": "whole file"
     },
     "secret_store/signing.py": {
@@ -44,6 +44,56 @@
     "token_endpoint.py": {
       "sha256": "21fe2c426e75f9f3b1ec11c520c502f69b02333c7669fe9782a643f8e96508c7",
       "part": "whole file"
+    }
+  },
+  "rules": {
+    "team_relay/payload.py:PUT_RULES": {
+      "copy_of": "relay/providers.py check_put with the fields, required and rotates of each provider class (relay/providers.py, relay/google_workspace.py, relay/highlevel.py), relay 0.8.0",
+      "providers": {
+        "google-ads": {
+          "fields": [
+            "client_id",
+            "client_secret",
+            "developer_token"
+          ],
+          "required": [
+            "client_id",
+            "client_secret",
+            "refresh_token"
+          ],
+          "rotates": false
+        },
+        "google-workspace": {
+          "fields": [
+            "client_id",
+            "client_secret"
+          ],
+          "required": [
+            "client_id",
+            "client_secret",
+            "refresh_token"
+          ],
+          "rotates": false
+        },
+        "highlevel": {
+          "fields": [
+            "client_id",
+            "client_secret",
+            "company_id",
+            "redirect_uri",
+            "refresh_token",
+            "scope"
+          ],
+          "required": [
+            "client_id",
+            "client_secret",
+            "company_id",
+            "refresh_token"
+          ],
+          "rotates": true
+        }
+      },
+      "note": "the three providers a sign-in handover or a move may meet; Meta and WordPress are not in the copy. When a relay provider's fields, required or rotates change, change PUT_RULES and this record in the same piece of work."
     }
   }
 }

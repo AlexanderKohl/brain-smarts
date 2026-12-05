@@ -29,8 +29,10 @@ preview.diff, reasons as codes) and "migration" (migrate_templates.state, never 
 identity's "groups" under schema 2 is ["team"] for an enrolled person: the label that selects the team
 repository for today's team forms, whose store then decides by ownership (R5).
 
-What Stage 1 does not claim (1.3): no last-refresh time (always "unknown"), no refresh health of a
-sign-in another computer refreshes ("unknown"), no snapshot, publication or `served` label.
+What Stage 1 does not claim (1.3): no refresh health of a sign-in another computer refreshes
+("unknown"), no snapshot, publication or `served` label. Stage 3 (packet 3D): a relay row's last-refresh
+time is relay 0.8.0 status's last_refresh where it gives one (health.last_refresh), else "unknown"; a
+vault's is "unknown"; "stage3" is operations.stage3_state, what the Move screen shows.
 
 Orders (SMART-RULE-0027): credentials by name without regard to case, then by home in the order
 personal, team, relay; people by login without regard to case, joined people before invited ones as
@@ -345,7 +347,7 @@ def _relay_credentials(doc: dict, status: dict | None, team_groups: dict, policy
                  "fields": sorted({f for f in fields or () if type(f) is str and _FIELD.fullmatch(f)}, key=_fold),
                  "users": users, "refresher": "the relay" if kind != "static" else None,
                  "health": health.of_relay_row(row) if status is not None else health.UNKNOWN,
-                 "last_refresh": health.LAST_REFRESH, "relay": relay}
+                 "last_refresh": health.last_refresh(row), "relay": relay}
         if schema_2:
             from secret_store import access
             found["users"] = {"people": _names(access.readers_v2(policy_doc, record)), "groups": []}
@@ -768,7 +770,9 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
                     migration = migrate_templates.state
                 migrating = _migration(team_store, doc, status, migration)
 
-        return {"loaded": loaded_at, "identity": me,
+        from .operations import stage3_state  # Stage 3 (packet 3D): the Move screen; imported here, it imports this
+        stage3 = stage3_state(personal_store, team_store, doc, status, relay, migrating, me["person"])
+        return {"loaded": loaded_at, "identity": me, "stage3": stage3,
                 "homes": {"personal": personal_home, "team": team_home, "relay": relay_home},
                 "credentials": credentials, "people": people, "waiting": waiting, "groups": groups,
                 "relay": relay, "computer": computer, "skill_version": skill,

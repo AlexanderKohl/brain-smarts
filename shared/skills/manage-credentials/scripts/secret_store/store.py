@@ -63,6 +63,10 @@ class SecretStore:
     _pinned: str | None = None  # the trust-root pin this instance verified at open
     _syncing = False  # a pull is saving checkpoints ahead of the held one: nothing to follow
     not_created = False  # the last open found the repository with no commit and no checkpoint here
+    # relay.json as the writer has it at hand (team.remove sets it for its one commit): the write's verify
+    # passes it to accept_commit, which refuses a policy that drops the owner of a private credential
+    # (design P). A follower's sync passes none: its local relay clone may be older than the commit.
+    relay_doc: dict | None = None
 
     def __init__(self, use_config_file: bool = True, brain_root: Any = None, **overrides: Any) -> None:
         self.config = load_config(use_config_file, brain_root, **overrides)
@@ -595,7 +599,8 @@ class SecretStore:
                 files, message = build()
                 phase("verify")
                 baseline, before = self._baseline(self.checkpoint, files), self.repo.head()
-                accepted = accept_commit(self.policy, self.checkpoint, files, self._identity().my_keys(), baseline)
+                accepted = accept_commit(self.policy, self.checkpoint, files, self._identity().my_keys(), baseline,
+                                         relay_doc=self.relay_doc)
                 phase("record")
                 if typed is not None:
                     typed.before_commit(self, files)
@@ -612,7 +617,7 @@ class SecretStore:
                         if written is None:
                             raise
                         accepted = accept_commit(self.policy, self.checkpoint, self.repo._changed_files(written),
-                                                 self._identity().my_keys(), baseline)
+                                                 self._identity().my_keys(), baseline, relay_doc=self.relay_doc)
                 finally:  # plan R11 rule 1: a commit whose child was created, or may have been, keeps the record
                     if typed is not None and self.repo.commit_started:
                         typed.committed = True

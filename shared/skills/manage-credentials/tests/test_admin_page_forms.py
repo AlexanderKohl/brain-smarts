@@ -3,8 +3,9 @@
 
 For every form the argv built is today's command line, accepted by today's own parser; each field
 takes only what the command's own rule takes and nothing else; no form has a field for a value; the
-four relay mutations of 1.3 and relay-move have no form, only their command lines; who may run a form
-follows today's enforcement."""
+four relay mutations of 1.3 have no form, only their command lines or a conditional page action; relay-move
+has no form either: since Stage 3 it is an alias of handover start, which the page runs as the action
+handover-start; who may run a form follows today's enforcement."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import contextlib
 import io
@@ -13,6 +14,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "scripts"
@@ -160,21 +162,26 @@ class FieldRules(unittest.TestCase):
 
 class NotOffered(unittest.TestCase):
     # Stage 2 (credential-admin-stage-2.md, R5): relay-serve, relay-delete and relay-revoke-grant come to
-    # the page as conditional actions (forms.ACTIONS, POST /api/act); relay-move and relay-revoke stay on
-    # the command line (F6, Stage 3). None of the five is a command form.
+    # the page as conditional actions (forms.ACTIONS, POST /api/act); relay-revoke stays on the command
+    # line. Stage 3 (credential-admin-stage-3.md, K, 3D and 3E): relay-move is an alias of handover start,
+    # on the page as the action handover-start. None of the five is a command form.
     ON_THE_PAGE = ("relay-delete", "relay-revoke-grant", "relay-serve")
     COMMAND_LINE = ("relay-move", "relay-revoke")
 
-    def test_relay_move_and_relay_revoke_stay_on_the_command_line(self):
+    def test_relay_move_and_relay_revoke_are_no_command_form(self):
         commands = {form.command for form in forms.REGISTRY.values()}
         for command in self.ON_THE_PAGE + self.COMMAND_LINE:
             self.assertNotIn(command, commands)
-        self.assertEqual(sorted(forms.NOT_OFFERED), list(self.COMMAND_LINE))
-        for command in self.COMMAND_LINE:
-            self.assertTrue(forms.NOT_OFFERED[command]["template"].startswith(command + " "))
-            self.assertEqual(forms.NOT_OFFERED[command]["comes_with"], "Stage 3")
+        self.assertIn("relay-revoke", forms.NOT_OFFERED)
+        self.assertTrue(forms.NOT_OFFERED["relay-revoke"]["template"].startswith("relay-revoke "))
         self.assertIn("relay-revoke", relay_commands.COMMAND_LINE_ONLY)
-        self.assertIn("relay-move", relay_commands.NOT_OFFERED)
+        self.assertEqual(relay_commands.NOT_OFFERED, {})  # relay-move runs on the command line now
+
+    def test_relay_move_is_on_the_page_as_handover_start(self):
+        action = forms.action("handover-start")
+        self.assertEqual(action.who, "administrator")
+        self.assertEqual({f.name for f in action.fields}, {"credential", "entry", "field", "home", "group"})
+        self.assertIn("handover-start", forms.STAGE3_ACTIONS)
 
     def test_the_three_conditional_mutations_are_page_actions(self):
         for command in self.ON_THE_PAGE:
@@ -191,12 +198,15 @@ class NotOffered(unittest.TestCase):
                 forms.action(command)
             self.assertEqual(caught.exception.code, "unknown-action")
 
-    def test_relay_move_is_refused_on_the_command_line_too(self):
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+    def test_relay_move_on_the_command_line_is_handover_start(self):
+        import brain_secrets_relay
+        quiet = contextlib.ExitStack()
+        quiet.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        quiet.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        with quiet, mock.patch.object(brain_secrets_relay, "handover_start", return_value=0) as start:
             code = relay_commands.main(["relay-move", "--credential", "hl", "--entry", "HighLevel"])
-        self.assertEqual(code, 1)
-        self.assertIn("Stage 3", err.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(start.call_args.args[:4], ("hl", "HighLevel", "oauth_token_json", None))
 
     def test_the_exact_command_line_to_copy(self):
         line = forms.command_line(["relay-delete", "--credential", "hl"], r"D:\work\brain")

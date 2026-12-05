@@ -1,6 +1,7 @@
 // The credential admin page (design credential-admin-page.md 1.2, Stage 1; Stage 2 screens of
 // credential-admin-stage-2.md, packet 2D: Templates, Requests, Migration, sharing in Credential detail,
-// Add step 4 and the conditional relay mutations, each an action of /api/act). Everything shown comes
+// Add step 4 and the conditional relay mutations, each an action of /api/act; Stage 3's Move screen,
+// credential-admin-stage-3.md packet 3D, in moves.js, and the private choice in Add step 2). Everything shown comes
 // from /api/state and /api/jobs as names, states and registered codes; text is always set with
 // textContent, never as HTML. No value is ever typed here: values go into the masked window on this
 // computer. The session value is read once from the page and sent in X-Admin-Page on every request.
@@ -152,7 +153,8 @@
     if (!S.data || !S.explain) return;
     const screens = {overview: renderOverview, credentials: renderCredentials, detail: renderDetail, add: renderAdd,
                      people: renderPeople, groups: renderGroups, computer: renderComputer, activity: renderActivity,
-                     help: renderHelp, templates: renderTemplates, requests: renderRequests, migration: renderMigration};
+                     help: renderHelp, templates: renderTemplates, requests: renderRequests, migration: renderMigration,
+                     moves: renderMoves};
     screens[S.screen]();
   }
 
@@ -203,8 +205,10 @@
     const r = answer.data;
     if (r.result === "started" && r.job) { S.job = r.job; renderJob(); pollJob(); return r; }
     if (!["checked", "compared"].includes(r.result)) await load();
-    if (r.result === "refused") { setStatus("Refused: " + codeText(r.code || "refused"), "bad"); return null; }
-    setStatus(codeText(r.result), ["changed", "requested", "checked", "compared"].includes(r.result) ? "good" : "");
+    // A person-wide suspension names every part it did (parts), also when a later part failed.
+    const parts = Array.isArray(r.parts) && r.parts.length ? " Done: " + r.parts.map(codeText).join(" ") : "";
+    if (r.result === "refused") { setStatus("Refused: " + codeText(r.code || "refused") + parts, "bad"); return null; }
+    setStatus(codeText(r.result) + parts, ["changed", "requested", "checked", "compared"].includes(r.result) ? "good" : "");
     return r;
   }
 
@@ -520,6 +524,13 @@
     render, schema2, select, setStatus, show, startJob, templateName, waitForJob, when
   });
   delete window.AdminPageScreens;
+
+  // ------------------------------------------------------------ the Move screen (moves.js, Stage 3)
+
+  const {renderMoves} = window.AdminPageMoves({
+    $, HOMES, KINDS, S, act, action, canAct, codeText, confirmBox, fill, h, inv, isAdmin, pill, setStatus
+  });
+  delete window.AdminPageMoves;
 
   // ------------------------------------------------------------ start
 

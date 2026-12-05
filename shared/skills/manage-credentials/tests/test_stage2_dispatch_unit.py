@@ -28,6 +28,7 @@ from secret_store.errors import SecretStoreError  # noqa: E402
 from secret_store.policy import Policy  # noqa: E402
 from team_relay import commands, document, envelope  # noqa: E402
 from test_stage2_documents import T_SHARED, Team  # noqa: E402
+from handover_fixtures import CREDENTIAL, ENTRY, HandoverCase, Side, retire_patch  # noqa: E402
 
 VALUE = "fictional-dispatch-value-77001-not-a-secret"
 
@@ -220,37 +221,23 @@ class SealedUnderCidTests(unittest.TestCase):
         with self.assertRaisesRegex(SecretStoreError, "no credential id"):
             commands.record_cid(self.view(2, cid=None), "x")
 
+
+class RelayMoveSealsUnderCidTests(HandoverCase):
+    """Stage 3: relay-move is an alias of handover start (credential-admin-stage-3.md, K, 3E), so the
+    sign-in it hands over is sealed by team_relay/handover.py under the record's cid, never without it."""
+
     def test_relay_move_seals_under_the_record_cid(self):
-        client = FakeClient(answers={"put": {"test": "passed", "rotated": True, "state": "pending-test"}})
-        store = SimpleNamespace(config={"checkpoint_dir": "unused"}, get_record=lambda _e: {"client_id": "app-1"},
-                                _identity=lambda: SimpleNamespace(x25519=None))
-        store.open = lambda: store
-
-        class Journal:
-            def __init__(self, *_a):
-                pass
-
-            @contextlib.contextmanager
-            def lock(self, _key):
-                yield
-
-            def read(self, _key):
-                return None
-
-            def set_disabled(self, _key):
-                pass
-        signin = SimpleNamespace(mine=True, journal_key="k")
-        with mock.patch("team_relay.client.for_this_computer", return_value=(client, (None, self.view(2), None))), \
-                mock.patch("secret_store.store.SecretStore", return_value=store), \
-                mock.patch("secret_store.journal.Journal", Journal), \
-                mock.patch("secret_store.oauth_ops.find", return_value=signin), \
-                mock.patch("secret_store.oauth_ops.read_shared", return_value={"company_id": "co-1"}), \
-                mock.patch("secret_store.oauth_ops.read_grant",
-                           return_value={"client_secret": VALUE, "refresh_token": VALUE + "-r"}), \
-                contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(commands.relay_move("x", "ghl", "oauth_token_json", confirm=lambda _p: "x"), 0)
-        sent = next(p for a, p in client.calls if a == "put")
-        self.assertEqual(envelope.open_(self.key, "x", 1, sent["envelope"], "c-1")["client_id"], "app-1")
+        side = Side(self, cid="c-1")
+        with retire_patch(self), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(commands.relay_move(CREDENTIAL, ENTRY, "oauth_token_json", confirm=lambda _p: CREDENTIAL,
+                                                 side=side), 0)
+        (sent,) = [a for action, a in self.relay.calls if action == "put"]
+        self.assertEqual(sent["cid"], "c-1")
+        self.assertEqual(envelope.open_(self.relay.key, CREDENTIAL, 1, sent["envelope"], "c-1")["client_id"],
+                         "fictional-client-4")
+        for other in (None, "c-2"):
+            with self.assertRaises(SecretStoreError):
+                envelope.open_(self.relay.key, CREDENTIAL, 1, sent["envelope"], other)
 
 
 STATUS = {"credentials": [{"name": "x", "state": "pending-delete", "revision": 3, "cid": "c-1", "incarnation": 5}],

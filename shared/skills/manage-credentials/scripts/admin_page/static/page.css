@@ -82,6 +82,8 @@ pre.event { background: var(--card); border: 1px solid var(--line); padding: 8px
 .steps { display: flex; gap: 6px; margin-bottom: 10px; }
 .steps span { padding: 3px 9px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-size: 12px; }
 .steps span.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.steps span.done { opacity: 0.6; text-decoration: line-through; }
+.steps.wrap { flex-wrap: wrap; }
 .tick { cursor: pointer; width: 16px; height: 16px; }
 .counts td, .counts th { text-align: center; }
 .counts td:first-child, .counts th:first-child { text-align: left; }

@@ -1,14 +1,20 @@
 """The Stage 2 commands of brain_secrets.py (template, request, suspend, revoke, migrate-templates) and
-the relay side they use, split out of brain_secrets.py to keep each file under the size limit.
+the relay side they use, split out of brain_secrets.py to keep each file under the size limit, and the
+Stage 3 commands (design credential-admin-stage-3.md, packet 3E): handover start, resume and recover
+(team_relay/handover.py; relay-move is an alias of handover start) and move start and resume
+(secret_store/move.py), with the stores and the relay they use (Stage3Side).
 
-Moved unchanged from brain_secrets.py. brain_secrets.py imports these names back, so everything that
-uses brain_secrets sees the same names.
+The Stage 2 part moved unchanged from brain_secrets.py. brain_secrets.py imports these names back, so
+everything that uses brain_secrets sees the same names.
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+
+# No skill module is imported at load: admin-page and relay-page reach the launcher and its proof before
+# any skill code is loaded (test_admin_page_launcher). Every function imports what it needs.
 
 
 class RelaySide:
@@ -48,9 +54,23 @@ class RelaySide:
         except (SecretStoreError, OSError):
             return None
 
+    def present(self) -> bool:
+        """Whether the team has a relay here: its relay.json clone is checked out."""
+        from secret_store import SecretStoreError
+        try:
+            return (self.clone() / ".git").is_dir()
+        except SecretStoreError:
+            return False
+
     def check(self):
         from team_relay import commands as relay_commands
         return relay_commands._check_with(self.client())
+
+    def change(self, store, apply, message: str):
+        """One relay.json version through document.change, checked at the relay: its commit, or None
+        when the relay document already held the change."""
+        from team_relay import document
+        return document.change(self.clone(), store.policy, store._identity().ed25519, apply, message, self.check())
 
     def publish(self, store):
         """publish(apply, message): the next relay.json through document.change, checked at the relay."""
@@ -283,40 +303,162 @@ def _template(store, args) -> int:
     return 0
 
 
-def _relay_cids(relay: RelaySide) -> dict:
-    """cid -> name of every schema-2 relay record, or nothing when the team has no schema-2 relay.json."""
-    doc = relay.document()
+def _cids_of(doc: dict | None) -> dict:
+    """cid -> name of every schema-2 relay record of doc, or nothing when doc is not a schema-2 relay.json."""
     if not doc or doc.get("schema") != 2:
         return {}
     return {r["cid"]: n for n, r in doc["credentials"].items() if isinstance(r, dict) and isinstance(r.get("cid"), str)}
 
 
-def _suspend(store, args, relay: RelaySide) -> int:
-    """R1: suspension outranks every source and management, in the team vault and on relay records."""
+def _relay_cids(relay: RelaySide) -> dict:
+    """cid -> name of every schema-2 relay record, or nothing when the team has no schema-2 relay.json."""
+    return _cids_of(relay.document())
+
+
+# Person-wide suspension touches things that cannot be written together: the suspension marker (the
+# team policy's suspended_people), the relay's person switch, the shared relay records (one relay.json
+# version) and the team vault. suspend_person alone owns it and writes them in the order that fails
+# closed. On suspend: the marker first (only for the owner of private credentials, whom the switch
+# suspends), then the switch off, then the relay records, then the team vault. On clearing: the team
+# vault, the relay records, then the switch on if and only if the marker is there and the switch is off,
+# and the marker removed last. Nothing is inferred from state: a switch turned off by relay-disable has
+# no marker and is never turned on by a clear, and a retry in either direction converges. Each part done
+# is a registered code (admin_page/codes.py SUSPENSION); a part that fails stops the rest and raises
+# SuspensionIncomplete with the parts done before it. A team with a relay whose relay.json cannot be
+# read is refused (RelayNotReachable), never read as a relay with no records.
+PART_TEXT = {
+    "suspension-marked": "the team policy marks {login} as suspended person-wide",
+    "switch-off": "the relay switched {login} off (their private credentials {private})",
+    "relay-records-changed": "relay.json changed on {relay}",
+    "team-vault-changed": "the team vault changed",
+    "switch-on": "the relay switched {login} on again",
+    "switch-left-off": ("the relay's switch for {login} is off, but not by a person-wide suspension (no marker), "
+                        "so it was left off: brain_secrets.py relay-enable --person {login} switches it on"),
+    "suspension-unmarked": "the team policy no longer marks {login} as suspended person-wide",
+}
+
+
+# SuspensionIncomplete and RelayNotReachable live in secret_store/team.py, imported where they are raised,
+# so loading this module loads no skill code.
+
+
+class Suspension:
+    def __init__(self, parts: list, line: str) -> None:
+        self.parts, self.line = tuple(parts), line
+
+
+def suspend_person(store, login: str, cids, clear: bool, doc: dict | None, publish, admin, team_ops=None,
+                   relay_present: bool | None = None) -> Suspension:
+    """R1 suspension of login, or its clearing: cids None is person-wide, else those credentials (no
+    marker, no switch). doc is relay.json (None when the team has no relay; relay_present True with doc
+    None is refused). publish(apply, message) writes one relay.json version and returns None when the
+    relay already held it; admin(action, args) is the relay's administrator call. A private relay record
+    (Stage 3, P) shares with nobody: a person-wide change skips it, and naming one in cids is refused."""
     from secret_store import SecretStoreError
-    from secret_store import team as team_ops
-    policy = store.open().policy
-    relayed = _relay_cids(relay)
+    from secret_store import request as requests
+    from secret_store.accept_rules import is_private, private_owned
+    from secret_store.team import RelayNotReachable, SuspensionIncomplete
+    if team_ops is None:
+        from secret_store import team as team_ops
+    wanted = set(cids) if cids else None
+    if wanted is None and relay_present and doc is None:
+        raise RelayNotReachable("the team has a relay, but its relay.json cannot be read now; nothing was changed")
+    policy = (store.open() or store).policy
+    relayed = _cids_of(doc)
+    private = {cid for cid, name in relayed.items() if is_private(doc["credentials"][name])}
     team_cids = set(policy.by_cid) if hasattr(policy, "by_cid") else set()
-    wanted = set(args.cid) if args.cid else None
     unknown = sorted((wanted or set()) - team_cids - set(relayed))
     if unknown:
         raise SecretStoreError("no such credential: " + ", ".join(unknown))
-    in_team = None if wanted is None else sorted(wanted & team_cids)
-    if in_team is None or in_team:
-        team_ops.suspend(store, args.login, in_team, on=not args.clear)
-    on_relay = sorted(relayed if wanted is None else wanted & set(relayed))
+    named_private = sorted((wanted or set()) & private)
+    if named_private:
+        raise SecretStoreError(f"{', '.join(named_private)} is private and shares with nobody, so it has no suspension "
+                               "of its own; suspend its owner person-wide (no --cid), which switches the owner off "
+                               "at the relay. Nothing was changed")
+    if login in policy.doc["administrators"]:
+        raise SecretStoreError(f"{login} is an administrator, and an administrator is never suspended")
+    person_wide = wanted is None
+    owned = private_owned(doc, login) if person_wide else []
+    marked = login in (policy.doc.get("suspended_people") or [])
+    shared = sorted((set(relayed) if person_wide else wanted & set(relayed)) - private)
+    on_relay = [cid for cid in shared
+                if (login in (doc["credentials"][relayed[cid]].get("suspended") or [])) == clear]
+    in_team = None if person_wide else sorted(wanted & team_cids)
+    parts: list = []
 
-    def edit(record: dict, policy_doc: dict) -> None:
-        if args.login in policy_doc["administrators"]:
-            raise SecretStoreError(f"{args.login} is an administrator, and an administrator is never suspended")
-        rest = [p for p in record["suspended"] if p != args.login]
-        record["suspended"] = rest if args.clear else sorted(rest + [args.login])
-    if on_relay:
-        _relay_edit(store, relay, on_relay, edit, f"{'Clear the suspension of' if args.clear else 'Suspend'} "
-                                                  f"{args.login} on {', '.join(on_relay)}")
-    count = (len(in_team) if in_team is not None else len(team_cids)) + len(on_relay)
-    print(f"{args.login} is {'no longer suspended' if args.clear else 'suspended'} on {count} credential(s).")
+    def step(part: str, write) -> None:
+        try:
+            done = write()
+        except Exception as error:  # noqa: BLE001 - every failure stops the rest and names what was done
+            raise SuspensionIncomplete(parts, part, error) from error
+        if done is not False:
+            parts.append(part)
+
+    def relay_records():
+        def apply(next_doc: dict) -> None:
+            for cid in on_relay:
+                name, record = requests.relay_record(next_doc, cid)
+                rest = [p for p in record["suspended"] if p != login]
+                record["suspended"] = rest if clear else sorted(rest + [login])
+                next_doc["credentials"][name] = record
+        published = publish(apply, f"{'Clear the suspension of' if clear else 'Suspend'} {login} on "
+                                   f"{', '.join(on_relay)}")
+        return published is not None  # reported only when a version was published
+
+    def team_vault() -> None:
+        team_ops.suspend(store, login, in_team, on=not clear)
+
+    def switch_on():
+        switches = (admin("status", {}) or {}).get("switches") or []
+        if ["person", login] not in [list(s) for s in switches if isinstance(s, (list, tuple))]:
+            return False  # on already: nothing to do
+        if not marked:
+            parts.append("switch-left-off")  # relay-disable's, not this suspension's: never turned on here
+            return False
+        admin("enable", {"kind": "person", "name": login})
+        return True
+
+    if not clear:
+        if owned:
+            step("suspension-marked", lambda: team_ops.mark_suspended(store, login, True))
+            step("switch-off", lambda: admin("disable", {"kind": "person", "name": login}))
+        if on_relay:
+            step("relay-records-changed", relay_records)
+        if in_team is None or in_team:
+            step("team-vault-changed", team_vault)
+    else:
+        if in_team is None or in_team:
+            step("team-vault-changed", team_vault)
+        if on_relay:
+            step("relay-records-changed", relay_records)
+        if person_wide and doc is not None:
+            step("switch-on", switch_on)
+        if person_wide and marked:
+            step("suspension-unmarked", lambda: team_ops.mark_suspended(store, login, False))
+    count = (len(in_team) if in_team is not None else len(team_cids)) + len(shared)
+    said = [PART_TEXT[p].format(login=login, private=", ".join(owned), relay=", ".join(on_relay)) for p in parts]
+    line = (f"{login} is {'no longer suspended' if clear else 'suspended'} on {count} credential(s). Done: "
+            + ("; ".join(said) or "nothing needed to change") + ".")
+    return Suspension(parts, line)
+
+
+def _suspend(store, args, relay: RelaySide) -> int:
+    """The suspend command: suspend_person with this computer's relay clone and administrator client. A
+    relay.json that cannot be read refuses a person-wide change (never read as no records)."""
+    from secret_store import SecretStoreError
+    from secret_store.team import RelayNotReachable
+    present = relay.present() if hasattr(relay, "present") else None
+    try:
+        doc = relay.document()
+    except (SecretStoreError, OSError) as error:
+        if args.cid:
+            raise
+        raise RelayNotReachable(f"the team has a relay, but its relay.json cannot be read now ({error}); nothing "
+                             "was changed") from None
+    print(suspend_person(store, args.login, args.cid, args.clear, doc,
+                         (lambda apply, message: relay.change(store, apply, message)) if hasattr(relay, "change")
+                         else (lambda apply, message: relay.publish(store)(apply, message) or "published"),
+                         lambda action, params: relay.client().admin(action, params), relay_present=present).line)
     return 0
 
 
@@ -391,3 +533,177 @@ def _migrate(store, step: str, relay: RelaySide, confirm) -> int:
 def _ask_window(title: str, fields: list[str]):
     from secret_window import ask_secrets
     return ask_secrets(title, fields, False)
+
+
+# ---------------------------------------------------------------- Stage 3: handover and moves (packet 3E)
+
+STAGE_3 = ("handover", "move")
+MOVE_FROM = {"personal": "team", "relay": "personal", "team": "personal"}  # the default source of each destination
+WHERE = {"personal": "your personal vault", "relay": "the relay", "team": "the team vault"}
+
+
+class Stage3Side:
+    """The stores and the relay the Stage 3 commands use (tests pass their own): the opened store of a
+    sign-in (the team store when a group is named), the relay's administrator client with the verified
+    relay document, the handover records of a store, and the homes of a move."""
+
+    def store(self, group: str | None):
+        from secret_store.store import SecretStore
+        from secret_store.team import TeamStore
+        return (TeamStore() if group else SecretStore()).open()
+
+    def relay(self):
+        from team_relay.client import for_this_computer
+        client, (_store, view, _clone) = for_this_computer(admin=True)
+        return client, view
+
+    def has_relay(self) -> bool:
+        from secret_store import SecretStoreError
+        from team_relay import document
+        try:
+            return (document.clone_path() / ".git").is_dir()
+        except SecretStoreError:
+            return False
+
+    def records(self, store):
+        from secret_store.handover_record import HandoverRecord
+        from secret_store.journal import Journal
+        folder, key = store.config["checkpoint_dir"], store._identity().x25519
+        return HandoverRecord(folder, key, Journal(folder, key))
+
+    def homes(self):
+        """A move's homes: the personal store, the team store where this computer has one, and the relay
+        where its document is checked out here (a move to or from the relay is refused without it)."""
+        from secret_store import SecretStoreError
+        from secret_store.move import Homes
+        from secret_store.store import SecretStore
+        from secret_store.team import TeamStore
+        try:
+            team = TeamStore()
+        except SecretStoreError:
+            team = None
+        homes = Homes(personal=SecretStore(), team=team)
+        if self.has_relay():
+            client, view = self.relay()
+            homes.admin, homes.relay_public, homes.records = client.admin, view.relay_public, view.records
+        return homes
+
+
+def _hooks(side: Stage3Side, store, credential: str, group: str | None):
+    """The handover's Hooks for the relay record credential: its cid and provider from the verified relay
+    document, and step 7's retire as the move module's administrator transaction (3B)."""
+    from secret_store import SecretStoreError
+    from secret_store import move
+    from secret_store.handover_record import relay_key_id
+    from team_relay import commands as relay_commands
+    from team_relay import handover
+    client, view = side.relay()
+    record = view.records.get(credential)
+    if not isinstance(record, dict):
+        raise SecretStoreError(f"relay.json has no record for {credential}; run relay-record first (a request where "
+                               "you are not an administrator)")
+    cid = relay_commands.record_cid(view, credential)
+    if cid is None:
+        raise SecretStoreError("a handover needs a schema-2 relay.json, whose record names the credential id")
+    operations = move.Operations(store.config["checkpoint_dir"])
+    return handover.Hooks(store=store, admin=client.admin, relay_public=view.relay_public,
+                          relay_key=relay_key_id(view.relay_public), cid=cid, provider=record.get("provider"),
+                          retire=move.handover_retire(store, operations), group=group)
+
+
+def _said(result, done: tuple = ("finished",)) -> int:
+    """Print a handover's or a move's result; 0 only when it reached done (a move's stage, a handover's state)."""
+    state = getattr(result, "state", None) or getattr(result, "stage", None)
+    print(result.message)
+    if result.operation:
+        print(f"Operation {result.operation}: {state}.")
+    return 0 if state in done else 1
+
+
+def handover_start(credential: str, entry: str, field: str, group: str | None, confirm, side=None) -> int:
+    """H3 from step 0: a provider that keeps its refresh token is refused before anything is asked or
+    fenced; the name of the relay credential is typed again, then the handover runs as far as it can."""
+    from team_relay import handover, payload
+    side = side or Stage3Side()
+    hooks = _hooks(side, side.store(group), credential, group)
+    payload.check_provider(hooks.provider)
+    prompt = f"Type {credential} to hand {entry} over to the relay; this computer stops refreshing it: "
+    if (confirm or input)(prompt).strip() != credential:
+        print("Nothing was handed over.")
+        return 1
+    return _said(handover.run(credential, entry, field, hooks))
+
+
+def _handover_record(side: Stage3Side, store, operation: str) -> dict:
+    from secret_store import SecretStoreError
+    found = [r for r in side.records(store).all() if r["operation"] == operation]
+    if not found:
+        raise SecretStoreError(f"there is no handover {operation} on this computer"
+                               " (name --group for a team sign-in)")
+    return found[0]
+
+
+def handover_step(args, confirm, side=None) -> int:
+    """handover start | resume | recover; resume and recover find the record by its operation id."""
+    from team_relay import handover
+    side = side or Stage3Side()
+    if args.step == "start":
+        return handover_start(args.credential, args.entry, args.field, args.group, confirm, side)
+    store = side.store(args.group)
+    record = _handover_record(side, store, args.operation)
+    hooks = _hooks(side, store, record["target"]["name"], args.group)
+    if args.step == "resume":
+        return _said(handover.resume(record, hooks))
+    prompt = (f"Type {args.operation} to end this handover: {record['source']['entry']} stays fenced and you sign in "
+              "afresh at the relay: ")
+    if (confirm or input)(prompt).strip() != args.operation:
+        print("Nothing was changed.")
+        return 1
+    return _said(handover.recover(record, hooks), done=("recovery",))
+
+
+def _typed_test(confirm):
+    """A move off the relay is verified by a test call through the new home; on the command line the
+    person makes that call and types the name once it works."""
+    def test(home: str, name: str) -> bool:
+        prompt = f"Make a call that uses {name} from {WHERE[home]}; type {name} once it works: "
+        return (confirm or input)(prompt).strip() == name
+    return test
+
+
+def move_step(args, ask, confirm, side=None) -> int:
+    """move start | resume (design V and V1): copy, verify, switch, retire."""
+    from secret_store import SecretStoreError
+    from secret_store import move
+    side = side or Stage3Side()
+    homes = side.homes()
+    homes.test = _typed_test(confirm)
+    if args.step == "resume":
+        return _said(move.resume(args.operation, homes))
+    source = args.source or MOVE_FROM[args.to]
+    if args.private and args.to != "relay":
+        raise SecretStoreError("--private is for a move to the relay")
+    if (confirm or input)(f"Type {args.name} to move it from {WHERE[source]} to {WHERE[args.to]}; its old copy is "
+                          "retired once the new one is verified: ").strip() != args.name:
+        print("Nothing was moved.")
+        return 1
+    if args.to == "relay":
+        return _said(move.to_relay(homes, args.name, args.credential or args.name, args.private, source, args.group))
+    values = kinds = None
+    if source == "relay":
+        if not args.secret:
+            raise SecretStoreError("the relay returns no value: name the fields to type afresh with --secret FIELD")
+        answer = (ask or _ask_window)(f"{args.name} for {WHERE[args.to]}", list(args.secret))
+        if answer is None:
+            print("Cancelled; nothing was moved.")
+            return 1
+        values = dict(answer[0])
+        kinds = {name: "text" for name in values}
+    start = move.to_team if args.to == "team" else move.to_personal
+    return _said(start(homes, args.name, source, args.group, values, kinds))
+
+
+def stage_3(args, ask, confirm, side=None) -> int:
+    if args.command == "handover":
+        return handover_step(args, confirm, side)
+    return move_step(args, ask, confirm, side)

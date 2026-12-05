@@ -38,6 +38,11 @@ PERSON_INDEX = INDEX_PREFIX + access.INDEX_PERSON_PREFIX  # index-p-<login> (L1)
 REQUEST_ID = re.compile(r"[0-9a-f]{16}")
 RECOVERY = ("", "recovery")  # signer identity of the recovery key; "" is never a valid login
 ENDORSEMENT = "endorsement"  # the recovery key's signature over a trust root (section 5)
+# Schema 2, optional (Stage 3 review, suspension): the people under a person-wide suspension, the marker
+# brain_secrets_relay.suspend_person writes first on suspend and removes last on clearing. It grants and
+# withholds nothing itself (suspension is each assignment's own list); it only says why the relay's person
+# switch is off. Distinct enrolled logins, never an administrator.
+SUSPENDED_PEOPLE = "suspended_people"
 
 
 def object_hash(obj: Any) -> str:
@@ -101,8 +106,9 @@ class Policy:
 
     def __init__(self, doc: Any):
         fields = FIELDS_2 if isinstance(doc, dict) and doc.get("schema") == SCHEMA_2 else FIELDS
-        _require(isinstance(doc, dict) and (set(doc) == fields or (doc.get("epoch") == 1
-                                                                   and set(doc) == fields | {ENDORSEMENT})),
+        given = set(doc) - {SUSPENDED_PEOPLE} if fields is FIELDS_2 and isinstance(doc, dict) else doc
+        _require(isinstance(doc, dict) and (set(given) == fields or (doc.get("epoch") == 1
+                                                                     and set(given) == fields | {ENDORSEMENT})),
                  "unexpected or missing fields")
         _require(doc["schema"] in SCHEMAS and doc["type"] == "policy", "unknown schema or type")
         self.schema = doc["schema"]
@@ -200,6 +206,10 @@ class Policy:
         requests = doc["applied_requests"]
         _require(isinstance(requests, list) and all(isinstance(r, str) and REQUEST_ID.fullmatch(r) for r in requests)
                  and len(set(requests)) == len(requests), "applied_requests malformed")
+        if SUSPENDED_PEOPLE in doc:
+            marked = doc[SUSPENDED_PEOPLE]
+            _require(_people(marked, people) and marked == sorted(marked) and not set(marked) & set(admins),
+                     "suspended_people malformed")
         for oid, a in doc["assignments"].items():
             _require(_name(oid) and not oid.startswith(INDEX_PREFIX), "assignment id malformed")
             _require(oid not in doc["retired"], f"assignment {oid} reuses a retired id")

@@ -33,10 +33,105 @@
     "schema": {"enum": [1, 2, null], "description": "the team policy's schema; null without a team store (Stage 2)"},
     "templates": {"type": "array", "items": {"$ref": "#/$defs/template"}, "description": "live templates by name, then retired ones by name"},
     "requests": {"type": "array", "items": {"$ref": "#/$defs/assignment_request"}, "description": "assignment requests this person may see, oldest first (R2, R3)"},
-    "migration": {"anyOf": [{"$ref": "#/$defs/migration"}, {"type": "null"}]}
+    "migration": {"anyOf": [{"$ref": "#/$defs/migration"}, {"type": "null"}]},
+    "stage3": {"$ref": "#/$defs/stage3", "description": "Stage 3 (packet 3D): what the Move screen shows; always sent by inventory.load"}
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+    "operation_id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "time": {"type": ["string", "null"], "maxLength": 40, "description": "an ISO time, or null"},
+    "stage3": {
+      "description": "operations.stage3_state: the gate of every relay step (F, last row) and of vault moves, this computer's open moves (V1) and handovers (H1), the open operations relay-status reports (H4), relay.json's records as targets, and the providers handed over or refused (V). Never a value, a digest or an envelope.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate", "vault_gate", "code", "rotating", "keeps_token", "moves", "handovers", "relay_operations", "relay_records"],
+      "properties": {
+        "gate": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}], "description": "why every move to or from the relay and every handover is off; null when they may run"},
+        "vault_gate": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}], "description": "the same for a move between the vaults: a configured relay is checked for those too"},
+        "code": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}], "description": "why the moves or handovers of this computer could not be read"},
+        "rotating": {"type": "array", "items": {"$ref": "#/$defs/name"}, "description": "providers whose sign-in is handed over (H)"},
+        "keeps_token": {"type": "array", "items": {"$ref": "#/$defs/name"}, "description": "providers refused at step 0: sign in again at the relay, test, then sign out here (V)"},
+        "moves": {"type": "array", "items": {"$ref": "#/$defs/move"}, "description": "open moves, oldest first"},
+        "handovers": {"type": "array", "items": {"$ref": "#/$defs/handover"}, "description": "open handovers by entry and field"},
+        "relay_operations": {"type": "array", "items": {"$ref": "#/$defs/relay_operation"}, "description": "as relay-status lists them"},
+        "relay_records": {"type": "array", "items": {"$ref": "#/$defs/relay_record"}, "description": "by name without regard to case"}
+      }
+    },
+    "move_side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["home", "name", "group"],
+      "properties": {
+        "home": {"enum": ["personal", "team", "relay"]},
+        "name": {"$ref": "#/$defs/name"},
+        "group": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]}
+      }
+    },
+    "move": {
+      "description": "one move operation (V1, secret_store/move.py) as the page shows it: no object id, no value",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "kind", "private", "rotate", "stage", "requested", "source", "destination", "created", "updated"],
+      "properties": {
+        "operation": {"$ref": "#/$defs/operation_id"},
+        "kind": {"enum": ["to-team", "to-personal", "to-relay", null]},
+        "private": {"type": "boolean"},
+        "rotate": {"type": "boolean", "description": "team to personal: others may still hold the old value; rotation is offered"},
+        "stage": {"enum": ["copied", "verified", "switched", "retire-committed", "retire-on-GitHub", "finished", "dropped", "unregistered"]},
+        "requested": {"type": "boolean", "description": "a register or delete request waits for an administrator"},
+        "source": {"$ref": "#/$defs/move_side"},
+        "destination": {"$ref": "#/$defs/move_side"},
+        "created": {"$ref": "#/$defs/time"},
+        "updated": {"$ref": "#/$defs/time"}
+      }
+    },
+    "handover": {
+      "description": "one handover record (H1, secret_store/handover_record.py) as the page shows it: no key, digest or envelope",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "home", "entry", "field", "group", "credential", "state", "outcome", "rotated", "updated"],
+      "properties": {
+        "operation": {"$ref": "#/$defs/operation_id"},
+        "home": {"enum": ["personal", "team"]},
+        "entry": {"$ref": "#/$defs/name"},
+        "field": {"$ref": "#/$defs/name"},
+        "group": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "credential": {"$ref": "#/$defs/name"},
+        "state": {"enum": ["fenced", "sealed", "sent", "tested", "activated", "retire-committed", "retired", "abandoned", "recovery", "finished", "unregistered"]},
+        "outcome": {"enum": ["passed", "failed-rotated", "uncertain", "failed-deleted", "refused", null]},
+        "rotated": {"type": "boolean"},
+        "updated": {"$ref": "#/$defs/time"}
+      }
+    },
+    "relay_operation": {
+      "description": "an open operation relay-status reports (H4); here: this computer holds its handover record",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "credential", "stage", "outcome", "rotated", "code", "updated", "here"],
+      "properties": {
+        "operation": {"$ref": "#/$defs/operation_id"},
+        "credential": {"$ref": "#/$defs/name"},
+        "stage": {"enum": ["received", "stored", "tested", "rotated", "settled", null]},
+        "outcome": {"enum": ["passed", "failed-rotated", "uncertain", "failed-deleted", "refused", null]},
+        "rotated": {"type": "boolean"},
+        "code": {"anyOf": [{"$ref": "#/$defs/code"}, {"type": "null"}]},
+        "updated": {"$ref": "#/$defs/time"},
+        "here": {"type": "boolean"}
+      }
+    },
+    "relay_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "provider", "per_person", "private", "mine", "held"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "provider": {"anyOf": [{"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"}, {"type": "null"}]},
+        "per_person": {"type": "boolean"},
+        "private": {"type": "boolean", "description": "a private credential (P): its owner's computers only call it"},
+        "mine": {"type": "boolean", "description": "this person owns it"},
+        "held": {"type": "boolean", "description": "the relay holds a row for it"}
+      }
+    },
     "code": {"$ref": "code.json#/$defs/code"},
     "identity": {
       "description": "This computer's signing identity as the documents give it; the identity Form.argv checks (forms.py). mode is member for a non-administrator's page.",
@@ -87,7 +182,10 @@
           "anyOf": [{"type": "string", "pattern": "^([A-Za-z0-9_-]{1,128}/[A-Za-z0-9_-]{1,128}|the relay)$"}, {"type": "null"}]
         },
         "health": {"enum": ["serving", "ended", "uncertain", "disabled on this computer", "unknown"]},
-        "last_refresh": {"const": "unknown", "description": "unknown until Stage 3 adds it"},
+        "last_refresh": {
+          "description": "a relay row's last successful refresh, from relay 0.8.0 status (Stage 3); unknown for a vault, an older relay or no refresh yet",
+          "anyOf": [{"const": "unknown"}, {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?([+-][0-9]{2}:[0-9]{2}|Z)?$"}]
+        },
         "access": {"$ref": "#/$defs/access"},
         "relay": {
           "description": "the relay row, for a relay credential: its state and the flags status gives",
