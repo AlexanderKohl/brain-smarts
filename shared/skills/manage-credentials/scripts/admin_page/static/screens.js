@@ -527,8 +527,15 @@ window.AdminPageScreens = function (core) {
       body.push(h("p", {class: "bad"}, codeText("migration-incomplete")),
         h("div", {class: "actions"}, actButton("migration-finish", "Finish", {}, {primary: true})));
     } else if (m.state === "groups") {
-      const when = h("input", {type: "text", value: S.announce, placeholder: "for example Saturday 10:00 AEST"});
-      when.addEventListener("input", () => { S.announce = when.value; });
+      // A date and time picker; the announcement gets it in words with the zone, for example
+      // "Saturday 13 December, 10:00 AEST". The value only fills the text: nothing is scheduled.
+      const when = h("input", {type: "datetime-local", value: S.announceAt || ""});
+      when.addEventListener("input", () => {
+        S.announceAt = when.value;
+        const at = when.value ? new Date(when.value) : null;
+        S.announce = at && !isNaN(at) ? at.toLocaleString("en-AU", {weekday: "long", day: "numeric", month: "long",
+          hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short"}) : "";
+      });
       const text = () => S.explain.stage2.announcement.replace("{when}", S.announce || "...").replace("{skill}", m.required.skill);
       body.push(h("h2", {}, "1 Announce"), h("label", {}, "When"), when,
         h("div", {class: "cmd"}, h("code", {text: text()}), h("button", {class: "act", type: "button", onclick: () => renderMigration()}, "Update"), copyButton(text())),

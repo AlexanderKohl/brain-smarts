@@ -16,7 +16,7 @@
   const S = {
     data: null, explain: null, screen: "overview", detail: null, job: null, jobTimer: null,
     peopleTimer: null, lastActivity: 0, ended: false, loading: false, filters: {home: "", kind: "", health: "", text: ""},
-    wizard: null, after: null, comparison: null, accepted: {}, gate: null, announce: "",
+    wizard: null, after: null, comparison: null, accepted: {}, gate: null, announce: "", announceAt: "",
   };
   const SEVERITY = {"ended": 0, "uncertain": 1, "disabled on this computer": 2, "unknown": 3, "serving": 4};
   const HOMES = {personal: "Personal vault", team: "Team vault", relay: "Relay"};
