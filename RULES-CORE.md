@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-11-30T17:23:02+10:00
+updated: 2026-12-06T08:43:34+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -54,14 +54,14 @@ that situation.
 
 | Pack | Applies when | Contract sections and rules |
 |---|---|---|
-| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050` |
+| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050`, `SMART-RULE-0051` |
 | `/rules/files-and-sources.md` | a file arrives to be kept, or is taken from the inbox; content arrives from outside the owner's own words: a file, an e-mail, a web page, a tool's output | `§11` |
 | `/rules/node-files.md` | writing a node's `README.md`, `RULES.md`, `STATE.md`, `LOG.md` or `KNOWLEDGE.md`; creating a Markdown file, or changing front matter or a log heading; writing a checkpoint, or the context was compacted; before finishing a substantive update | `§4`, `§8`, `§15`, `SMART-RULE-0019` |
 | `/rules/nodes.md` | creating a node, moving one into its own repository, or deciding where an item belongs; creating a durable item, or copying one; declaring a dependency, or configuring a shared skill for a node | `§3.1`, `§3.2`, `§3.3`, `§7`, `§12` |
 | `/rules/outside-systems.md` | looking up a fact or identifier; reading from or writing to an external system or its API; using a credential; using a host plugin skill or its connector | `§10`, `SMART-RULE-0005`, `SMART-RULE-0013`, `SMART-RULE-0017`, `SMART-RULE-0045` |
 | `/rules/project-repositories.md` | working in a project repository: reading or writing its `brain/` folder, committing or pushing there, or joining one | `§16` |
 | `/rules/rules-and-skills.md` | writing or changing the contract, a rule, a proposal, a governance template, a bootstrap file, a skill or its operating instructions, a host entry file or a pointer file, or anything in the mechanics or the skill library; accepting or applying such a change; numbering a rule or naming a proposal | `§10`, `§13.2`, `§13.3`, `SMART-RULE-0002`, `SMART-RULE-0007`, `SMART-RULE-0008`, `SMART-RULE-0031` |
-| `/rules/software-checks.md` | creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
+| `/rules/software-checks.md` | deciding which tests to run, as a worker or a conductor; creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
 | `/rules/software.md` | building or changing software in any project: code, a user interface, tests, sample data, a version, or a change someone who uses the system would notice | `SMART-RULE-0008`, `SMART-RULE-0015`, `SMART-RULE-0018`, `SMART-RULE-0020`, `SMART-RULE-0021`, `SMART-RULE-0022`, `SMART-RULE-0026`, `SMART-RULE-0041`, `SMART-RULE-0046`, `SMART-RULE-0050` |
 | `/rules/tasks.md` | creating, changing or closing a task; a project without a board gains its fifth open task or a third active branch | `§9`, `SMART-RULE-0035` |
 
@@ -103,8 +103,23 @@ full index):
 - **Owner-test handoff:** Before asking the owner to test, reload, load-unpacked, install, or try a build, commit the agent-owned change in that product repository. That commit is the rollback point if the test fails. Do not wait for the owner to ask. If the work is a sequence of trials, commit each testable batch separately so a working version can be restored without unpicking later experiments.
 - At each checkpoint, inspect `git status` and the relevant diff, stage only the agent-owned files of that logical change, run proportionate validation, and commit with a concise message whose subject says what changed and never names the tool or the model, and whose body says why whenever the change itself does not show it: the decision, the instruction or the finding behind it. The commit is the record of the change, and `LOG.md` does not tell it again (CONTRACT §4). Two trailers of the same commit name the tool and the model: `Tool: <host or tool>` (for example `Tool: Cursor`, with the agent's bot name when it has one) and `Co-Authored-By: <model> <address>` (the host's no-reply address), never an invented model or version. In the brain's repositories the commit-message hook refuses a commit, other than a merge, without both. Pre-existing or concurrent dirty files do not prevent a path-scoped commit when the agent-owned change can be separated safely.
 - Never commit secrets, credentials, vault ciphertext, private tokens, unresolved conflict markers or unrelated user changes. Do not use `--no-verify`, amend or rewrite an existing commit, force-push, or push directly to a protected `main` or `master` branch unless the owner explicitly directs that specific action. If ownership or safety is uncertain, leave the uncertain path unstaged and ask.
+- **A unit of work is one topic.** It ends when its change is applied and nothing more is asked
+  about it, when the owner turns to another topic, or when the thread hands over or stops. A pause
+  for the owner's answer – a proposal awaiting acceptance, a question, a draft to review – does not
+  end it: the agent commits locally, as the third bullet asks, and keeps its session copy for the
+  next turn. This is the one place the term is defined; other rules use it in this sense.
 - Treat commit and push as separate decisions. A push failure or unavailable remote must never prevent the local commit. Owner-test handoff commits stay local: do not push solely because the owner is being asked to test. Push accumulated agent-created commits to the tracked remote when the unit of work finishes (except a response that is only an owner-test handoff), unless the owner has prohibited pushing or repository policy requires review through another path. While a unit of work continues, no clock decides a push: push when something outside this computer needs the commits – a test, a check or a deployment that runs from the remote, another person, or another computer – and before the thread hands over or stops (`SMART-RULE-0019`). Also push when the owner asked to push.
 - **In a brain repository the reply does not wait for the push.** Once a unit of work in the mechanics, the skill library or the memory is committed, the agent runs `session.py finish <name> --background` and gives its final response; the merge, the checks and the pushes run on in a process of their own. The per-prompt hook reports a finish that failed at the owner's next prompt; the agent opens that reply with the failure and repairs it before other work. No commit is made in a copy while its finish runs. The agent finishes in the foreground instead when the host has no per-prompt hook, when the reply says that something is released or ready for another person or another computer to pull, and when the owner asks. A project repository's push is not covered (`SMART-RULE-0048`).
+- **The answer comes first; the records follow.** When the agent already knows its answer to the
+  owner, it sends that answer as the turn's first message. Only then does it do the work that
+  records it in the brain: starting a session copy; writing or updating a task, a note, a log,
+  state or knowledge entry, or a rule file; rebuilding the task boards; running the checks and
+  committing; and starting the merge and push in the background (`session.py finish
+  --background`). The turn ends with one closing line naming what was recorded and where, then the
+  Git line of `SMART-RULE-0014`; a step that failed is named there and repaired at once. The first
+  message never says the records are written. An answer that reports the outcome of work – a
+  result, a check, a link to a file just made, a message sent – comes after that work, as before.
+  Only the order changes: what is recorded and committed is the same.
 - **Committed work a thread left behind is found by the next one.** A closed or archived thread is asked for no push of its own. `session.py start` names every other session copy whose commits have waited more than twelve hours to reach `main`; the agent that started the session finishes each of them (`--keep`, in the background where the bullet above allows it) without asking the owner, and tells the owner only what could not be merged: a conflict in a hand-written file, a failed check, or uncommitted changes that are not its own.
 - Never silently finish with committable agent-owned changes. The permitted reasons for no commit are: no durable change, no Git repository, the owner explicitly prohibited committing, validation or a hook failed, a merge/rebase/conflict is active, required Git identity or permission is unavailable, or the change cannot be separated safely from uncertain or unrelated files. The reply reports the commit, or the reason, as `SMART-RULE-0014` says.
 
@@ -163,7 +178,7 @@ full index):
 - Claim work, not files. What a session is doing is recorded on the task it serves, never as a
   lock or a list of files. Overlap between sessions is found when their work is merged, where Git
   shows it as a conflict.
-- Merge back at every unit of work (`SMART-RULE-0009`): bring the branch up to date with `origin/main`, resolve any conflict, validate, push to `main`, and fast-forward the shared checkout. `session.py finish` does this and removes the worktrees once their branches are merged. With `--background` it does so after the reply, as `SMART-RULE-0009` allows. A conflict is reconciled as `SMART-RULE-0034` says, never overwritten.
+- Merge back at the end of every unit of work (`SMART-RULE-0009`): bring the branch up to date with `origin/main`, resolve any conflict, validate, push to `main`, and fast-forward the shared checkout. `session.py finish` does this and removes the worktrees once their branches are merged. With `--background` it does so after the reply, as `SMART-RULE-0009` allows. While a unit of work waits for the owner, its copy stays open: `session.py start <name>` with the name of that copy reopens it, bringing it up to date with `origin/main` first. A conflict is reconciled as `SMART-RULE-0034` says, never overwritten.
 - The shared checkout holds only merged work. It is where the owner reads and runs things, it is
   fast-forwarded under `SMART-RULE-0034`, and no session leaves uncommitted changes in it.
 - A session's delegated workers share its copy and branch by default. `SMART-RULE-0024` says which paths a worker may change, that only the conductor stages and commits, and when a worker gets a worktree of its own.

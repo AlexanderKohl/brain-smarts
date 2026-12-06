@@ -66,6 +66,9 @@ class DelegationTestCase(unittest.TestCase):
         # Every packet needs a model reason; a test that is about the model flags passes its own.
         chosen = any(flag in extra for flag in ("--model", "--effort", "--model-reason"))
         reason = () if chosen else ("--model-reason", "test fixture")
+        # A writing packet needs a check level; a test about the level passes its own.
+        if "--writes" in extra and extra[extra.index("--writes") + 1] != "none" and "--check-level" not in extra:
+            reason = (*reason, "--check-level", "none")
         return run_cli(*self.common, "new-packet", "--context-tokens", "1000", "--run", run,
                        "--title", "Audit skills", "--objective", "Check every SKILL.md.", *reason, *extra)
 
@@ -252,6 +255,66 @@ class DelegationTestCase(unittest.TestCase):
         self.new_packet(run)
         _, body2 = delegation.load(self.root / "temp/delegation/runs" / run / "W02.md")
         self.assertIn("Do not commit", body2)
+
+    # ------------------------------------------------------------ check level (SMART-RULE-0024)
+
+    def test_writing_packet_without_check_level_is_refused(self) -> None:
+        run = self.new_run()
+        code, out = run_cli(*self.common, "new-packet", "--context-tokens", "1000", "--run", run,
+                            "--title", "Fix", "--objective", "Fix it.", "--model-reason", "test fixture",
+                            "--writes", "paths", "--path", "/RULES.md")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--check-level is required", out)
+
+    def test_read_only_packet_defaults_to_none_and_refuses_another_level(self) -> None:
+        run = self.new_run()
+        code, out = self.new_packet(run)
+        self.assertEqual(code, 0, out)
+        meta, body = delegation.load(self.root / "temp/delegation/runs" / run / "W01.md")
+        self.assertEqual(meta["check_level"], "none")
+        self.assertIn("changes no code", body)
+        code, out = self.new_packet(run, "--check-level", "small")
+        self.assertNotEqual(code, 0)
+        self.assertIn("check level is none", out)
+
+    def test_unknown_check_level_is_refused(self) -> None:
+        run = self.new_run()
+        code, out = self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "huge")
+        self.assertNotEqual(code, 0)
+        self.assertIn("check level must be one of", out)
+
+    def test_small_packet_tells_the_worker_to_run_affected_tests_only(self) -> None:
+        run = self.new_run()
+        code, out = self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "small")
+        self.assertEqual(code, 0, out)
+        meta, body = delegation.load(self.root / "temp/delegation/runs" / run / "W01.md")
+        self.assertEqual(meta["check_level"], "small")
+        self.assertIn("affected-tests command", body)
+        self.assertIn("never the full suite", body)
+        self.assertIn("level_raise", body)
+        result, _ = delegation.load(self.result_path(run, "W01"))
+        self.assertEqual(result["check_level"], "small")
+
+    def test_whole_build_worker_never_runs_the_full_suite(self) -> None:
+        run = self.new_run()
+        code, out = self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "whole-build")
+        self.assertEqual(code, 0, out)
+        _, body = delegation.load(self.root / "temp/delegation/runs" / run / "W01.md")
+        self.assertIn("affected-tests", body)
+        self.assertIn("never the full suite", body)
+        self.assertIn("the full suite is the conductor's", body)
+
+    def test_result_that_changes_its_level_fails_and_level_raise_warns(self) -> None:
+        run = self.new_run()
+        self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "ordinary")
+        self.fill_result(run, "W01", check_level="whole-build")
+        code, out = run_cli(*self.common, "validate-result", "--run", run)
+        self.assertNotEqual(code, 0)
+        self.assertIn("check_level must stay ordinary", out)
+        self.fill_result(run, "W01", check_level="ordinary", level_raise="touches the login path")
+        code, out = run_cli(*self.common, "validate-result", "--run", run)
+        self.assertEqual(code, 0, out)
+        self.assertIn("level_raise: touches the login path", out)
 
     def test_missing_context_reference_is_refused(self) -> None:
         run = self.new_run()

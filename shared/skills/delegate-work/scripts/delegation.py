@@ -12,6 +12,7 @@ Commands
   new-packet       --run RUN --title T --objective TEXT [--context PATH ...]
                    [--context-mode isolated|fork] [--fork-reason TEXT]
                    [--writes none|worktree|paths] [--path PATH ...]
+                   [--check-level none|small|ordinary|whole-build]  (required unless --writes none)
                    [--external none|read|write] [--target TEXT]
                    [--model NAME] [--effort LEVEL] --model-reason TEXT [--max-tool-calls N] [--max-output-words N]
                    [--acceptance TEXT ...] [--exclude TEXT ...]
@@ -52,6 +53,8 @@ RESULT_STATUSES = {"pending", "completed", "failed", "blocked"}
 CONTEXT_MODES = {"isolated", "fork"}
 WRITE_MODES = {"none", "worktree", "paths"}
 EXTERNAL_MODES = {"none", "read", "write"}
+# The check level travels in the packet (SMART-RULE-0024); the owner layer defines the levels.
+CHECK_LEVELS = {"none", "small", "ordinary", "whole-build"}
 REQUIRED_RESULT_SECTIONS = [
     "Summary",
     "Conclusion",
@@ -396,6 +399,16 @@ def cmd_new_run(args) -> int:
     return 0
 
 
+CHECK_LEVEL_TEXT = {
+    "none": "`none`: this packet changes no code.",
+    "small": "`small`: run only the project's affected-tests command (`SMART-RULE-0049`).",
+    "ordinary": "`ordinary`: run only the project's affected-tests command (`SMART-RULE-0049`); "
+                "the conductor arranges the review.",
+    "whole-build": "`whole-build`: run only the project's affected-tests command (`SMART-RULE-0049`); "
+                   "the conductor arranges the review and runs the full suite.",
+}
+
+
 def worker_instructions(fields: dict, result_ref: str) -> str:
     if fields["writes"] == "none":
         bootstrap = ("This packet allows no durable writes, so the scoped bootstrap tier applies: "
@@ -436,6 +449,15 @@ def worker_instructions(fields: dict, result_ref: str) -> str:
         "9. Separate what you verified from what you assumed. Record what you ruled out and the "
         "evidence. Never include secrets, tokens or credentials.",
     ]
+    level = fields.get("check_level") or "none"
+    if level != "none":
+        lines.append(
+            f"10. Check level: `{level}` (`SMART-RULE-0024`). Test with the project's affected-tests "
+            "command only (`SMART-RULE-0049`), never the full suite; the full suite is the conductor's. "
+            "Keep `check_level` in your result as it is. If your change turns out bigger than this "
+            "level – more lines than it allows, or a new path for a secret, a permission or an outside "
+            "write – finish it, check it at this level, and write the reason in `level_raise`; the "
+            "conductor decides.")
     return "\n".join(lines)
 
 
@@ -457,6 +479,15 @@ def cmd_new_packet(args) -> int:
         raise SystemExit(f"error: writes must be one of {sorted(WRITE_MODES)}")
     if args.writes == "paths" and not args.path:
         raise SystemExit("error: --path is required when --writes paths")
+    if args.check_level is None:
+        if args.writes != "none":
+            raise SystemExit("error: --check-level is required when the packet writes: none for a packet "
+                             "that changes no code, else small, ordinary or whole-build (SMART-RULE-0024)")
+        args.check_level = "none"
+    if args.check_level not in CHECK_LEVELS:
+        raise SystemExit(f"error: check level must be one of {sorted(CHECK_LEVELS)}")
+    if args.writes == "none" and args.check_level != "none":
+        raise SystemExit("error: a packet that writes nothing changes no code, so its check level is none")
     if args.writes == "paths":
         # Workers of one run share the conductor's copy, so no two may name the same file
         # (SMART-RULE-0038). A folder overlaps every file inside it.
@@ -498,6 +529,7 @@ def cmd_new_packet(args) -> int:
         "context_mode": args.context_mode,
         "writes": args.writes,
         "write_paths": args.path or [],
+        "check_level": args.check_level,
         "external": args.external,
         "external_target": args.target,
         "model": args.model or "inherit",
@@ -524,6 +556,7 @@ def cmd_new_packet(args) -> int:
         "{{FACTS}}": facts_md,
         "{{WORKER_INSTRUCTIONS}}": worker_instructions(fields, result_ref),
         "{{RESULT_PATH}}": result_ref,
+        "{{CHECK_LEVEL}}": CHECK_LEVEL_TEXT[args.check_level],
     }
     for token, value in replacements.items():
         body = body.replace(token, value)
@@ -543,6 +576,7 @@ def cmd_new_packet(args) -> int:
         "changed_paths": [],
         "validation": [],
         "artifacts": [],
+        **({"check_level": args.check_level, "level_raise": None} if args.check_level != "none" else {}),
         "created": stamp,
         "updated": stamp,
     }
@@ -668,6 +702,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fork-reason")
     p.add_argument("--writes", default="none")
     p.add_argument("--path", action="append")
+    p.add_argument("--check-level", default=None,
+                   help="none|small|ordinary|whole-build; required unless --writes none (SMART-RULE-0024)")
     p.add_argument("--external", default="none")
     p.add_argument("--target")
     p.add_argument("--model", default=None, help="the worker's model (inherit when left out)")

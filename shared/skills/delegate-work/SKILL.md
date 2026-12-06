@@ -10,7 +10,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/delegation.py
   - /shared/skills/delegate-work/scripts/results.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-11-30T16:45:35+10:00
+updated: 2026-12-06T08:05:42+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -149,6 +149,7 @@ The script uses only the Python standard library.
 |---|---|---|
 | `context_mode` | `isolated` (default), `fork` | Fresh context from the packet, or inherit the conductor's context. Fork needs `--fork-reason`. |
 | `writes` | `none` (default), `worktree`, `paths` | No repository writes; writes only in an isolated worktree or branch; writes only to the listed `write_paths`. |
+| `check_level` | `none`, `small`, `ordinary`, `whole-build` | The checks the worker runs (`SMART-RULE-0024`; the owner layer defines the levels). `--check-level` is required unless `writes` is `none`, when it is `none`. At every level the worker tests with the project's affected-tests command only; the full suite is the conductor's (`SMART-RULE-0049`). The result keeps `check_level` as the packet names it and reports a bigger change in `level_raise`; `validate-result` fails a changed level and shows `level_raise` as a warning for the conductor to decide. |
 | `external` | `none` (default), `read`, `write` | No credentials or external systems; read-only with provenance; side effects only against `external_target`, which must be an owner-confirmed target under CONTRACT section 10.5. |
 | `model` | `inherit` (default) or a name | Honoured only where the host allows a model choice. The result records what actually ran. `--model-reason` is required on every packet, `inherit` included (7 Nov 2026). |
 | `max_tool_calls`, `max_output_words` | integers | Soft budgets the worker is told to respect. |
@@ -205,6 +206,27 @@ A read-only packet lets the worker use the scoped bootstrap tier from CONTRACT s
 packet that allows writes names the worker brief (`templates/worker-brief.template.md`, with the
 owner's values filled in by the conductor) and tells the worker to use the worker bootstrap
 tier: the brief, the packet, and the `RULES.md` of each node its write paths touch.
+
+### Check sets for unreviewed work
+
+`SMART-RULE-0051` decides when a model must pass a check set before it does a kind of work whose
+results are not each reviewed. The ladder above stays the choice for reviewed packets; a check set
+is the entry test for work that runs without that review.
+
+- **Where a set lives.** `/shared/skills/delegate-work/checks/<kind>/`, one folder per kind of work:
+  the invented examples with their right answers, the pass marks, and the set's version. Examples
+  hold only invented data (`SMART-RULE-0008`). The first set is built when the owner first wants a
+  kind of work handed to an unreviewed model; until then the folder does not exist.
+- **How a model is marked.** A script in this skill's `scripts/` runs the set against the model on
+  the computer where it will work and marks the answers itself: the harmful wrong answer (one
+  that deletes, replaces or closes something true, or breaks what passed before) is allowed at
+  most once; other wrong answers count against the plain pass mark.
+- **Where a result goes.** `/memory/skills/delegate-work/data/model-checks.json`: one entry per
+  model, computer (`hostname`), kind and set version, with the date, the marks and what the model
+  may now do unreviewed. A result for another set version or another computer is not reused.
+- **How a set grows.** When review finds a mistake of a kind the set did not catch, an invented
+  example of that mistake is added, the version is raised, and the models that use that kind are
+  marked again.
 
 ## Outputs
 

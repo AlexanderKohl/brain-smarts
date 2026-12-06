@@ -31,6 +31,11 @@ target_files: []
 
 ## Risks and conflicts
 
+Name every other rule, in every layer and in the project repositories the change reaches, that
+decides the same thing, found by searching the rule files for the subject's words; say for each
+how this change agrees with it, or which of them it changes. A decision has one home: when two
+rules decide it, the proposal moves it to one and makes the other point there.
+
 ## Migration
 
 ## Rollback

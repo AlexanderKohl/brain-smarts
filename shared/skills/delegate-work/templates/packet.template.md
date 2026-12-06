@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-10-14T19:50:39+10:00
+updated: 2026-12-06T07:41:02+10:00
 owner: brain-owner
 ---
 
@@ -41,6 +41,10 @@ in the objective.
 ## Fork reason
 
 {{FORK_REASON}}
+
+## Check level
+
+{{CHECK_LEVEL}}
 
 ## Acceptance
 

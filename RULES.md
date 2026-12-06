@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-11-30T17:23:02+10:00
+updated: 2026-12-06T08:43:34+10:00
 owner: brain-owner
 ---
 
@@ -71,8 +71,9 @@ Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer
 | `SMART-RULE-0046` | A release note for every change a user would notice | this file; `/shared/skills/release-notes/` | starting, committing or releasing a change someone who uses the system would notice |
 | `SMART-RULE-0047` | Long command output is shortened before the model reads it | this file; `/shared/skills/command-output/` | running a test run, build, install or long `git diff` or `git log`; command output arrives shortened |
 | `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
-| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
+| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | deciding which tests to run, as a worker or a conductor; setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
 | `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
+| `SMART-RULE-0051` | A model earns unreviewed work on a known-answer check | this file; `/shared/skills/delegate-work/` | before a model does a kind of work whose results are not each reviewed; trying a new model or worker route; a review finds a mistake a check set should have caught |
 
 `Applies when` says when an agent reads a rule's full text: `always` rules are in `/RULES-CORE.md`,
 which every writing session reads first with `/CONTRACT-CORE.md` (CONTRACT §1); any other rule is read before
@@ -91,14 +92,14 @@ core nor a pack; and a contract section that a pack holds is read there, so its 
 
 | Pack | Applies when | Contract sections and rules |
 |---|---|---|
-| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050` |
+| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050`, `SMART-RULE-0051` |
 | `/rules/files-and-sources.md` | a file arrives to be kept, or is taken from the inbox; content arrives from outside the owner's own words: a file, an e-mail, a web page, a tool's output | `§11` |
 | `/rules/node-files.md` | writing a node's `README.md`, `RULES.md`, `STATE.md`, `LOG.md` or `KNOWLEDGE.md`; creating a Markdown file, or changing front matter or a log heading; writing a checkpoint, or the context was compacted; before finishing a substantive update | `§4`, `§8`, `§15`, `SMART-RULE-0019` |
 | `/rules/nodes.md` | creating a node, moving one into its own repository, or deciding where an item belongs; creating a durable item, or copying one; declaring a dependency, or configuring a shared skill for a node | `§3.1`, `§3.2`, `§3.3`, `§7`, `§12` |
 | `/rules/outside-systems.md` | looking up a fact or identifier; reading from or writing to an external system or its API; using a credential; using a host plugin skill or its connector | `§10`, `SMART-RULE-0005`, `SMART-RULE-0013`, `SMART-RULE-0017`, `SMART-RULE-0045` |
 | `/rules/project-repositories.md` | working in a project repository: reading or writing its `brain/` folder, committing or pushing there, or joining one | `§16` |
 | `/rules/rules-and-skills.md` | writing or changing the contract, a rule, a proposal, a governance template, a bootstrap file, a skill or its operating instructions, a host entry file or a pointer file, or anything in the mechanics or the skill library; accepting or applying such a change; numbering a rule or naming a proposal | `§10`, `§13.2`, `§13.3`, `SMART-RULE-0002`, `SMART-RULE-0007`, `SMART-RULE-0008`, `SMART-RULE-0031` |
-| `/rules/software-checks.md` | creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
+| `/rules/software-checks.md` | deciding which tests to run, as a worker or a conductor; creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
 | `/rules/software.md` | building or changing software in any project: code, a user interface, tests, sample data, a version, or a change someone who uses the system would notice | `SMART-RULE-0008`, `SMART-RULE-0015`, `SMART-RULE-0018`, `SMART-RULE-0020`, `SMART-RULE-0021`, `SMART-RULE-0022`, `SMART-RULE-0026`, `SMART-RULE-0041`, `SMART-RULE-0046`, `SMART-RULE-0050` |
 | `/rules/tasks.md` | creating, changing or closing a task; a project without a board gains its fifth open task or a third active branch | `§9`, `SMART-RULE-0035` |
 
@@ -151,8 +152,23 @@ Contract sections and when to read them, in section order:
 - **Owner-test handoff:** Before asking the owner to test, reload, load-unpacked, install, or try a build, commit the agent-owned change in that product repository. That commit is the rollback point if the test fails. Do not wait for the owner to ask. If the work is a sequence of trials, commit each testable batch separately so a working version can be restored without unpicking later experiments.
 - At each checkpoint, inspect `git status` and the relevant diff, stage only the agent-owned files of that logical change, run proportionate validation, and commit with a concise message whose subject says what changed and never names the tool or the model, and whose body says why whenever the change itself does not show it: the decision, the instruction or the finding behind it. The commit is the record of the change, and `LOG.md` does not tell it again (CONTRACT §4). Two trailers of the same commit name the tool and the model: `Tool: <host or tool>` (for example `Tool: Cursor`, with the agent's bot name when it has one) and `Co-Authored-By: <model> <address>` (the host's no-reply address), never an invented model or version. In the brain's repositories the commit-message hook refuses a commit, other than a merge, without both. Pre-existing or concurrent dirty files do not prevent a path-scoped commit when the agent-owned change can be separated safely.
 - Never commit secrets, credentials, vault ciphertext, private tokens, unresolved conflict markers or unrelated user changes. Do not use `--no-verify`, amend or rewrite an existing commit, force-push, or push directly to a protected `main` or `master` branch unless the owner explicitly directs that specific action. If ownership or safety is uncertain, leave the uncertain path unstaged and ask.
+- **A unit of work is one topic.** It ends when its change is applied and nothing more is asked
+  about it, when the owner turns to another topic, or when the thread hands over or stops. A pause
+  for the owner's answer – a proposal awaiting acceptance, a question, a draft to review – does not
+  end it: the agent commits locally, as the third bullet asks, and keeps its session copy for the
+  next turn. This is the one place the term is defined; other rules use it in this sense.
 - Treat commit and push as separate decisions. A push failure or unavailable remote must never prevent the local commit. Owner-test handoff commits stay local: do not push solely because the owner is being asked to test. Push accumulated agent-created commits to the tracked remote when the unit of work finishes (except a response that is only an owner-test handoff), unless the owner has prohibited pushing or repository policy requires review through another path. While a unit of work continues, no clock decides a push: push when something outside this computer needs the commits – a test, a check or a deployment that runs from the remote, another person, or another computer – and before the thread hands over or stops (`SMART-RULE-0019`). Also push when the owner asked to push.
 - **In a brain repository the reply does not wait for the push.** Once a unit of work in the mechanics, the skill library or the memory is committed, the agent runs `session.py finish <name> --background` and gives its final response; the merge, the checks and the pushes run on in a process of their own. The per-prompt hook reports a finish that failed at the owner's next prompt; the agent opens that reply with the failure and repairs it before other work. No commit is made in a copy while its finish runs. The agent finishes in the foreground instead when the host has no per-prompt hook, when the reply says that something is released or ready for another person or another computer to pull, and when the owner asks. A project repository's push is not covered (`SMART-RULE-0048`).
+- **The answer comes first; the records follow.** When the agent already knows its answer to the
+  owner, it sends that answer as the turn's first message. Only then does it do the work that
+  records it in the brain: starting a session copy; writing or updating a task, a note, a log,
+  state or knowledge entry, or a rule file; rebuilding the task boards; running the checks and
+  committing; and starting the merge and push in the background (`session.py finish
+  --background`). The turn ends with one closing line naming what was recorded and where, then the
+  Git line of `SMART-RULE-0014`; a step that failed is named there and repaired at once. The first
+  message never says the records are written. An answer that reports the outcome of work – a
+  result, a check, a link to a file just made, a message sent – comes after that work, as before.
+  Only the order changes: what is recorded and committed is the same.
 - **Committed work a thread left behind is found by the next one.** A closed or archived thread is asked for no push of its own. `session.py start` names every other session copy whose commits have waited more than twelve hours to reach `main`; the agent that started the session finishes each of them (`--keep`, in the background where the bullet above allows it) without asking the owner, and tells the owner only what could not be merged: a conflict in a hand-written file, a failed check, or uncommitted changes that are not its own.
 - Never silently finish with committable agent-owned changes. The permitted reasons for no commit are: no durable change, no Git repository, the owner explicitly prohibited committing, validation or a hook failed, a merge/rebase/conflict is active, required Git identity or permission is unavailable, or the change cannot be separated safely from uncertain or unrelated files. The reply reports the commit, or the reason, as `SMART-RULE-0014` says.
 
@@ -466,6 +482,14 @@ Contract sections and when to read them, in section order:
   Git accounting under `SMART-RULE-0014`. Never claim parallel execution on a host that ran
   packets in sequence. Record the host and the model that actually ran each packet; never
   invent one.
+- **The check level travels in the packet.** A packet that changes code names its check level –
+  `small`, `ordinary` or `whole-build`, as the owner layer defines them, or `whole-build` where it
+  defines none – chosen by the conductor when it writes the packet (`delegation.py new-packet
+  --check-level`); a packet that changes no code says `none`. The worker tests as `SMART-RULE-0049`
+  says; the level decides the review and the rest of the checklist. A worker whose change turns out
+  bigger than its level – more lines than the level allows, or a new path for a secret, a
+  permission or an outside write – does not raise the level itself: it finishes the change, checks
+  it at its own level, and reports `level_raise` with the reason. The conductor decides.
 
 ## SMART-RULE-0026 – Version every change, and show it
 
@@ -520,8 +544,9 @@ Contract sections and when to read them, in section order:
 - **Search before repeating.** When something unexpected happens, an approach repeatedly fails, evidence conflicts or progress is blocked, use `/shared/skills/problem-recovery/` to search relevant brain knowledge before reinvestigating. Check the relevant API quirks when applicable. Bound recovery effort across the problem; a failed attempt may lead to research, a materially different hypothesis or a pending investigation.
 - **Bring in external evidence.** After meaningful implementation or investigation, including successful work, research external experience proportionately to improve the learning. This is not a routine prerequisite to experimentation. Distinguish source recommendations from locally verified outcomes and preserve provenance. Six Thinking Hats remains optional.
 - **Cross-check opportunistically.** Later sessions review eligible pending learning. Record the originating and reviewing models when known. Same-model and unknown-model reviews remain useful but do not count as independent-model review. Evidence status and review status are separate: model agreement alone never confirms an empirical claim. Investigate disagreements and their assumptions.
-- **Maintain and forget deliberately.** Agents may reversibly deduplicate, repair, narrow, refute, supersede or withdraw ordinary learning from routine retrieval when evidence supports it. Preserve history and valid exceptions. Age and frequency guide investigation but do not establish truth or justify retirement alone. Validate significant retirement by testing both non-use of obsolete advice and continued access to valid exceptions. Protected governance, owner decisions and raw evidence remain outside this maintenance authority.
+- **Maintain and forget deliberately.** Agents may reversibly deduplicate, repair, narrow, refute, supersede or withdraw ordinary learning from routine retrieval when evidence supports it. Preserve history and valid exceptions. Age and frequency guide investigation but do not establish truth or justify retirement alone. Validate significant retirement by testing both non-use of obsolete advice and continued access to valid exceptions. Protected governance, owner decisions and raw evidence remain outside this maintenance authority. Every such change an agent makes unasked is listed in the next weekly review with how to undo it. A learning the owner confirmed is never superseded or withdrawn this way: the agent asks instead, and an unanswered question changes nothing. A change the owner undoes is recorded on both records and is not made again. When the owner undoes two of the last five unasked changes of one kind, agents make no more of that kind until the weekly review has shown the owner why. A pair of records judged to both stand is recorded as judged and is not judged again without new evidence. One session makes at most ten unasked changes.
 - **Learn from use and owner input.** Distinguish retrieval from application, and usefulness from truth. Record helpful, ineffective, harmful or unknown outcomes with their evidence basis. Preserve owner feedback and classify it as preference, decision, usefulness assessment or factual observation. Apply it within its stated scope; investigate factual contradictions.
+- **Offer a rule the second time.** An owner correction about how to work that is not phrased as a standing instruction (CONTRACT §5.6) is recorded as a learning the first time, in the owner's words. Before recording one, the agent searches the learning records (`recall.py`) for the same correction. When the owner has given it before, in any session, the agent offers to make it a rule at the level CONTRACT §5.6 names, quoting both occasions, as one numbered suggestion with the draft rule text. The offer and the owner's answer are recorded on the learning. An answered offer is not made again unless the owner raises it. Whether two corrections are the same is the agent's judgement, and the offer says so, so the owner can say they differ.
 - **Interrupt only when needed.** Contact the owner when authority is required, a consequential trade-off needs judgement, uncertainty about their goals blocks a useful decision, or a finding materially affects current work. Failure or disagreement alone is not an escalation trigger. Ordinary maintenance stays silent.
 - **Present a weekly review.** When due during an active session, present new learning and substantive changes since the previous delivered review, including retirements and uncertainty. Track delivery; label a possible repeat after uncertain delivery. Presentation is not acceptance of proposed governance changes.
 - **Show each learning with its risk, impact and suggestion.** Whenever an agent shows the owner a learning – in the weekly review, a review of pending records, or a reply – each one states in plain words: the risk (what can go wrong, and how likely it is to happen again), the impact (high, medium or low, with one reason: what it would cost the owner, their business or their customers), and the suggestion (what the agent proposes, or "nothing: accept the risk" with the reason). A learning whose fix is already built says so and names the fix, so the owner is not asked to decide it again. Learnings shown together are listed by impact, highest first.
@@ -600,7 +625,7 @@ Contract sections and when to read them, in section order:
 - Claim work, not files. What a session is doing is recorded on the task it serves, never as a
   lock or a list of files. Overlap between sessions is found when their work is merged, where Git
   shows it as a conflict.
-- Merge back at every unit of work (`SMART-RULE-0009`): bring the branch up to date with `origin/main`, resolve any conflict, validate, push to `main`, and fast-forward the shared checkout. `session.py finish` does this and removes the worktrees once their branches are merged. With `--background` it does so after the reply, as `SMART-RULE-0009` allows. A conflict is reconciled as `SMART-RULE-0034` says, never overwritten.
+- Merge back at the end of every unit of work (`SMART-RULE-0009`): bring the branch up to date with `origin/main`, resolve any conflict, validate, push to `main`, and fast-forward the shared checkout. `session.py finish` does this and removes the worktrees once their branches are merged. With `--background` it does so after the reply, as `SMART-RULE-0009` allows. While a unit of work waits for the owner, its copy stays open: `session.py start <name>` with the name of that copy reopens it, bringing it up to date with `origin/main` first. A conflict is reconciled as `SMART-RULE-0034` says, never overwritten.
 - The shared checkout holds only merged work. It is where the owner reads and runs things, it is
   fast-forwarded under `SMART-RULE-0034`, and no session leaves uncommitted changes in it.
 - A session's delegated workers share its copy and branch by default. `SMART-RULE-0024` says which paths a worker may change, that only the conductor stages and commits, and when a worker gets a worktree of its own.
@@ -785,11 +810,11 @@ Contract sections and when to read them, in section order:
   hand to that area's session (the host's offer, where it has one) before doing anything beyond
   answering a quick question. It never carries another area's work on because the owner happened
   to raise it here, and it never leaves the owner to work out which lane a topic belongs to.
-- Every packet that changes code carries the pre-merge checklist. The conductor runs it again on
-  the merged tree before every push: the full unit suite, the code map check, the build, the
-  version and release-note checks, unique migration names, and a safe fallback when a read fails.
-  A push goes only after the checks pass, and CI results are read after each push, before the next
-  merge.
+- Every packet that changes code carries the pre-merge checklist: the tests `SMART-RULE-0049`
+  names, the code map check, the build, the version and release-note checks, unique migration
+  names, and a safe fallback when a read fails. The conductor runs the checklist again on the
+  merged tree before each push, with the tests `SMART-RULE-0049` gives the conductor. A push goes
+  only after the checks pass, and CI results are read after each push, before the next merge.
 - When the conductor's context reaches its checkpoint (`SMART-RULE-0019`), it hands over to one
   successor conductor and stops. The successor is the only thread the owner talks to.
 
@@ -801,7 +826,22 @@ Contract sections and when to read them, in section order:
 - Avoid duplicate checks only when successful results belong to the exact commit, comparison base and relevant configuration being validated. Restrict docs-only shortcuts to the project's explicit non-product definition; include both sides of renames, and run full checks when scope is unknown. Version and release-note checks still run where required; never skip executable documentation or generated-code inputs merely because of their location or extension.
 - Preserve validation of the exact committed tree, isolation from dirty working files, branch-movement protection, cleanup and all required checks. Unexpected failures or missing results block integration. Warn about local runtime differences from CI. Never use bypass flags or weaken tests to improve timings.
 - Validate cache keys, hit/miss/corruption paths and every skip condition. Record cold and warm per-step timings and concurrency comparisons with failures included. Keep one canonical project implementation of each check, and report which optimisations are active and which are inapplicable.
+- **Who runs which tests, and when.** This bullet is the one place this decision is written; other
+  rules point here.
+  - A worker, or any agent making a change, runs only the project's affected-tests command (next
+    bullet but one), at every check level. It never runs the full suite.
+  - The conductor runs the full suite once on the merged batch before each push, on a quiet
+    machine with no other test run in progress, and never starts two full runs at once. When the
+    project's CI runs the full suite on the push itself, the conductor reads CI's result instead.
+    A change the owner layer counts as a whole build is committed only after a full run that
+    includes it has passed.
+  - A failure in the full run is read before anything is rerun. When the batch's full suite fails,
+    the conductor reruns each merged branch's affected tests to find the branch that broke it,
+    takes that branch out of the batch and pushes the rest.
+  - Before a release to production, the full suite runs on the release tree, with whatever review
+    the owner layer asks for at release. A failure there is fixed before the release.
 - **A failed test is rerun once, alone, and stays named.** A check that runs before integration (a pre-push hook or CI) runs each failed test once more, on its own, after every other step has finished, so nothing else competes with it for the machine. A test that passes then counts as passed and is named in the check's output; one that fails again fails the check. Only the failed tests rerun, never the whole suite, and never more than once. A step with more failures than a small limit the project sets (5 unless it chooses another) is not rerun: that many failures is a fault. Each rerun is recorded outside the repository's tracked files, and the check warns when the same test has needed a rerun in 3 of its last 20 runs; such a test is reported to the owner and fixed, never left to the rerun.
+- **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
 - **Rolling push.** A conductor that merges several workers' branches pushes as soon as a merge is ready and no push is running. While a push's check runs, nothing is merged into the branch being pushed. Branches that finish during a push are merged when it returns and go out together in the next push. No push waits for a batch to be complete, and none is held back to save a check or a deployment.
 
 ## SMART-RULE-0050 – Check a fix on paper before it is built
@@ -818,3 +858,23 @@ Contract sections and when to read them, in section order:
 - The check is proportionate: a fix that changes only wording, layout or a message, and no
   decision the system makes, needs none.
 
+## SMART-RULE-0051 – A model earns unreviewed work on a known-answer check
+
+- Before a model does a kind of work whose results no stronger model or person reviews one at a
+  time – a worker route new to the brain, a model on the owner's own computer, a model that
+  changes records by itself in background maintenance – it answers the check set for that kind of
+  work, on the computer where it will run. A check set is a fixed list of invented examples whose
+  right answers are known, as long and as untidy as real work. A script marks the answers; no
+  model judges them.
+- Marking is strictest on the mistake that does harm. A wrong answer that deletes, replaces or
+  closes something true, or that breaks what passed before, is allowed at most once in a set. A
+  mistake that only leaves work undone counts as a plain wrong answer. The pass marks are written
+  beside the set before any model is marked, and a set carries its own version.
+- The result decides what that model may do unreviewed, kind by kind. It is recorded in the
+  owner's memory with the model, the computer, the set's version and the date. A model that fails
+  a kind does that kind only under review. A result is not reused for another version of the set
+  or another computer.
+- A check set holds only invented data (`SMART-RULE-0008`). It gains an example each time review
+  finds a mistake of its kind that the set did not catch, and its version changes with it.
+- Routes whose every result the conductor validates under `SMART-RULE-0024` need no check to go
+  on as they are.

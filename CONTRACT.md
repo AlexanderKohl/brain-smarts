@@ -4,11 +4,11 @@ title: Portable AI Brain Contract
 type: contract
 status: active
 schema_version: 0.2
-contract_version: 3.9.0
+contract_version: 3.10.0
 contract: /CONTRACT.md
 canonical: true
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-11-29T08:12:36+10:00
+updated: 2026-12-06T06:39:04+10:00
 owner: brain-owner
 ---
 

@@ -5,7 +5,7 @@ type: skill
 schema_version: 0.2
 contract: /CONTRACT.md
 created: 2026-09-17T17:14:19+10:00
-updated: 2026-11-22T10:43:35+10:00
+updated: 2026-12-06T06:39:04+10:00
 status: active
 owner: brain-owner
 scope: shared
@@ -79,6 +79,10 @@ Run at most one background worker per thread, at most three records per run, dep
 Keep evidence status separate from review status and usefulness. Retain old advice as refuted/superseded/withdrawn with reason and replacement/exception links; exclude it from current recommendations, but let targeted searches find its warning. Never retire solely because old or rarely used. Before relying on significant retirement, test an obsolete-advice scenario and a valid rare exception with a fresh agent when available. If that validation is unavailable, leave the significant retirement pending. Script checks and agent trials are reported separately.
 
 Owner preferences govern usefulness within their scope; decisions remain protected from automatic retirement. A usefulness judgement does not change factual truth. Preserve conflicting factual observations and investigate; record a directly contradicted claim as disputed/pending with the specific evidence, retaining the prior status history. For each retrieval/application record date, session, outcome helpful/ineffective/harmful/unknown and basis self_report/observed/independent where supported. Count retrieval and application separately; do not infer historical use. Accumulate per-session notes and fold them in at a natural checkpoint rather than writing on every lookup.
+
+Changes made unasked (`SMART-RULE-0028`, *Maintain and forget deliberately*) are kept undoable on the records themselves: the changed record names what changed it and how to undo it, and the next weekly snapshot lists each such change with that undo. A learning the owner confirmed is never changed this way; the session asks instead. An undo by the owner is written on both records of the pair, and the pair is not changed again. A pair judged to both stand is written on both records as judged, with the date, and is not judged again without new evidence. Before an unasked change, the session counts the owner's undos among the last five unasked changes of that kind: at two, it makes none of that kind and puts the reason in the next snapshot. One session makes at most ten unasked changes.
+
+Owner corrections (`SMART-RULE-0028`, *Offer a rule the second time*): before recording a correction about how to work, search the learning records for the same correction. A first occasion is recorded with the owner's words. On a second, offer the rule with both occasions quoted, and record the offer and the owner's answer (`kept` or `declined`) on the learning; an answered offer is not repeated unless the owner raises it.
 
 ## Index, board and weekly delivery
 

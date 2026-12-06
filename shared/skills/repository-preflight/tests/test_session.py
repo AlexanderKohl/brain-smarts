@@ -138,11 +138,39 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.shared_root(copy / "memory").resolve(), self.shared.resolve())
         self.assertEqual(git(self.shared, "status", "--porcelain"), "")
 
-    def test_start_refuses_a_name_in_use(self):
+    def test_start_reopens_its_own_copy_with_the_work_kept(self):
+        copy = self.start("alpha")
+        write(copy / "memory" / "notes.md", "alpha's draft\n")
+        commit_all(copy / "memory", "alpha drafts")
+        code, out = cli("--root", str(self.shared), "start", "alpha", "--sessions", str(self.sessions))
+        self.assertEqual(code, 0, out)
+        self.assertIn("(reopened)", out)
+        self.assertEqual((copy / "memory" / "notes.md").read_text(encoding="utf-8"), "alpha's draft\n")
+        self.assertEqual(git(copy / "memory", "rev-parse", "--abbrev-ref", "HEAD"), "session/alpha")
+
+    def test_reopen_brings_the_copy_up_to_date_with_main(self):
+        copy = self.start("alpha")
+        other = self.base / "other-memory"
+        git(self.base, "clone", "-q", str(self.base / "memory.git"), str(other))
+        write(other / "later.md", "merged by another session\n")
+        commit_all(other, "another session")
+        git(other, "push", "-q", "origin", "main")
+        code, out = cli("--root", str(self.shared), "start", "alpha", "--sessions", str(self.sessions))
+        self.assertEqual(code, 0, out)
+        self.assertTrue((copy / "memory" / "later.md").is_file())
+
+    def test_reopen_waits_for_a_running_finish(self):
         self.start("alpha")
+        with mock.patch("background.running", return_value=True):
+            code, out = cli("--root", str(self.shared), "start", "alpha", "--sessions", str(self.sessions))
+        self.assertEqual(code, 1)
+        self.assertIn("still running", out)
+
+    def test_start_refuses_a_folder_that_is_not_the_copy(self):
+        (self.sessions / "alpha").mkdir(parents=True)
         code, out = cli("--root", str(self.shared), "start", "alpha", "--sessions", str(self.sessions))
         self.assertEqual(code, 1)
-        self.assertIn("already exists", out)
+        self.assertIn("is not the session copy", out)
 
     def test_start_refuses_a_bad_name(self):
         code, out = cli("--root", str(self.shared), "start", "Alpha Session", "--sessions", str(self.sessions))

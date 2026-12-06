@@ -152,6 +152,29 @@ def remove_copy(root: Path, copy: Path, branch: str, made: list[str]) -> None:
         git(repo, "branch", "-D", branch)
 
 
+def reopen(root: Path, name: str, copy: Path) -> int:
+    """`start` of a copy that exists: a unit of work that waited for the owner goes on in the same
+    copy (SMART-RULE-0009, SMART-RULE-0038). Each repository's branch is brought up to date with
+    origin's main first; a conflict stops with the merge in progress, as finish does."""
+    import background
+    branch = f"session/{name}"
+    repos = session_repos(root, copy)
+    if not repos or any(git(path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != branch
+                        for _, _, path in repos):
+        print(f"{copy} already exists but is not the session copy {name}; choose another name")
+        return 1
+    if background.running(root, "finish", name):
+        print(f"a finish of {name} is still running in the background; wait for it to end, then start again")
+        return 1
+    for repo_name, repo, path in repos:
+        ok, what = merge_main(copy, repo_name, path, base_ref(repo))
+        print(f"{repo_name}: {what}")
+        if not ok:
+            return 1
+    print(f"session copy: {copy} (reopened)")
+    return 0
+
+
 def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | None = None) -> int:
     """Make the copy; `start_at` names a commit to begin a repository's branch at instead of origin."""
     if not NAME_RE.match(name):
@@ -160,8 +183,7 @@ def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | No
     copy = folder / name
     branch = f"session/{name}"
     if copy.exists():
-        print(f"{copy} already exists; finish that session or choose another name")
-        return 1
+        return reopen(root, name, copy)
     repos = repositories(root)
     for repo_name, repo in repos:
         fetched = git(repo, "fetch", "--quiet", "origin")
