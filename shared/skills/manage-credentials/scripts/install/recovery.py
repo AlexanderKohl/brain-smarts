@@ -51,8 +51,11 @@ ROWS: dict[str, dict] = {
     "checkout-not-proving": {
         "state": "the checkout, its clones or the owner files fail the proof of rights (and its configuration "
                  "is retired once installed)",
-        "step": "put the access lists on the checkout right (Users read only on C:\\dev and below), then run "
-                "first.py again", "run_by": OWNER, "python": NONE, "final": True},
+        "step": "put the access lists on the checkout right (Users read only on C:\\dev and below) with "
+                "scripts\\folder_rights.ps1 of this skill: from the checkout, run powershell -NoProfile "
+                "-ExecutionPolicy Bypass -File shared\\skills\\manage-credentials\\scripts\\folder_rights.ps1 "
+                "to list what it would change, then the same line with -EnsureUsersRead -Apply in a PowerShell "
+                "run as administrator; then run first.py again", "run_by": OWNER, "python": NONE, "final": True},
     "cli-usage": {
         "state": "start.py cli was given no command of its list",
         "step": "{root}\\start.py cli vaultctl status", "run_by": ROOT_START, "python": CURRENT_PYTHON,

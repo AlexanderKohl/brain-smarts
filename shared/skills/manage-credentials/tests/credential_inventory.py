@@ -207,7 +207,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         # is shown once, only when no browser opens
         ("admin_page/jobs.py", "Runner._event"), ("admin_page/jobs.py", "Runner._run"),
         ("admin_page/launch.py", "main"), ("admin_page/server.py", "App.assign"), ("admin_page/server.py", "App.state"),
-        ("admin_page/server.py", "Sources._relay"), ("admin_page/server.py", "Sources._stores"),
+        ("admin_page/sources.py", "Sources._relay"), ("admin_page/sources.py", "Sources._stores"),
         ("admin_page/server.py", "_open_browser"), ("admin_page/server.py", "main"),
         ("admin_page/server.py", "serve"),
         ("team_relay/commands.py", "relay_connect"), ("team_relay/commands.py", "relay_delete"),
@@ -606,6 +606,8 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "admin_page/health.py": "a journal record opened for its state only (it carries the provider's answer)",
     "admin_page/inventory.py": "a static entry's record opened for its field names only; pending-write records "
                                "(typed values) read for id, entry and time only",
+    "admin_page/inventory_relay.py": "no value of its own: the relay part of the inventory, split out of "
+                                     "admin_page/inventory.py and listed with it: names, states, epochs and codes",
     "admin_page/jobs.py": "the masked window's answer handed from the window host to the waiting command",
     "admin_page/operations.py": "no value of its own: the commands behind the page's actions (/api/act), split out "
                                 "of admin_page/server.py and listed with it: they run the commands and the ticks "
@@ -613,6 +615,8 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "admin_page/server.py": "no value of its own: names, states and codes on 127.0.0.1; listed here because it runs "
                             "the commands, the window host and the ticks signed with the store key (the stricter "
                             "class)",
+    "admin_page/sources.py": "no value of its own: where the page's data comes from, split out of "
+                             "admin_page/server.py and listed with it: it opens the stores and the relay client",
     "admin_page/windows.py": "values typed into the masked window, handed to the waiting job only",
     "team_relay/client.py": "the relay signing key and the store key as objects that sign; requests and answers of "
                             "provider calls (business data, never a credential of the provider)",

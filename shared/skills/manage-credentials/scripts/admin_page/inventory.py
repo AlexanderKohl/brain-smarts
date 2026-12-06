@@ -284,131 +284,9 @@ def _templates(team: Any, doc: dict | None) -> list[dict]:
 
 # ---------------------------------------------------------------- relay
 
-def _relay_kind(record: dict) -> str:
-    if record.get("per_person") is True:
-        return "per-person-signin"
-    return "shared-signin" if record.get("provider") in OAUTH_PROVIDERS else "static"
-
-
-def _whole(value: Any) -> int | None:
-    return value if type(value) is int and 0 < value < 10 ** 18 else None
-
-
-def _condition(row: Any, grants: list) -> dict | None:
-    """What the conditional mutations send back (R5, R7): the row's {cid, incarnation, revision} and
-    every grant's {person, incarnation, revision}, by person; None when the relay reports no row."""
-    if not isinstance(row, dict):
-        return None
-    cid, incarnation, revision = row.get("cid"), _whole(row.get("incarnation")), _whole(row.get("revision"))
-    if not (type(cid) is str and _NAME.fullmatch(cid) and incarnation and revision):
-        return None
-    found = []
-    for g in grants:
-        person, inc, rev = g.get("person"), _whole(g.get("incarnation")), _whole(g.get("revision"))
-        if not (type(person) is str and _NAME.fullmatch(person) and inc and rev):
-            return None  # a grant the page cannot name: the complete set cannot be shown (G4)
-        state = g.get("state")
-        found.append({"person": person, "incarnation": inc, "revision": rev,
-                      "state": state if type(state) is str and _RELAY_STATE.fullmatch(state) else None})
-    return {"cid": cid, "incarnation": incarnation, "revision": revision,
-            "grants": sorted(found, key=lambda g: _fold(g["person"]))}
-
-
-def _relay_credentials(doc: dict, status: dict | None, team_groups: dict, policy_doc: dict | None = None,
-                       person: str | None = None, admin: bool = False) -> list[dict]:
-    rows_by_name = {c.get("name"): c for c in (status or {}).get("credentials", []) if isinstance(c, dict)}
-    grants_by_name: dict[str, list] = {}
-    for g in (status or {}).get("grants", []) or []:
-        if isinstance(g, dict):
-            grants_by_name.setdefault(g.get("credential"), []).append(g)
-    schema_2 = doc.get("schema") == 2 and isinstance(policy_doc, dict) and policy_doc.get("schema") == 2
-    switched = {tuple(s) for s in (status or {}).get("switches", []) if isinstance(s, (list, tuple)) and len(s) == 2}
-    rows = []
-    for name, record in sorted((doc.get("credentials") or {}).items(), key=lambda item: _fold(item[0])):
-        if not (type(name) is str and _NAME.fullmatch(name) and isinstance(record, dict)):
-            continue
-        named = [g for g in record.get("groups") or [] if g in team_groups]
-        kind = _relay_kind(record)
-        row = rows_by_name.get(name)
-        relay: dict[str, Any] = {"disabled": ("credential", name) in switched}
-        if isinstance(row, dict):
-            if type(row.get("state")) is str and _RELAY_STATE.fullmatch(row["state"]):
-                relay["state"] = row["state"]
-            relay["ended"] = row.get("ended") is True
-            relay["uncertain"] = row.get("uncertain") is True and not relay["ended"]
-        if type(record.get("provider")) is str and _PROVIDER.fullmatch(record["provider"]):
-            relay["provider"] = record["provider"]
-        fields = row.get("fields") if isinstance(row, dict) else []
-        condition = _condition(row, grants_by_name.get(name, []))
-        if condition is not None:
-            relay["condition"] = condition
-        users = {"people": _names(p for g in named for p in team_groups[g]), "groups": _names(named)}
-        found = {"name": name, "kind": kind, "home": "relay", "group": None,
-                 "fields": sorted({f for f in fields or () if type(f) is str and _FIELD.fullmatch(f)}, key=_fold),
-                 "users": users, "refresher": "the relay" if kind != "static" else None,
-                 "health": health.of_relay_row(row) if status is not None else health.UNKNOWN,
-                 "last_refresh": health.last_refresh(row), "relay": relay}
-        if schema_2:
-            from secret_store import access
-            found["users"] = {"people": _names(access.readers_v2(policy_doc, record)), "groups": []}
-            found["access"] = _access(policy_doc, record, person, admin)
-        rows.append(found)
-    return rows
-
-
-def _connected(doc: dict, status: dict | None) -> dict[str, set[str]]:
-    """{person: relay credentials connected to their own account}: serving, not ended, not uncertain,
-    and made for the account the relay document assigns that person now (as assign.state)."""
-    found: dict[str, set[str]] = {}
-    for g in (status or {}).get("grants", []):
-        if not isinstance(g, dict) or g.get("state") != "serving" or g.get("ended") or g.get("uncertain"):
-            continue
-        record = (doc.get("credentials") or {}).get(g.get("credential")) or {}
-        assigned = str((record.get("accounts") or {}).get(g.get("person")) or "").lower()
-        if assigned and assigned == str(g.get("account") or "").lower():
-            found.setdefault(g.get("person"), set()).add(g.get("credential"))
-    return found
-
-
-def _load_relay(clone: Any, client: Any, team: Any, team_groups: dict, brain_root: Any,
-                pull: Callable, read: Callable, verify: Callable) -> tuple[dict, dict | None, dict | None, dict]:
-    """(relay home, verified document or None, relay status or None, top-level relay object)."""
-    if clone is None or team is None or not (Path(clone) / ".git").is_dir():
-        return (_home("not-configured", None, None, brain_root), None, None, {"state": "not configured"})
-    try:
-        pull(clone)
-        doc = read(clone)
-    except Exception:  # noqa: BLE001
-        return (_home("failed", "clone-unavailable", HOME_COMMANDS["relay"], brain_root), None, None,
-                {"state": "not configured" if client is None else "not reachable", "code": "clone-unavailable"})
-    if doc is None:
-        return (_home("not-configured", None, HOME_COMMANDS["relay"], brain_root), None, None,
-                {"state": "not configured"})
-    try:
-        verify(doc, team.policy)
-    except Exception:  # noqa: BLE001
-        return (_home("failed", "verify-failed", HOME_COMMANDS["relay"], brain_root), None, None,
-                {"state": "not configured" if client is None else "not reachable", "code": "verify-failed",
-                 "document_epoch": None})
-    epoch = doc.get("epoch") if type(doc.get("epoch")) is int else None
-    relay: dict[str, Any] = {"state": "not configured", "document_epoch": epoch, "relay_epoch": None, "version": None}
-    if client is None:
-        return _home("loaded", epoch=epoch), doc, None, relay
-    try:
-        status = client.admin("status")
-        if not isinstance(status, dict):
-            raise TypeError("status")
-    except Exception as error:  # noqa: BLE001
-        code = "relay-not-reachable" if type(error).__name__ == "RelayUnreachable" else "relay-refused"
-        relay.update({"state": "not reachable", "code": code})
-        return _home("not-reachable", code, HOME_COMMANDS["relay"], brain_root, epoch=epoch), doc, None, relay
-    relay["state"] = "reachable"
-    relay["relay_epoch"] = status.get("relay_epoch") if type(status.get("relay_epoch")) is int else None
-    version = status.get("version")
-    relay["version"] = version if type(version) is str and _VERSION.fullmatch(version) else None
-    if status.get("state") == "invalid":
-        relay["code"] = "relay-refused"  # it refuses every call: a newer version does not verify
-    return _home("loaded", epoch=epoch), doc, status, relay
+# _relay_kind, _whole, _condition, _relay_credentials, _connected and _load_relay are in
+# admin_page/inventory_relay.py (split out without a change of behaviour); imported at the end of
+# this file.
 
 
 # ---------------------------------------------------------------- people, groups, requests
@@ -797,3 +675,8 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
                 "credentials": credentials, "people": people, "waiting": waiting, "groups": groups,
                 "relay": relay, "computer": computer, "skill_version": skill,
                 "schema": schema, "templates": templates, "requests": found_requests, "migration": migrating}
+
+
+# The relay readers, split out (credential skill 1.2.0); imported last, so both import orders work.
+from .inventory_relay import (_condition, _connected, _load_relay, _relay_credentials,  # noqa: E402,F401
+                              _relay_kind, _whole)
