@@ -144,9 +144,25 @@ class SecretRepo:
             finally:
                 _HELD.pop(key, None)
 
-    def commits(self) -> list[str]:
-        """Commits reachable from HEAD, newest first."""
-        return self._out("rev-list", "HEAD").split() if self.head() else []
+    def commits(self, name: str | None = None) -> list[str]:
+        """Commits reachable from HEAD, newest first; with name, only those that change that file
+        (by name: no blob is read)."""
+        if not self.head():
+            return []
+        return self._out("rev-list", "HEAD", *(("--", name) if name else ())).split()
+
+    def commit_time(self, commit: str) -> int | None:
+        """The time Git recorded for commit, in seconds; unsigned (a policy carries no time of its own)."""
+        found = self._git("log", "-1", "--format=%ct", commit, check=False)
+        text = found.stdout.decode("ascii", "replace").strip()
+        return int(text) if found.returncode == 0 and text.isdigit() else None
+
+    def on_remote(self, commit: str) -> bool | None:
+        """Whether commit is in the remote branch as this clone last fetched it; None when the clone
+        holds no remote branch. No fetch."""
+        if self._rev(self._remote_ref()) is None:
+            return None
+        return self._is_ancestor(commit, self._remote_ref())
 
     def read_at(self, commit: str, name: str) -> Any:
         found = self._git("cat-file", "blob", f"{commit}:{name}", check=False)

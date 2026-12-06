@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "admin_page/schemas/history.json",
+  "title": "The activity history the admin page shows",
+  "description": "What activity.load returns and GET /api/history sends (credential skill 1.2.0): the versions of the team policy and of relay.json in this computer's clones, newest first, at most 100, each checked again against the version before it. Names, logins, computers, template names, credential ids, request ids, epochs, commits and times only; never a value, command output or exception text. A version that does not verify is shown unverified with its epoch only, and nothing older is shown. Times are seconds since the epoch, as Git recorded them (unsigned).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rows", "cut", "as_of"],
+  "properties": {
+    "rows": {"type": "array", "items": {"$ref": "#/$defs/row"}, "description": "newest first (a sequence), at most 100"},
+    "cut": {
+      "type": "array",
+      "description": "why rows are missing, by name: a clone that could not be read, a version that did not verify, the bound of 100",
+      "items": {"enum": ["history-unreadable", "history-unverified", "limit", "relay-unavailable", "team-unavailable"]}
+    },
+    "as_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["team", "relay"],
+      "description": "when each clone last fetched from GitHub (its FETCH_HEAD), or null: what On GitHub was read against",
+      "properties": {
+        "team": {"type": ["integer", "null"]},
+        "relay": {"type": ["integer", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"},
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["time", "time_source", "person", "computer", "recovery_key", "repository", "epoch", "words", "commit", "verified", "on_github", "served"],
+      "properties": {
+        "time": {"type": ["integer", "null"], "description": "the commit's time as Git recorded it"},
+        "time_source": {"const": "git"},
+        "person": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}], "description": "who signed the version; null when unverified or signed with the recovery key"},
+        "computer": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+        "recovery_key": {"type": "boolean", "description": "signed with the team's recovery key"},
+        "repository": {"enum": ["team", "relay"]},
+        "epoch": {"type": ["integer", "null"]},
+        "words": {"type": "array", "items": {"type": "string", "maxLength": 400}, "description": "what changed, names only, in a fixed order; the last is the epoch"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+        "verified": {"type": "boolean"},
+        "on_github": {"type": ["boolean", "null"], "description": "in the branch on GitHub as the clone last fetched it (as_of); null when that cannot be told"},
+        "served": {"enum": ["served", "not-served", "unknown"], "description": "the relay reports this epoch or a later one; unknown when the relay was not reachable, refuses, or the version is unverified"}
+      }
+    }
+  }
+}

@@ -207,6 +207,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         # is shown once, only when no browser opens
         ("admin_page/jobs.py", "Runner._event"), ("admin_page/jobs.py", "Runner._run"),
         ("admin_page/launch.py", "main"), ("admin_page/server.py", "App.assign"), ("admin_page/server.py", "App.state"),
+        ("admin_page/server.py", "App.history"),  # 1.2.0: the history's traceback, to this terminal only
         ("admin_page/sources.py", "Sources._relay"), ("admin_page/sources.py", "Sources._stores"),
         ("admin_page/server.py", "_open_browser"), ("admin_page/server.py", "main"),
         ("admin_page/server.py", "serve"),
@@ -617,6 +618,11 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
                             "class)",
     "admin_page/sources.py": "no value of its own: where the page's data comes from, split out of "
                              "admin_page/server.py and listed with it: it opens the stores and the relay client",
+    "admin_page/activity.py": "no value of its own: the activity history and publication status (1.2.0): names, "
+                              "logins, epochs, commits and times; listed here because it opens the team store and "
+                              "reads the indexes it can for credential names (team.entry_names), the stricter class",
+    "team_relay/history.py": "no value of its own: the versions of relay.json checked again and described by name; "
+                             "listed with team_relay/document.py, whose git it uses",
     "admin_page/windows.py": "values typed into the masked window, handed to the waiting job only",
     "team_relay/client.py": "the relay signing key and the store key as objects that sign; requests and answers of "
                             "provider calls (business data, never a credential of the provider)",
@@ -669,6 +675,8 @@ NO_CREDENTIAL: dict[str, str] = {  # module -> why none does
     "secret_store/request_check.py": "the vocabulary of an assignment request and the checks of its shape, "
                                      "split out of secret_store/request.py: actions, homes, field names, "
                                      "hashes, logins and account addresses; it opens no object",
+    "secret_store/history.py": "the versions of policy.json read through SecretRepo.commits and read_at, checked "
+                               "again and described by name: logins, computers, template names and ids; no object",
     "secret_store/access.py": "readers, callers, managers and account requirements computed from policy and "
                               "relay.json documents: logins and ids only",
 }

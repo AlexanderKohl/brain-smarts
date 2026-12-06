@@ -501,9 +501,22 @@ def finish(team: Any, clone: Any = None, check: Callable[[dict], dict] | None = 
 
 # -- the page's view (M4) --------------------------------------------------------------------------
 def served(relay_status: dict | None, policy_epoch: int, relay_epoch: int) -> bool:
-    """The relay serves the pair: its status reports this policy epoch and this relay epoch."""
-    return bool(relay_status) and relay_status.get("policy_epoch") == policy_epoch \
-        and relay_status.get("relay_epoch") == relay_epoch and relay_status.get("state") != "invalid"
+    """The relay serves the pair: its status reports this policy epoch and this relay epoch, or later ones."""
+    return type(policy_epoch) is int and type(relay_epoch) is int \
+        and served_at_least(relay_status, policy_epoch, relay_epoch)
+
+
+def served_at_least(relay_status: dict | None, policy_epoch: int | None = None, relay_epoch: int | None = None) -> bool:
+    """The relay serves at least these epochs: its status (relay-status: policy_epoch and relay_epoch, the
+    versions it pulled and verified) reports each given epoch or a later one, and it is not invalid. An
+    epoch given as None is not asked about; a status that reports no whole number for one asked is False."""
+    if not isinstance(relay_status, dict) or relay_status.get("state") == "invalid":
+        return False
+    for key, wanted in (("policy_epoch", policy_epoch), ("relay_epoch", relay_epoch)):
+        held = relay_status.get(key)
+        if wanted is not None and not (type(held) is int and type(wanted) is int and held >= wanted):
+            return False
+    return policy_epoch is not None or relay_epoch is not None
 
 
 def state(team: Any, doc: dict | None, relay_status: dict | None = None) -> dict:

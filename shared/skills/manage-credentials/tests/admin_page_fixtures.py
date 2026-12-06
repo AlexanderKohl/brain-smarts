@@ -285,7 +285,7 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def load(self, team=True, personal=True, client=None, verify=None, pull=None, invited=("erin", "Bob"),
-             pending=None, team_fail=None):
+             pending=None, team_fail=None, published=None):
         team_store = Store(self.folder, True, fail=team_fail) if team else None
         personal_store = Store(self.folder, False) if personal else None
         self.team_store, self.personal_store = team_store, personal_store
@@ -301,7 +301,7 @@ class Base(unittest.TestCase):
                                                      "expires": now + 60, "stage": "requested"}] if store.team else []),
             writes=lambda store: {"fedcba9876543210": {"repository": store.policy.repository, "entry": "Bank",
                                                        "plain": {"x": SENTINEL}, "time": 5, "group": "personal"}},
-            brain_root=Path("C:/brain"), version=lambda: "0.8.0", now=lambda: 1000.0)
+            brain_root=Path("C:/brain"), version=lambda: "0.8.0", now=lambda: 1000.0, published=published)
 
 
 

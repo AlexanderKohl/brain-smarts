@@ -127,7 +127,8 @@ def _load_relay(clone: Any, client: Any, team: Any, team_groups: dict, brain_roo
                 {"state": "not configured" if client is None else "not reachable", "code": "verify-failed",
                  "document_epoch": None})
     epoch = doc.get("epoch") if type(doc.get("epoch")) is int else None
-    relay: dict[str, Any] = {"state": "not configured", "document_epoch": epoch, "relay_epoch": None, "version": None}
+    relay: dict[str, Any] = {"state": "not configured", "document_epoch": epoch, "relay_epoch": None,
+                             "served_policy_epoch": None, "version": None}
     if client is None:
         return inv._home("loaded", epoch=epoch), doc, None, relay
     try:
@@ -140,6 +141,10 @@ def _load_relay(clone: Any, client: Any, team: Any, team_groups: dict, brain_roo
         return inv._home("not-reachable", code, inv.HOME_COMMANDS["relay"], brain_root, epoch=epoch), doc, None, relay
     relay["state"] = "reachable"
     relay["relay_epoch"] = status.get("relay_epoch") if type(status.get("relay_epoch")) is int else None
+    # The team policy epoch the relay pulled and verified (relay-status policy_epoch; credential skill 1.2.0):
+    # what the page compares the team home's epoch with to say whether a change is served yet.
+    served = status.get("policy_epoch")
+    relay["served_policy_epoch"] = served if type(served) is int else None
     version = status.get("version")
     relay["version"] = version if type(version) is str and inv._VERSION.fullmatch(version) else None
     if status.get("state") == "invalid":

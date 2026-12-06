@@ -67,7 +67,8 @@ class InventoryTests(Base):
 
     def test_a_home_carries_structured_fields_only_and_status_is_never_called(self):
         """store.status() is free text and opens a hand-over file to name it: the page never calls
-        it; a home is its state, a registered code, the terminal command and the epoch."""
+        it; a home is its state, a registered code, the terminal command, the epoch and (1.2.0) whether its
+        newest commit is on GitHub."""
         calls = []
 
         def status(store):
@@ -83,10 +84,27 @@ class InventoryTests(Base):
         self.assertEqual(calls, [])
         for loaded in (data, failed):
             for home in loaded["homes"].values():
-                self.assertLessEqual(set(home), {"state", "code", "command", "epoch"})
+                self.assertLessEqual(set(home), {"state", "code", "command", "epoch", "on_github"})
             self.assertNotIn(SENTINEL, json.dumps(loaded))
             self.assertEqual(validate(loaded, INVENTORY, INVENTORY, OTHERS), [])
         self.assertNotIn("status", INVENTORY["$defs"]["home"]["properties"])
+
+    def test_publication_fields_of_the_latest_change(self):
+        """1.2.0: the policy epoch the relay serves, and whether each loaded home's newest commit is on
+        GitHub; unknown (null) when that cannot be told, never a guess."""
+        data = self.load(published=lambda team, clone: (True, False))
+        self.assertEqual(data["relay"]["served_policy_epoch"], STATUS["policy_epoch"])
+        self.assertEqual((data["homes"]["team"]["on_github"], data["homes"]["relay"]["on_github"]), (True, False))
+        self.assertNotIn("on_github", data["homes"]["personal"])
+        self.assertEqual(validate(data, INVENTORY, INVENTORY, OTHERS), [])
+        for published in (None, lambda team, clone: (_ for _ in ()).throw(RuntimeError(SENTINEL)),
+                          lambda team, clone: ("yes", 1)):
+            data = self.load(published=published)
+            self.assertEqual((data["homes"]["team"]["on_github"], data["homes"]["relay"]["on_github"]), (None, None))
+            self.assertNotIn(SENTINEL, json.dumps(data))
+        down = self.load(client=Client(error=type("RelayUnreachable", (Exception,), {})(SENTINEL)))
+        self.assertNotIn("served_policy_epoch", {k: v for k, v in down["relay"].items() if v is not None})
+        self.assertEqual(validate(down, INVENTORY, INVENTORY, OTHERS), [])
 
     def test_relay_unreachable(self):
         data = self.load(client=Client(error=type("RelayUnreachable", (Exception,), {})(SENTINEL)))
@@ -149,7 +167,7 @@ class InventoryTests(Base):
         self.assertEqual(data["computer"]["unfinished"], [{"id": "fedcba9876543210", "home": "personal",
                                                            "entry": "Bank", "time": 5}])
         self.assertEqual(data["relay"], {"state": "reachable", "document_epoch": 12, "relay_epoch": 12,
-                                         "version": "0.7.1"})
+                                         "served_policy_epoch": 7, "version": "0.7.1"})
 
     def test_every_code_registered(self):
         for kwargs in ({}, {"verify": lambda d, p: (_ for _ in ()).throw(ValueError())},

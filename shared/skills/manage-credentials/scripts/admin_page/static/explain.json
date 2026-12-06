@@ -84,11 +84,9 @@
     }
   ],
   "later": {
-    "activity": "This list is this session's jobs, kept in memory only. A lasting record of who changed what is not on the page yet; the relay's own log is under relay-log.",
     "roles": "Owners, co-managers and requests are on the Credential detail and Requests screens. Moving a credential between homes is on the Move screen.",
     "move": "Move it to another home, or hand a sign-in over to the relay, on the Move screen.",
-    "groups": "Groups are Stage 1's way to share. Stage 2 replaces them with people and live templates: run the migration (Migration screen).",
-    "publication": "The page shows the command's own result, as the terminal does. Whether a change has reached GitHub and the relay is not shown for each change yet."
+    "groups": "Groups are Stage 1's way to share. Stage 2 replaces them with people and live templates: run the migration (Migration screen)."
   },
   "codes": {
     "started": "Started.",
@@ -256,6 +254,43 @@
       "abandoned": "Abandoned: never stored",
       "recovery": "Recovery: sign in afresh at the relay",
       "finished": "Finished"
+    }
+  },
+  "history": {
+    "intro": "Who changed the team store and the relay, newest first, and whether each change is on GitHub and served by the relay. The rows are the versions of the team policy and of relay.json in this computer's copies, each checked again against the one before it; names only, never a value.",
+    "reading": "Reading the history from this computer's copies...",
+    "empty": "No change found in this computer's copies.",
+    "jobs": "Kept in memory only, for this session.",
+    "time_note": "The time Git recorded for the change. It is not signed: the change itself carries no time.",
+    "unverified": "This version did not verify against the one before it, so who made it and what it changed are not shown, and nothing older is shown.",
+    "who": {
+      "recovery": "the recovery key",
+      "unknown": "unknown signer"
+    },
+    "on_github": {
+      "true": "yes",
+      "false": "not yet",
+      "null": "unknown"
+    },
+    "served": {
+      "served": "served",
+      "not-served": "not yet",
+      "unknown": "unknown"
+    },
+    "as_of": "On GitHub as this computer last fetched it: ",
+    "cut": {
+      "history-unreadable": "A copy's history could not be read to the end; older changes are not shown. The terminal command for that home says more.",
+      "history-unverified": "A version did not verify; it is marked, and nothing older than it is shown.",
+      "limit": "Only the newest 100 changes are shown.",
+      "relay-unavailable": "The relay's changes are not shown: this computer has no verified copy of relay.json.",
+      "team-unavailable": "The team store's changes are not shown: it could not be opened here."
+    },
+    "status": {
+      "not_on_github": "The change is not on GitHub yet.",
+      "github_unknown": "Unknown whether the change is on GitHub.",
+      "served_unknown": "The change is on GitHub; unknown whether the relay serves it.",
+      "not_served": "The change is on GitHub; the relay does not serve it yet.",
+      "served": "The change is on GitHub and the relay serves it."
     }
   }
 }

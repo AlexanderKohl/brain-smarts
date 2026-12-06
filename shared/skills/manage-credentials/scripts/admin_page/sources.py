@@ -2,6 +2,7 @@
 admin_page/server.py without a change of behaviour (credential skill 1.2.0, SMART-RULE-0041).
 
   Sources().load() -> dict          the inventory, through inventory.load
+  Sources().history(relay) -> dict   the activity history (1.2.0), through activity.load
   Sources().assigner()              the relay assigner of this computer
   Sources().operations(), .moves()  the commands behind the page's actions
 
@@ -64,6 +65,13 @@ class Sources:
             return team_github.pending(team_github.repository_of(team._remote_url()))
 
         return inventory.load(team, personal, clone, client, invited if team is not None else [])
+
+    def history(self, relay: Any) -> dict:
+        """The activity history (credential skill 1.2.0, activity.load); relay is what /api/state sent last."""
+        from . import activity
+        team, _personal = self._stores()
+        clone, _client = self._relay()
+        return activity.load(team, clone, relay)
 
     def assigner(self) -> Any:
         from team_relay import page

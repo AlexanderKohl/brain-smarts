@@ -155,7 +155,8 @@
         "state": {"enum": ["loaded", "not-configured", "failed", "not-reachable"]},
         "code": {"$ref": "#/$defs/code", "description": "why the home did not load"},
         "command": {"type": "string", "description": "the terminal command to run instead (forms.command_line)"},
-        "epoch": {"type": ["integer", "null"], "description": "the policy or relay document epoch"}
+        "epoch": {"type": ["integer", "null"], "description": "the policy or relay document epoch"},
+        "on_github": {"type": ["boolean", "null"], "description": "1.2.0, a loaded team or relay home: its newest commit is in the branch on GitHub as the clone last fetched it; null when that cannot be told"}
       }
     },
     "credential": {
@@ -423,6 +424,7 @@
         "code": {"$ref": "#/$defs/code"},
         "document_epoch": {"type": ["integer", "null"]},
         "relay_epoch": {"type": ["integer", "null"]},
+        "served_policy_epoch": {"type": ["integer", "null"], "description": "1.2.0: the team policy epoch the relay reports it pulled and verified (relay-status policy_epoch)"},
         "version": {"type": ["string", "null"], "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}
       }
     },

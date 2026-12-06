@@ -81,6 +81,7 @@
     if (S.ended) return;
     S.ended = true;
     clearInterval(S.peopleTimer);
+    clearInterval(S.publicationTimer);
     clearTimeout(S.jobTimer);
     setStatus("This page's session has ended. Run the command again for a new page.", "bad");
   }
@@ -141,7 +142,7 @@
     const id = identity();
     $("who").textContent = (id.person ? id.person + (id.computer ? " on " + id.computer : "") : "no identity") +
       (id.mode === "member" ? " (member mode)" : id.administrator ? " (administrator)" : "");
-    setStatus("Read at " + new Date().toLocaleTimeString());
+    setStatus("Read at " + new Date().toLocaleTimeString() + publication());
     // Once the migration is served, and under templates, Migration and Groups have nothing left to do.
     const m = inv().migration;
     for (const [screen, gone] of [["migration", !!(m && m.state === "served")], ["groups", schema2()]]) {
@@ -164,6 +165,7 @@
     }
     clearInterval(S.peopleTimer);
     S.peopleTimer = null;
+    if (screen === "activity") S.history = null;  // the history is read each time the screen opens (1.2.0)
     if (screen === "people") S.peopleTimer = setInterval(load, 30000);  // computers waiting, live (1.2)
     render();
     window.scrollTo(0, 0);
@@ -220,16 +222,67 @@
   async function act(id, fields) {
     if (S.job && ACTIVE.includes(S.job.state)) { setStatus(codeText("job-running"), "bad"); return null; }
     setStatus("Working...");
+    const before = epochs();
     const answer = await api("POST", "/api/act", {action: id, fields: fields || {}});
     if (answer.status !== 200) { setStatus("Refused: " + codeText(answer.data.code || "unregistered"), "bad"); return null; }
     const r = answer.data;
     if (r.result === "started" && r.job) { S.job = r.job; renderJob(); pollJob(); return r; }
     if (!["checked", "compared"].includes(r.result)) await load();
+    if (r.result === "changed") noteChange(before);
     // A person-wide suspension names every part it did (parts), also when a later part failed.
     const parts = Array.isArray(r.parts) && r.parts.length ? " Done: " + r.parts.map(codeText).join(" ") : "";
     if (r.result === "refused") { setStatus("Refused: " + codeText(r.code || "refused") + parts, "bad"); return null; }
-    setStatus(codeText(r.result) + parts, ["changed", "requested", "checked", "compared"].includes(r.result) ? "good" : "");
+    setStatus(codeText(r.result) + parts + publication(), ["changed", "requested", "checked", "compared"].includes(r.result) ? "good" : "");
     return r;
+  }
+
+  // ------------------------------------------------------------ publication of the latest change (1.2.0)
+  // After a change, every read of the state says where it stands until the relay serves it: not yet on
+  // GitHub, on GitHub and not served yet, or served. When the page cannot tell (the relay not reachable or
+  // refusing, a clone that cannot say), it says unknown, never served. The state is read again every 30
+  // seconds until then, at most ten times.
+
+  function epochs() {
+    const data = inv();
+    const team = ((data.homes || {}).team || {}).epoch;
+    const relay = (data.relay || {}).document_epoch;
+    return {team: typeof team === "number" ? team : null, relay: typeof relay === "number" ? relay : null};
+  }
+
+  function noteChange(before) {
+    const after = epochs();
+    const changed = {};
+    for (const repo of ["relay", "team"]) if (after[repo] !== null && after[repo] !== before[repo]) changed[repo] = after[repo];
+    S.publication = Object.keys(changed).length ? changed : null;
+    S.publicationReads = 0;
+    clearInterval(S.publicationTimer);
+    S.publicationTimer = S.publication ? setInterval(load, 30000) : null;
+  }
+
+  // The least advanced of the changed homes decides (a fixed order, the steps a change goes through).
+  const PUBLICATION = ["not_on_github", "github_unknown", "served_unknown", "not_served", "served"];
+  function publication() {
+    const p = S.publication;
+    if (!p || !S.explain) return "";
+    const data = inv();
+    const relay = data.relay || {};
+    const reachable = relay.state === "reachable" && !relay.code;
+    const steps = Object.keys(p).map((repo) => {
+      const onGithub = ((data.homes || {})[repo] || {}).on_github;
+      if (onGithub === false) return 0;
+      if (onGithub !== true) return 1;
+      const held = repo === "team" ? relay.served_policy_epoch : relay.relay_epoch;
+      if (!reachable || typeof held !== "number") return 2;
+      return held >= p[repo] ? 4 : 3;
+    });
+    const step = Math.min(...steps);
+    S.publicationReads = (S.publicationReads || 0) + 1;
+    if (step === 4 || S.publicationReads > 10) {
+      S.publication = null;
+      clearInterval(S.publicationTimer);
+      S.publicationTimer = null;
+    }
+    return " " + S.explain.history.status[PUBLICATION[step]];
   }
 
   function actButton(id, label, fields, opts) {
@@ -539,8 +592,8 @@
   // ------------------------------------------------------------ the screens from Credentials to Help (screens.js)
 
   const {
-    credentialTable, renderActivity, renderAdd, renderComputer, renderCredentials, renderDetail,
-    renderGroups, renderHelp, renderMigration, renderPeople, renderRequests, renderTemplates
+    credentialTable, renderAdd, renderComputer, renderCredentials, renderDetail,
+    renderGroups, renderMigration, renderPeople, renderRequests, renderTemplates
   } = window.AdminPageScreens({
     $, ACTIVE, HOMES, KINDS, S, SEVERITY, act, actButton, action, api, askBox, canAct, closeDialog, codeText,
     commandLine, confirmBox, copyButton, credentialName, fill, form, h, healthPill, homeCard, homeState,
@@ -555,6 +608,13 @@
     $, HOMES, KINDS, S, act, action, canAct, codeText, confirmBox, fill, h, inv, isAdmin, pill, setStatus
   });
   delete window.AdminPageMoves;
+
+  // ------------------------------------------------------------ Activity and Help (activity.js, 1.2.0)
+
+  const {renderActivity, renderHelp} = window.AdminPageActivity({
+    $, HOMES, S, action, api, codeText, commandLine, fill, form, h, model, pill, when
+  });
+  delete window.AdminPageActivity;
 
   // ------------------------------------------------------------ start
 

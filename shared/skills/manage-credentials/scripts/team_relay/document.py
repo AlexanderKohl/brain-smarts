@@ -221,13 +221,36 @@ def retired_along(versions: list[dict]) -> dict:
 
 def history(clone: Path) -> list[dict]:
     """Every version of relay.json in the clone's history, newest first."""
-    log = _git(clone, "log", "--format=%H", "--", FILE)
+    return [doc for _commit, _time, doc in history_commits(clone)]
+
+
+def history_commits(clone: Path, limit: int | None = None) -> list[tuple[str, int | None, dict]]:
+    """(commit, the time Git recorded for it in seconds, version) of every version of relay.json in the
+    clone's history, newest first; at most limit when given. A version git cannot show is left out."""
+    log = _git(clone, "log", "--format=%H %ct", *((f"-n{int(limit)}",) if limit else ()), "--", FILE)
     versions = []
-    for commit in log.stdout.decode("ascii").split():
+    for line in log.stdout.decode("ascii").splitlines():
+        commit, _, when = line.partition(" ")
         shown = _git(clone, "show", f"{commit}:{FILE}", check=False)
         if shown.returncode == 0:
-            versions.append(canonical.loads(shown.stdout))
+            versions.append((commit, int(when) if when.isdigit() else None, canonical.loads(shown.stdout)))
     return versions
+
+
+def on_remote(clone: Path, commit: str | None = None) -> bool | None:
+    """Whether commit (HEAD when None) is in the branch on GitHub as the clone last fetched it; None
+    when that cannot be told (no remote branch, no commit, not a clone). No fetch."""
+    try:
+        branch = _branch(clone)
+        remote = _git(clone, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}", check=False)
+        target = _git(clone, "rev-parse", "-q", "--verify", f"{commit or 'HEAD'}^{{commit}}", check=False)
+    except SecretStoreError:
+        return None
+    if remote.returncode != 0 or target.returncode != 0:
+        return None
+    found = _git(clone, "merge-base", "--is-ancestor", target.stdout.decode("ascii").strip(),
+                 f"refs/remotes/origin/{branch}", check=False).returncode
+    return True if found == 0 else False if found == 1 else None
 
 
 def _logins(value: Any, people: dict) -> bool:

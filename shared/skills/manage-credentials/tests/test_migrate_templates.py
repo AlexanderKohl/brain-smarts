@@ -141,8 +141,20 @@ class SequenceFiveTests(unittest.TestCase):
         self.assertEqual((done["state"], done["actions"]), ("served", []))
         self.assertTrue(mt.served(status, 42, 8))
         self.assertFalse(mt.served({**status, "relay_epoch": 7}, 42, 8))
+        self.assertTrue(mt.served({**status, "relay_epoch": 9}, 42, 8))  # a later pair holds this one
+        self.assertFalse(mt.served({**status, "state": "invalid"}, 42, 8))
+        self.assertFalse(mt.served(status, 42, None))
         before = mt.state(SimpleNamespace(policy=c.p41), c.relay7)
         self.assertEqual(before["actions"], ["gate", "compare", "publish"])
+
+    def test_served_at_least_asks_only_about_the_epochs_given_and_never_guesses(self):
+        status = {"policy_epoch": 42, "relay_epoch": 8, "state": "serving"}
+        self.assertTrue(mt.served_at_least(status, policy_epoch=41))
+        self.assertTrue(mt.served_at_least(status, relay_epoch=8))
+        self.assertFalse(mt.served_at_least(status, policy_epoch=43))
+        self.assertFalse(mt.served_at_least(status))  # nothing asked: never served
+        for unknown in (None, {}, {"policy_epoch": "42"}, {"policy_epoch": True}, {**status, "state": "invalid"}):
+            self.assertFalse(mt.served_at_least(unknown, policy_epoch=1), unknown)
 
     def test_a_hand_made_policy_43_bringing_the_group_indexes_back_is_refused(self):
         c = self.chain

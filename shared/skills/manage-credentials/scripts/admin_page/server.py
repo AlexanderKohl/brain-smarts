@@ -17,6 +17,9 @@ Routes (1.8 row 1D):
                                  operations.Update), the forms, the commands not offered, the jobs
   POST /api/run                  {"form", "fields"}: forms.get(form).argv(fields, identity) started as
                                  a job (jobs.Runner); 400 with a code when refused, nothing runs
+  GET  /api/history              the activity history (credential skill 1.2.0): activity.load through
+                                 Sources.history, shaped as schemas/history.json; whether the relay serves a
+                                 version comes from the relay fields of the last /api/state, never a new call
   GET  /api/jobs/ID              the job (schemas/job.json)
   POST /api/jobs/ID/answer       {"prompt", "text"}: only the waiting prompt's one-use id
   POST /api/jobs/ID/cancel       only while the job waits for the page or a window
@@ -67,6 +70,7 @@ STATIC = {
     "/static/page.js": ("page.js", "text/javascript; charset=utf-8"),
     "/static/screens.js": ("screens.js", "text/javascript; charset=utf-8"),
     "/static/moves.js": ("moves.js", "text/javascript; charset=utf-8"),
+    "/static/activity.js": ("activity.js", "text/javascript; charset=utf-8"),
     "/static/page.css": ("page.css", "text/css; charset=utf-8"),
     "/static/explain.json": ("explain.json", "application/json; charset=utf-8"),
 }
@@ -227,6 +231,7 @@ class App:
         self.brain_root = str(self.update.root or brain_root)
         self.spool_dir = spool_dir
         self.identity: dict | None = None
+        self.relay: dict | None = None      # the relay fields of the last /api/state, for /api/history
         self.proof: dict | None = None      # the launch proof passed: the page runs only then
         self._spooled: list[Path] = []
         self._lock = threading.Lock()
@@ -258,9 +263,22 @@ class App:
         if isinstance(identity, dict):
             with self._lock:
                 self.identity = dict(identity)
+        relay = data.get("relay") if isinstance(data, dict) else None
+        with self._lock:
+            self.relay = dict(relay) if isinstance(relay, dict) else None
         return {"inventory": data, "forms": self.forms, "actions": self.actions, "not_offered": self.not_offered,
                 "command_line_only": self.command_line_only, "jobs": self.runner.recent(),
                 "busy": self.runner.busy, "idle_limit": IDLE_LIMIT}
+
+    def history(self) -> dict:
+        """The activity history (1.2.0); a failure is a code, its text goes to this terminal only."""
+        with self._lock:
+            relay = dict(self.relay) if self.relay is not None else None
+        try:
+            return self.sources.history(relay)
+        except Exception as error:  # noqa: BLE001 - the terminal has the text; the page a code
+            traceback.print_exc(file=sys.stderr)
+            raise Refused(codes.of_exception(error)) from None
 
     def _identity(self) -> dict:
         with self._lock:
@@ -560,6 +578,8 @@ def make_handler(app: App, session: Session, page_bytes: bytes, assets: dict[str
             try:
                 if parts.path == "/api/state":
                     return self._json(200, app.state())
+                if parts.path == "/api/history":
+                    return self._json(200, app.history())
                 job_id = _job_route(parts.path, "")
                 if job_id is not None:
                     return self._json(200, app.job(job_id))

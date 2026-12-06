@@ -1,7 +1,7 @@
-// The credential admin page's screens from Credentials to Help (the Move screen is moves.js), moved out of page.js so
-// that each file stays under the size limit. page.js, loaded after this file, calls AdminPageScreens
-// once with the helpers and the state these screens use, takes back the renderers it dispatches to and
-// removes the name again. Text is always set with textContent, never as HTML.
+// The credential admin page's screens from Credentials to My computer (Move is moves.js; Activity and Help
+// are activity.js), moved out of page.js so that each file stays under the size limit. page.js, loaded
+// after this file, calls AdminPageScreens once with the helpers and the state these screens use, takes
+// back the renderers it dispatches to and removes the name again. Text is always set with textContent, never as HTML.
 "use strict";
 
 window.AdminPageScreens = function (core) {
@@ -631,43 +631,8 @@ window.AdminPageScreens = function (core) {
       Object.keys(HOMES).map(homeState));
   }
 
-  // ------------------------------------------------------------ Activity
-
-  function renderActivity() {
-    const jobs = (S.data && S.data.jobs) || [];
-    const list = S.job && !jobs.some((j) => j.id === S.job.id) ? [S.job, ...jobs] : jobs.map((j) => (S.job && j.id === S.job.id ? S.job : j));
-    fill($("screen-activity"),
-      h("h1", {}, "Activity"),
-      h("p", {class: "muted"}, S.explain.later.activity),
-      list.length ? h("table", {}, h("tr", {}, ["Started", "Action", "State", "What happened"].map((t) => h("th", {}, t))),
-        list.map((j) => h("tr", {}, h("td", {}, when(j.started)), h("td", {}, (form(j.command) || {title: j.command}).title),
-          h("td", {}, pill(j.state)), h("td", {class: "small"}, j.codes.map((c) => c.code + (c.exit_code !== undefined ? " " + c.exit_code : "") + (c.reason ? " (" + c.reason + ")" : "")).join(", ")))))
-        : h("p", {class: "muted"}, "No jobs yet in this session."),
-      h("h2", {}, "The relay's log"),
-      h("div", {class: "actions"}, action("relay-log", {}, "Show the relay log in the terminal") || h("p", {class: "muted"}, "Administrators only.")),
-      later(S.explain.later.publication));
-  }
-
-  // ------------------------------------------------------------ Help
-
-  function renderHelp() {
-    fill($("screen-help"),
-      h("h1", {}, "How it works"),
-      model(),
-      h("h2", {}, "Stages"),
-      h("div", {class: "cards"}, S.explain.stages.map((s) => h("div", {class: "card"}, h("div", {class: "title"}, s.stage), h("p", {}, s.text)))),
-      h("h2", {}, "Not offered on the page"),
-      h("p", {class: "muted"}, "These run only on the command line. Copy the line into PowerShell; replace the capitals."),
-      S.data.not_offered.filter((item) => item.command !== "relay-move").map((item) => h("div", {class: "card"}, h("strong", {}, item.command), h("p", {}, item.why + ". Comes with " + item.comes_with + "."), commandLine(item.command_line))),
-      h("h2", {}, "Command line only"),
-      S.data.command_line_only.map((item) => h("div", {class: "card"}, h("strong", {}, item.command), h("p", {}, item.why + "."), commandLine(item.command_line))),
-      h("h2", {}, "Every action on this page as a command"),
-      h("p", {class: "muted"}, "Each form runs exactly this command, with the same checks and prompts."),
-      Object.values(S.data.forms).map((f) => h("div", {}, h("span", {class: "small"}, f.title), commandLine(f.command_line))));
-  }
-
   return {
-    credentialTable, renderActivity, renderAdd, renderComputer, renderCredentials, renderDetail,
-    renderGroups, renderHelp, renderMigration, renderPeople, renderRequests, renderTemplates
+    credentialTable, renderAdd, renderComputer, renderCredentials, renderDetail,
+    renderGroups, renderMigration, renderPeople, renderRequests, renderTemplates
   };
 };

@@ -30,7 +30,8 @@ identity's "groups" under schema 2 is ["team"] for an enrolled person: the label
 repository for today's team forms, whose store then decides by ownership (R5).
 
 What Stage 1 does not claim (1.3): no refresh health of a sign-in another computer refreshes
-("unknown"), no snapshot, publication or `served` label. Stage 3 (packet 3D): a relay row's last-refresh
+("unknown"), no snapshot, publication or `served` label (1.2.0 adds the publication of the latest change:
+relay.served_policy_epoch and each loaded home's on_github; the history is activity.py's). Stage 3 (packet 3D): a relay row's last-refresh
 time is relay 0.8.0 status's last_refresh where it gives one (health.last_refresh), else "unknown"; a
 vault's is "unknown"; "stage3" is operations.stage3_state, what the Move screen shows. Stage 4 (4E): below.
 
@@ -579,9 +580,23 @@ def _defaults() -> dict[str, Callable]:
     from team_relay import document
 
     import skill_version
-    return {"pull": document.pull, "read": document.read, "verify": document.verify, "pending": enrol.pending,
+
+    from .activity import on_github
+    return {"published": on_github, "pull": document.pull, "read": document.read, "verify": document.verify, "pending": enrol.pending,
             "writes": _pending_writes, "version": skill_version.version,  # Stage 4: the installed root first
             "brain_root": lambda: getattr(installed_layout(), "root", None) or find_brain_root()}
+
+
+def _on_github(published: Callable | None, team: Any, team_home: dict, clone: Any, relay_home: dict) -> None:
+    """Each loaded home's on_github (1.2.0): whether its newest commit is in the branch on GitHub as the
+    clone last fetched it; None when that cannot be told. A failure is unknown, never a guess."""
+    try:
+        found = published(team, clone) if published is not None else (None, None)
+    except Exception:  # noqa: BLE001 - unknown; nothing of the text is kept
+        found = (None, None)
+    for home, value in zip((team_home, relay_home), found):
+        if home.get("state") == "loaded":
+            home["on_github"] = value if type(value) is bool else None
 
 
 def _invited(invited: Any) -> list[str]:
@@ -596,17 +611,20 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
          read: Callable | None = None, verify: Callable | None = None, pending: Callable | None = None,
          writes: Callable | None = None, brain_root: Any = None, version: Callable | None = None,
          now: Callable[[], float] = time.time, requests: Callable | None = None,
-         migration: Callable | None = None) -> dict:
+         migration: Callable | None = None, published: Callable | None = None) -> dict:
     """The inventory, shaped as schemas/inventory.json, loaded on demand under LOCK. The keyword
     arguments replace today's sources (document.pull, document.read, document.verify, enrol.pending,
     PendingWrites.all, the brain root and skill_version.version; Stage 2: requests(team, doc, clone) ->
-    (request.list, preview of an id) and migration(team, doc, status) -> migrate_templates.state) and
+    (request.list, preview of an id) and migration(team, doc, status) -> migrate_templates.state;
+    1.2.0: published(team store, clone) -> whether each home's newest commit is on GitHub, as
+    activity.on_github, which a test that gives the others and not this one goes without: unknown) and
     are given only by tests."""
     needed = None in (pull, read, verify, pending, writes, version) or brain_root is None
     defaults = _defaults() if needed else {}
     pull, read, verify = pull or defaults.get("pull"), read or defaults.get("read"), verify or defaults.get("verify")
     pending, writes = pending or defaults.get("pending"), writes or defaults.get("writes")
     version = version or defaults.get("version")
+    published = published or defaults.get("published")
     if brain_root is None:
         try:
             brain_root = defaults["brain_root"]()
@@ -624,6 +642,7 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
         me = _identity(team_store, personal_store or personal)
         relay_home, doc, status, relay = _load_relay(clone, client, team_store, team_groups, brain_root,
                                                      pull, read, verify)
+        _on_github(published, team_store, team_home, clone if doc is not None else None, relay_home)
 
         credentials: list[dict] = []
         if personal_store is not None:
