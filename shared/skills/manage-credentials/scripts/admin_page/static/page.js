@@ -48,7 +48,18 @@
   const isAdmin = () => identity().administrator === true;
   const codeText = (code) => (S.explain && S.explain.codes[code]) || code;
 
+  // Every request but a job poll shows the page as busy: a spinner by the status, a moving bar under the
+  // header, and the buttons in the screens paused, so a step that takes a while is seen to be working.
+  let busy = 0;
+  function working(delta) { busy = Math.max(0, busy + delta); document.body.classList.toggle("busy", busy > 0); }
+
   async function api(method, path, body) {
+    const quiet = path.startsWith("/api/jobs/");
+    if (!quiet) working(1);
+    try { return await request(method, path, body); } finally { if (!quiet) working(-1); }
+  }
+
+  async function request(method, path, body) {
     const options = {method, headers: {"X-Admin-Page": SESSION}, cache: "no-store", credentials: "omit"};
     if (body !== undefined) {
       options.headers["Content-Type"] = "application/json";
@@ -91,7 +102,7 @@
     return h("div", {class: "cmd"}, h("code", {text: line}), copyButton(line));
   }
 
-  function later(text) { return h("div", {class: "later"}, h("strong", {}, "Comes later: "), text); }
+  function later(text, label) { return h("div", {class: "later"}, h("strong", {}, label || "Comes later: "), text); }
 
   function pill(text, kind) { return h("span", {class: "pill " + (kind || "")}, text); }
 
@@ -131,6 +142,12 @@
     $("who").textContent = (id.person ? id.person + (id.computer ? " on " + id.computer : "") : "no identity") +
       (id.mode === "member" ? " (member mode)" : id.administrator ? " (administrator)" : "");
     setStatus("Read at " + new Date().toLocaleTimeString());
+    // Once the migration is served, and under templates, Migration and Groups have nothing left to do.
+    const m = inv().migration;
+    for (const [screen, gone] of [["migration", !!(m && m.state === "served")], ["groups", schema2()]]) {
+      const item = document.querySelector('#nav button[data-screen="' + screen + '"]');
+      if (item) item.hidden = gone && S.screen !== screen;
+    }
     const running = (S.data.jobs || []).find((job) => ACTIVE.includes(job.state));
     if (running && !S.job) { S.job = running; pollJob(); }
     render();
@@ -139,9 +156,12 @@
   // ------------------------------------------------------------ navigation
 
   function show(screen) {
+    if (screen === "add") screen = "credentials";  // Add a credential sits at the top of Credentials
     S.screen = screen;
     for (const button of document.querySelectorAll("#nav button")) button.classList.toggle("on", button.dataset.screen === screen);
-    for (const section of document.querySelectorAll(".screen")) section.hidden = section.id !== "screen-" + screen;
+    for (const section of document.querySelectorAll(".screen")) {
+      section.hidden = section.id !== "screen-" + screen && !(screen === "credentials" && section.id === "screen-add");
+    }
     clearInterval(S.peopleTimer);
     S.peopleTimer = null;
     if (screen === "people") S.peopleTimer = setInterval(load, 30000);  // computers waiting, live (1.2)
@@ -151,7 +171,7 @@
 
   function render() {
     if (!S.data || !S.explain) return;
-    const screens = {overview: renderOverview, credentials: renderCredentials, detail: renderDetail, add: renderAdd,
+    const screens = {overview: renderOverview, credentials: () => { renderAdd(); renderCredentials(); }, detail: renderDetail, add: renderAdd,
                      people: renderPeople, groups: renderGroups, computer: renderComputer, activity: renderActivity,
                      help: renderHelp, templates: renderTemplates, requests: renderRequests, migration: renderMigration,
                      moves: renderMoves};

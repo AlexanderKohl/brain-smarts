@@ -45,8 +45,7 @@ window.AdminPageScreens = function (core) {
     fill($("screen-credentials"),
       h("h1", {}, "Credentials"),
       h("p", {class: "muted"}, "One list across the three homes. Click a row for its detail. Field names only; values are never shown."),
-      h("div", {class: "filters"}, select("home", HOMES, "Every home"), select("kind", KINDS, "Every kind"), select("health", health, "Any health"), search,
-        h("button", {class: "act", type: "button", onclick: () => show("add")}, "Add a credential")),
+      h("div", {class: "filters"}, select("home", HOMES, "Every home"), select("kind", KINDS, "Every kind"), select("health", health, "Any health"), search),
       creds.length ? credentialTable(creds) : h("p", {class: "muted"}, "No credential matches."),
       h("p", {class: "muted small"}, S.explain.last_refresh));
     const again = $("screen-credentials").querySelector("input[type=text]");
@@ -271,7 +270,7 @@ window.AdminPageScreens = function (core) {
     }
     const done = S.addDone ? h("p", {class: "good"}, S.addDone) : null;
     if (w.step !== 1) S.addDone = null;
-    fill(section, h("h1", {}, "Add a credential"), done, steps, body, later(S.explain.later.roles));
+    fill(section, h("h1", {}, "Add a credential"), done, steps, body, later(S.explain.later.roles, "See also: "));
   }
 
   // Add step 4 under schema 2: who may use it, as people and templates (R1); an administrator owns what
@@ -385,7 +384,7 @@ window.AdminPageScreens = function (core) {
             action("relay-disable-person", {person: p.login}, "Switch off at the relay"), action("relay-enable-person", {person: p.login}, "Switch on at the relay"),
             action("relay-account", {person: p.login}, "Set an account")]))))
         : h("p", {class: "muted"}, isAdmin() ? "Nobody listed." : "The people of the team are shown to administrators."),
-      later(S.explain.later.roles));
+      later(S.explain.later.roles, "See also: "));
   }
 
   // ------------------------------------------------------------ Groups
