@@ -24,3 +24,5 @@ value: Pat.Example+quote@GMail.com  # a fictional address on Google's consumer d
 value: pat.example+quote@gmail.com  # a fictional address on Google's consumer domain, needed to test Google's documented gmail.com and googlemail.com normalisation rule for hashed conversions
 value: patex@googlemail.com  # a fictional address on Google's consumer domain, needed to test Google's documented gmail.com and googlemail.com normalisation rule for hashed conversions
 value: patexample@gmail.com  # a fictional address on Google's consumer domain, needed to test Google's documented gmail.com and googlemail.com normalisation rule for hashed conversions
+value: git@github.com  # the SSH user and host of every GitHub remote address, not a person's mail address (manage-credentials install/layout.py)
+value: 5E6C858F-0E22-4760-9AFE-EA3317B67173  # FOLDERID_Profile, a public Windows known-folder constant (manage-credentials tests/real_root.py)
