@@ -539,6 +539,9 @@
   // ------------------------------------------------------------ start
 
   for (const button of document.querySelectorAll("#nav button")) button.addEventListener("click", () => show(button.dataset.screen));
+  // Read again: the page reads itself only at the start, after an action and on People; a reload of the tab
+  // cannot be used, because the page's address works once.
+  $("read-again").addEventListener("click", () => load());
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("dialog").hidden) closeDialog(); });
 
   (async function start() {
