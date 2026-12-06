@@ -106,7 +106,7 @@ class AddressTest(PipeTestCase):
                          f"O:{self.sid}D:P(A;;FA;;;{self.sid})(A;;FA;;;SY)")
 
     def test_the_fixed_name_is_marked_for_removal(self):
-        self.assertEqual(vault_agent_runtime.LEGACY_PIPE_LAST_RELEASE, "1.1.0")
+        self.assertEqual(vault_agent_runtime.LEGACY_PIPE_LAST_RELEASE, "1.1.1")
 
 
 class ListenerTest(PipeTestCase):
