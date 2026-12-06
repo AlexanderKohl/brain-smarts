@@ -563,6 +563,32 @@ window.AdminPageScreens = function (core) {
 
   // ------------------------------------------------------------ My computer
 
+  // Stage 4 (design credential-admin-stage-4.md, decision 3a): the installed copy's offer and Install update, a
+  // job that runs start.py install; its window on this computer asks for the version typed, the last word.
+  // forms.UPDATE.id, kept outside forms.ACTIONS (who "computer"); tests/test_install_page_unit.py checks the two agree.
+  const UPDATE_ACTION = "install-update";
+  function updateSection(update) {
+    const u = update || {};
+    if (u.state === "offered" && u.offer) {
+      const o = u.offer;
+      const lines = [h("p", {}, "Nothing installs until you type " + o.version + " in the window this computer opens. " +
+        "The tray and the Vault Agent run the new copy from their next start.")];
+      return [
+        h("p", {class: "good"}, "Credential skill " + o.version + " is ready to install."),
+        h("table", {}, [["Commit", o.commit], ["Author", o.author || "unknown"], ["Date", o.date || "unknown"],
+          ["Files changed", String(o.changed) + (o.changed > o.files.length ? ", the first " + o.files.length + ":" : "")]]
+          .map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {class: "small"}, v)))),
+        o.files.length ? h("ul", {class: "small"}, o.files.map((f) => h("li", {}, f))) : null,
+        h("div", {class: "actions"}, h("button", {class: "act primary", type: "button", onclick: () => confirmBox(
+          "Install credential skill " + o.version, lines, "Install update",
+          () => act(UPDATE_ACTION, {version: o.version, commit: o.commit}))}, "Install update"))];
+    }
+    const text = {current: "The installed copy is the newest version on origin.",
+      unavailable: "The offer could not be read from the installed copy's mirror; the terminal says why.",
+      "not-installed": "This page runs from the brain folder, not from an installed copy, so no update is offered here."};
+    return h("p", {class: u.state === "unavailable" ? "bad" : "muted"}, text[u.state] || "Not reported.");
+  }
+
   function renderComputer() {
     const data = inv();
     const computer = data.computer || {};
@@ -574,6 +600,8 @@ window.AdminPageScreens = function (core) {
       h("h1", {}, "My computer and store health"),
       h("h2", {}, "Launch proof"),
       h("p", {class: proof.passed ? "good" : "muted"}, proof.passed ? "Passed: the interpreter, the skill, the stores' folders and the tools are writable only by you and the system." : "Not reported."),
+      h("h2", {}, "Credential skill update"),
+      updateSection(computer.update),
       h("h2", {}, "Unfinished writes"),
       unfinished.length ? h("table", {}, h("tr", {}, ["Id", "Home", "Entry", "Time", ""].map((t) => h("th", {}, t))),
         unfinished.map((u) => h("tr", {}, h("td", {class: "small"}, u.id), h("td", {}, HOMES[u.home]), h("td", {}, u.entry || ""), h("td", {}, when(u.time)),

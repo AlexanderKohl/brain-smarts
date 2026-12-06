@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import sys
 import threading
 import time
 from ctypes import wintypes
 from typing import Any
 
 import agent_update
+import vault_tray_autostart
 from portable_vault import CredentialError, default_vault_path
 from secret_store.errors import SecretStoreError
 from vault_agent import AgentAlreadyRunning, VaultAgent, build_agent
@@ -59,6 +59,9 @@ _WHITE_BRUSH = 0
 _IDC_EDIT = 1001
 _IDC_OK = 1002
 _IDC_CANCEL = 1003
+
+FENCE_SECONDS = 300  # how long a restart after a switch waits for the agent to be idle
+WORKER_JOIN_SECONDS = 600  # how long the end of the tray waits for a switch worker showing an error
 
 _LRESULT = ctypes.c_ssize_t
 _WNDPROC = ctypes.WINFUNCTYPE(
@@ -418,8 +421,12 @@ class VaultTrayApp:
         self._icon: Any = None
         self._stop = threading.Event()
         self._another_agent = False
-        self.relaunch_args: list[str] = []  # main sets them: a restart on a newer skill passes them on
-        self._relaunched: Any = None  # the new tray's process object, kept so it is not collected
+        self.relaunch_args: list[str] = []  # main sets them: a restart on another copy passes them on
+        self._root = agent_update.installed_root()  # None: not installed, so no offer and no switch
+        self._watcher: Any = None
+        self._switching = threading.Lock()  # one install or go-back at a time from this tray
+        self._worker: threading.Thread | None = None
+        self._autostart_thread: threading.Thread | None = None
 
     def _unlocked(self) -> bool:
         return bool(self.agent.status().get("unlocked"))
@@ -544,6 +551,13 @@ class VaultTrayApp:
         self._stop.set()
         icon.stop()
 
+    def _after_start(self) -> None:
+        """Once this tray's agent has written its state file (stage 4, finding 8): the tray state file, the
+        prune and the retry of an autostart a revert could not rewrite (vault_tray_autostart)."""
+        if self._root is None:
+            return
+        self._autostart_thread = vault_tray_autostart.after_start(self._root, log=log_tray, notify=self._notify)
+
     def _notify(self, message: str) -> None:
         """A tray balloon, never a blocking dialog: the update watcher runs on its own thread."""
         log_tray(message)
@@ -553,23 +567,35 @@ class VaultTrayApp:
         except Exception:  # noqa: BLE001 - a balloon the platform cannot show is only logged
             pass
 
-    def _restart_on_update(self, newer: str) -> bool:
-        """Only when the agent is idle (agent_update.fence_if_idle; False: tried again at a later
-        look): the agent stops (it holds no passphrase in store mode) and its waiting accept is woken,
-        so the old process holds no lock or pipe instance; then a new tray starts on the code on disk;
-        then the icon stops, which lets the main thread end (run waits for this thread first). A
-        failure is shown last, after the icon is gone (plan R21)."""
-        if self._stop.is_set() or not agent_update.fence_if_idle(self.agent):
+    def _restart_on_switch(self, version: str) -> bool:
+        """After start.py made `version` current (stage 4, 2 step 9): vault mode restarts only once the
+        owner agrees, because the typed unlock goes; then the agent is fenced when idle (waited for up
+        to FENCE_SECONDS), stops, and its waiting accept is woken, so this process holds no lock or pipe
+        instance; then agent_update.hand_over starts start.py tray from the root and this tray stays
+        until the new agent's state file appears, or ends the new tray and goes back at 30 s; then the
+        icon stops, which lets the main thread end (run waits for this thread). A failure is shown
+        last, after the icon is gone (plan R21)."""
+        later = f"Credential skill {version} is installed; it runs from the next start of the Vault tray."
+        if self.agent._store is None and _win_message(
+                f"Credential skill {version} is installed. Restart the Vault Agent on it now? The vault locks "
+                "and asks for the unlock again.", flags=_MB_YESNO | _MB_ICONQUESTION) != _IDYES:
+            self._notify(later)
             return False
+        deadline = time.monotonic() + FENCE_SECONDS
+        while not agent_update.fence_if_idle(self.agent):
+            if self._stop.is_set() or time.monotonic() >= deadline:
+                self._notify(f"{later} The Vault Agent stayed busy, so it was not restarted now.")
+                return False
+            time.sleep(1.0)
         failure = None
         try:
             try:
                 self.agent.shutdown()
                 self.agent._wake_accept(ipc_address())
             except Exception as exc:  # noqa: BLE001 - the agent is fenced either way; the new tray starts
-                log_tray(f"stopping for credential skill {newer}: {type(exc).__name__}")
+                log_tray(f"stopping for credential skill {version}: {type(exc).__name__}")
             try:
-                self._relaunched = agent_update.relaunch(self.relaunch_args)
+                agent_update.hand_over(self._root, self.relaunch_args, log=log_tray, notify=self._notify)
             except Exception as exc:  # noqa: BLE001
                 failure = exc
         finally:
@@ -577,18 +603,68 @@ class VaultTrayApp:
             if self._icon is not None:
                 self._icon.stop()
         if failure is not None:
-            log_tray(f"restart on credential skill {newer} failed: {failure}")
-            _show_error(f"The Vault Agent stopped to load credential skill {newer}, but the new one did "
+            log_tray(f"restart on credential skill {version} failed: {failure}")
+            _show_error(f"The Vault Agent stopped to load credential skill {version}, but the new one did "
                         f"not start ({failure}). Start the Portable Vault tray again.")
             return False
         return True
 
+    def _switch(self, entry: str) -> None:
+        """Install update… (entry install) or Go back to X… (entry rollback), on a worker thread:
+        start.py asks for the typed version and switches; this tray then restarts on that copy."""
+        if not self._switching.acquire(blocking=False):
+            self._notify("An install or a go-back is already running.")
+            return
+        try:
+            if entry == "install":
+                offer = self._watcher.offer if self._watcher is not None else None
+                if offer is None:
+                    self._notify("No credential skill update is offered.")
+                    return
+                version, (ok, why) = offer.version, agent_update.install(self._root, offer)
+            else:
+                version, (ok, why) = agent_update.previous_version(self._root), agent_update.go_back(self._root)
+            if not ok:
+                log_tray(f"start.py {entry} changed nothing: {why}")
+                self._notify(f"Nothing was changed: {why}")
+                return
+            self._restart_on_switch(version or "the previous copy")
+        finally:
+            self._switching.release()
+
+    def _start_switch(self, entry: str) -> None:
+        self._worker = threading.Thread(target=self._switch, args=(entry,), name=f"vault-{entry}", daemon=True)
+        self._worker.start()
+
+    def _do_install(self, _icon: Any = None, _item: Any = None) -> None:
+        self._start_switch("install")
+
+    def _do_go_back(self, _icon: Any = None, _item: Any = None) -> None:
+        self._start_switch("rollback")
+
+    def _do_check(self, _icon: Any = None, _item: Any = None) -> None:
+        if self._watcher is not None:
+            self._watcher.check_now()
+
     def _watch_updates(self) -> Any:
-        return agent_update.UpdateWatcher(
-            restarts=lambda: self.agent._store is not None,  # vault mode would lose the typed unlock
-            restart=self._restart_on_update, notify=self._notify, log=log_tray, stop=self._stop,
-            check=lambda: agent_update.self_check(self.relaunch_args),
-        ).start()
+        """The watcher fetches and offers from the installed root's mirror only; none without one."""
+        if self._root is None:
+            log_tray("no installed copy: this tray neither offers nor installs updates")
+            return None
+        self._watcher = agent_update.UpdateWatcher(root=self._root, notify=self._notify, log=log_tray,
+                                                   stop=self._stop)
+        return self._watcher.start()
+
+    def _update_items(self) -> tuple[Any, ...]:
+        """Install update…, Go back to X… and Check for updates, shown only from an installed copy."""
+        item, idle = self.pystray.MenuItem, (lambda _item: not self._switching.locked())
+        return (
+            item("Install update…", self._do_install, enabled=idle,
+                 visible=lambda _item: self._watcher is not None and self._watcher.offer is not None),
+            item(lambda _item: f"Go back to {agent_update.previous_version(self._root)}…", self._do_go_back,
+                 enabled=idle, visible=lambda _item: agent_update.previous_version(self._root) is not None),
+            item("Check for updates", self._do_check, visible=lambda _item: self._watcher is not None),
+        )
 
     def _menu(self) -> Any:
         return self.pystray.Menu(
@@ -603,6 +679,8 @@ class VaultTrayApp:
                 enabled=lambda _item: self._unlocked(),
             ),
             self.pystray.MenuItem("Status…", self._do_status),
+            self.pystray.Menu.SEPARATOR,
+            *self._update_items(),
             self.pystray.Menu.SEPARATOR,
             self.pystray.MenuItem("Quit", self._do_quit),
         )
@@ -625,6 +703,7 @@ class VaultTrayApp:
                 "(or close the old PowerShell serve window), then start again."
             )
             return 2
+        self._after_start()  # the agent's state file exists: the tray state is written and old copies pruned
 
         if prompt_on_start and self.agent._store is None and not self._unlocked():
             if _ask_unlock_now():
@@ -642,12 +721,15 @@ class VaultTrayApp:
         )
         watcher = self._watch_updates()
         self._icon.run(setup=self._icon_ready)
-        # The watcher may be the thread that stopped the icon, still showing a failed restart: the
-        # process ends only after it. Its loop ends at once on _stop; the wait is bounded.
+        # The switch worker may be the thread that stopped the icon, still showing a failed restart:
+        # the process ends only after it. The watcher's loop ends on _stop; both waits are bounded.
         self._stop.set()
-        watcher.join(timeout=agent_update.SELF_CHECK_SECONDS + 60)
+        if watcher is not None:
+            watcher.join(timeout=5)
+        if self._worker is not None:
+            self._worker.join(timeout=WORKER_JOIN_SECONDS)
         try:
-            if not self.agent._stopping:  # a restart on a newer skill has already shut it down
+            if not self.agent._stopping:  # a restart on another copy has already shut it down
                 self.agent.shutdown()  # directly, as in _do_quit
         except Exception:
             pass
@@ -671,7 +753,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def self_check(vault: str | None) -> int:
-    """What a newer skill must pass before a running tray restarts on it (agent_update.py): the
+    """What a new copy must pass before it is made current (start.py --self-check runs it): the
     modules import, also those the store imports only when used, the tray's dependencies load, and
     the agent is built as a start builds it, from the same arguments. Building reads the store's
     configuration and constructs objects in memory; no keychain, repository, lock, pipe or
@@ -685,9 +767,10 @@ def self_check(vault: str | None) -> int:
     return 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    """The tray; start.py tray calls it (argv: the arguments after the entry name)."""
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.self_check:
         return self_check(args.vault)
     try:
@@ -696,7 +779,8 @@ def main() -> int:
         log_tray(f"start refused: {exc}")
         _show_error(f"The Vault Agent cannot start: the secrets-store configuration is not usable: {exc}")
         return 2
-    app.relaunch_args = [arg for arg in sys.argv[1:] if arg != "--self-check"]
+    # Passed to start.py tray on a restart: only the options parsed here, never the raw command line.
+    app.relaunch_args = (["--vault", args.vault] if args.vault else []) + (["--no-prompt"] if args.no_prompt else [])
     return app.run(prompt_on_start=not args.no_prompt)
 
 

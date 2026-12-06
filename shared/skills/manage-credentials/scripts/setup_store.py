@@ -26,12 +26,21 @@ command can simply be run again after an interruption. In order:
     on Windows the person quits it from its tray icon; on macOS and Linux this command stops it. On
     macOS a login item (~/Library/LaunchAgents) then starts it at every login.
 
+On Windows the Vault Agent starts only from the installed copy (credential skill Stage 4): its
+tray is <root>\\python\\<version>\\pythonw.exe -I -B <root>\\start.py tray, in the installed root, and
+the configuration and the relay clone are where install/layout.py says. Without an installed copy
+setup stops before it would start the agent and names install/first.py. Run from the installed
+copy, step 1 is skipped (the copy updates through its own mirror). Once a copy is installed, setup
+run from the checkout refuses and names the installed command (start.py cli setup_store.py, decision 9);
+BRAIN_VAULT_FROM_CHECKOUT=1 allows it for development. macOS and Linux are unchanged.
+
 It never runs the rehearsal (rehearsal/README.md): that tests a new version of the store's code,
 before its first real cut-over, and is the work of whoever changed it. No secret value is printed."""
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -48,6 +57,11 @@ SCRIPTS = Path(__file__).resolve().parent
 AGENT_WAIT = 15 * 60  # seconds to wait for the person to unlock or quit the Vault Agent
 POLL = 2.0
 LOGIN_ITEM = "com.portableaibrain.vaultagent"
+FROM_CHECKOUT = "BRAIN_VAULT_FROM_CHECKOUT"  # as portable_vault.FROM_CHECKOUT (decision 9)
+CHECKOUT_REFUSAL = ("setup_store.py opens keys only from the installed copy (design credential-admin-stage-4.md, "
+                    "decision 9). Run: {command}  (for development, set {variable}=1)")
+CHECKOUT_WARNING = ("warning: setup_store.py runs from the checkout ({variable}=1), not from the installed copy; "
+                    "for development only")
 
 
 def _xml(text: str) -> str:
@@ -71,9 +85,10 @@ class Setup:
 
     def __init__(self, root: Path, say: Callable[[str], None] = print, ask: Callable[[str], str] = input,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-                 github: Any = team_github, platform: str = sys.platform) -> None:
+                 github: Any = team_github, platform: str = sys.platform, installed: Path | None = None) -> None:
         self.root, self.say, self.ask, self.clock, self.sleep, self.github = root, say, ask, clock, sleep, github
         self.platform = platform  # "win32": the tray; anything else: the agent without a tray
+        self.installed = installed  # Windows: the installed root holding current.json (_installed_root)
         self.number = 0
         self.agent_process: Any = None  # the agent this command started without a tray, and its log
         self.agent_log: Path | None = None
@@ -105,9 +120,8 @@ class Setup:
         """Windows: the tray. macOS and Linux: vault_agent.py serve, in a session of its own so that it
         outlives this terminal; what it prints goes to the tray log beside its state file."""
         if self.tray:
-            pythonw = Path(sys.executable).with_name("pythonw.exe")
-            interpreter = str(pythonw if pythonw.exists() else sys.executable)
-            child_process.popen([interpreter, str(SCRIPTS / "vault_tray.py")], cwd=str(self.root))
+            command, folder = self.tray_command()
+            child_process.popen(command, cwd=str(folder))
             return
         from vault_agent_runtime import tray_log_path
         self.agent_log = tray_log_path()
@@ -116,6 +130,44 @@ class Setup:
             self.agent_process = child_process.popen([sys.executable, str(SCRIPTS / "vault_agent.py"), "serve"], cwd=str(self.root),
                                 stdin=child_process.DEVNULL, stdout=log, stderr=child_process.STDOUT,
                                 start_new_session=True)
+
+    def tray_command(self) -> tuple[list[str], Path]:
+        """Windows: the tray of the installed copy, as the Startup shortcut starts it (decision 7), and the
+        folder it starts in (the installed root). Never the checkout's vault_tray.py."""
+        if self.installed is None:
+            raise SetupError("the credential skill is not installed on this computer, and the Vault Agent starts "
+                             "only from its installed copy. In the brain folder run python "
+                             + str(Path("shared", "skills", "manage-credentials", "scripts", "install", "first.py"))
+                             + ", then run this command again")
+        from install import switch
+        try:
+            name = switch.current_name(self.installed, required=True)
+            pythonw = switch.python_of(self.installed, name) / "pythonw.exe"
+        except switch.SwitchError as error:
+            raise SetupError(str(error)) from None
+        start = self.installed / switch.START
+        for path in (pythonw, start):
+            if not path.is_file():
+                raise SetupError(f"{path} is missing from the installed copy. Repair: run start.py status, then go "
+                                 "back to the previous copy or install again")
+        return [str(pythonw), "-I", "-B", str(start), "tray"], self.installed
+
+    def layout(self) -> Any:
+        """The installed copy's layout (install/layout.py), or None before an install."""
+        if self.installed is None:
+            return None
+        from install import layout
+        try:
+            return layout.paths(self.installed)
+        except layout.LayoutError as error:
+            raise SetupError(str(error)) from None
+
+    def relay_clone(self) -> Path:
+        paths = self.layout()
+        if paths is not None:
+            return paths.relay_clone
+        from team_relay import document as relay_document
+        return relay_document.clone_path(self.root)
 
     def agent_ended(self) -> None:
         """Stop with the agent's own words when the agent this command started has already ended (a
@@ -218,6 +270,9 @@ class Setup:
     @property
     def config_path(self) -> Path:
         from secret_store.store_ops import CONFIG_RELATIVE
+        paths = self.layout()
+        if paths is not None:
+            return paths.config / CONFIG_RELATIVE.name  # decision 8: config\secret-store.json in the root
         return self.root / CONFIG_RELATIVE
 
     def config(self) -> dict:
@@ -383,9 +438,8 @@ class Setup:
         personal, _team = self.stores()
         with self.step("Adding this computer to your personal store"):
             if not personal.pin_path.exists():
-                self.say("    On a computer that already has your store, in its brain folder, run:")
-                self.say("    python " + str(Path("shared", "skills", "manage-credentials", "scripts",
-                                                 "brain_secrets.py")) + " add-computer")
+                for line in add_computer_hint(self.installed):
+                    self.say(line)
                 fingerprint = self.ask("Paste the personal fingerprint it shows: ").strip()
                 if not fingerprint:
                     raise SetupError("no fingerprint was given; nothing was requested")
@@ -447,10 +501,9 @@ class Setup:
         with self.step("Joining the team store (a words window opens: send its six words to the administrator)"):
             groups = invite.join_team(team, fingerprint, say=lambda text: self.say("    " + text))
             self.say(f"    You are in: {', '.join(groups)}")
-        from team_relay import document as relay_document
         from team_relay import join as relay_join
         with self.step("Joining the team credential relay (nothing to do: the administrator's computer adds you)"):
-            relay_join.join_relay(team, self.github, url, relay_document.clone_path(self.root),
+            relay_join.join_relay(team, self.github, url, self.relay_clone(),
                                   say=lambda text: self.say("    " + text))
         return groups
 
@@ -494,6 +547,68 @@ def _brain_root() -> Path:
     raise SystemExit("setup_store.py must run inside a brain (no CONTRACT.md above it)")
 
 
+def _installed_root(platform: str = sys.platform, environ: Any = None) -> Path | None:
+    """Windows: the installed root (install/layout.py) when it holds current.json; None before the first
+    install and off Windows, where Stage 4 changes nothing (decision 6)."""
+    if platform != "win32":
+        return None
+    from install import layout
+    try:
+        root = layout.root(os.environ if environ is None else environ)
+    except layout.LayoutError:
+        return None
+    return root if layout.installed(root) else None
+
+
+def _from_copy(installed: Path | None, scripts: Path = SCRIPTS) -> bool:
+    """This file runs from inside the installed root (start.py cli), not from a checkout."""
+    if installed is None:
+        return False
+    base = os.path.normcase(os.path.normpath(str(installed)))
+    return os.path.normcase(os.path.normpath(str(scripts))).startswith(base + os.sep)
+
+
+def installed_command(root: Path, words: list[str]) -> str:
+    """The PowerShell line that runs words (a script and its arguments) through the installed start.py, as
+    portable_vault.installed_command writes it (standard library only: no requirement is needed yet)."""
+    from install import switch
+
+    try:
+        python = str(switch.python_of(root, switch.current_name(root, required=True)) / "python.exe")
+    except (switch.SwitchError, OSError):
+        python = "python"
+    quoted = ["'" + str(word).replace("'", "''") + "'" if re.search(r"[^A-Za-z0-9_.:=/@-]", str(word)) or not word
+              else str(word) for word in words]
+    return " ".join(["&", "'" + python.replace("'", "''") + "'", "-I", "-B",
+                     "'" + str(root / "start.py").replace("'", "''") + "'", "cli", *quoted])
+
+
+def guard_checkout(installed: Path | None, from_copy: bool, words: list[str], environ: Any = None,
+                   warn: Callable[[str], None] | None = None) -> str | None:
+    """Decision 9: once this computer has an installed copy, setup runs only from it (start.py cli
+    setup_store.py). The refusal naming the command to use, or None; BRAIN_VAULT_FROM_CHECKOUT=1 allows
+    the checkout with a warning line. A guard against mistakes, not attacks."""
+    if installed is None or from_copy:
+        return None
+    environ = os.environ if environ is None else environ
+    if environ.get(FROM_CHECKOUT) == "1":
+        (warn or (lambda line: print(line, file=sys.stderr)))(CHECKOUT_WARNING.format(variable=FROM_CHECKOUT))
+        return None
+    return CHECKOUT_REFUSAL.format(command=installed_command(installed, ["setup_store.py", *words]),
+                                   variable=FROM_CHECKOUT)
+
+
+def add_computer_hint(installed: Path | None) -> list[str]:
+    """What to run on a computer that already has the store: the installed command once this computer has
+    an installed copy (that computer runs the same command in its own installed root), else the checkout's."""
+    if installed is not None:
+        return ["    On a computer that already has your store, run (with that computer's own installed copy):",
+                "    " + installed_command(installed, ["brain_secrets.py", "add-computer"])]
+    return ["    On a computer that already has your store, in its brain folder, run:",
+            "    python " + str(Path("shared", "skills", "manage-credentials", "scripts", "brain_secrets.py"))
+            + " add-computer"]
+
+
 def main(argv: list[str] | None = None, setup: Setup | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--join", metavar="TEAM_REPOSITORY_URL", help="the team repository in the invitation message")
@@ -506,11 +621,20 @@ def main(argv: list[str] | None = None, setup: Setup | None = None) -> int:
     if args.version:
         print(skill_version.identity(args.verbose))
         return 0
-    setup = setup or Setup(_brain_root())
+    installed = _installed_root()
+    from_copy = _from_copy(installed, SCRIPTS)
+    refusal = guard_checkout(installed, from_copy, list(sys.argv[1:] if argv is None else argv))
+    if refusal:  # decision 9: before any step, so no key is opened from the checkout
+        print(refusal, file=sys.stderr)
+        return 2
+    setup = setup or Setup(installed if from_copy else _brain_root(), installed=installed)
     setup.say(f"Secrets store setup, {skill_version.identity()}")
     started, errors = setup.clock(), (SetupError, team_github.GitHubError)
     try:
-        if not args.no_sync:
+        if from_copy and not args.no_sync:
+            setup.say("Not bringing the brain up to date: this is the installed copy, which updates through "
+                      "its own mirror (run the brain's sync.py yourself when you want it)")
+        elif not args.no_sync:
             setup.sync()
         setup.requirements()
         from portable_vault import CredentialError  # needs the requirements

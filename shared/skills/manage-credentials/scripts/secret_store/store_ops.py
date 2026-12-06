@@ -69,8 +69,56 @@ def app_data_dir() -> Path:
     return Path.home() / ".local" / "share" / "brain-secrets"
 
 
-def project_repos_root(brain_root: Path) -> Path:
-    """project_repos_root from /memory/OWNER.md; the brain root's parent when it is not set."""
+def installed_layout(environ: Any = None) -> Any:
+    """The installed copy's layout (install.layout.paths, design credential-admin-stage-4.md decision 8), or
+    None off Windows (decision 6) or before an install. Once installed a layout that cannot be given raises
+    SecretStoreError: there is no checkout fallback. A root the Vault already ran from (layout.vault_lives:
+    migration.json holds `launched`) without current.json refuses too (review round 8, AA3)."""
+    if sys.platform != "win32":
+        return None
+    from install import layout
+
+    try:
+        root = layout.root(os.environ if environ is None else environ)
+        return layout.paths(root)
+    except layout.NotInstalled:
+        if layout.vault_lives(root):
+            raise SecretStoreError(layout.relaunch_problem(root)) from None
+        return None
+    except layout.LayoutError as error:
+        raise SecretStoreError(str(error)) from None
+
+
+def config_path(brain_root: str | os.PathLike | None = None) -> Path | None:
+    """secret-store.json: config\\ of the installed root once installed, else the brain's (None without one)."""
+    paths = installed_layout()
+    if paths is not None:
+        return paths.config / CONFIG_RELATIVE.name
+    root = Path(brain_root) if brain_root else find_brain_root()
+    return root / CONFIG_RELATIVE if root is not None else None
+
+
+RETIRED_CONFIG = {"enabled": True}
+
+
+def retire_checkout_config(brain_root: str | os.PathLike) -> Path:
+    """The migration's step (decision 8): the checkout's old secret-store.json keeps only {"enabled": true}
+    for one release, so a 1.0.0 reader in another worktree still finds the store on and fails closed."""
+    path = Path(brain_root) / CONFIG_RELATIVE
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(RETIRED_CONFIG) + "\n", "utf-8", newline="\n")
+    os.replace(temporary, path)
+    return path
+
+
+def project_repos_root(brain_root: Path | None = None) -> Path:
+    """Where the clones live: once installed the clones\\ folder of the layout (decision 8); before,
+    project_repos_root from /memory/OWNER.md, else the brain root's parent."""
+    paths = installed_layout()
+    if paths is not None:
+        return paths.personal_clone.parent
+    if brain_root is None:
+        raise SecretStoreError("the brain root cannot be found")
     try:
         text = (brain_root / "memory" / "OWNER.md").read_text("utf-8")
     except OSError:
@@ -88,21 +136,26 @@ def safe_name(value: str) -> str:
 
 def load_config(use_config_file: bool = True, brain_root: str | os.PathLike | None = None,
                 **overrides: Any) -> dict[str, Any]:
-    """The store configuration: the memory configuration file when present, then defaults; every
-    key can be overridden (tests). Without a file and without overrides the store is off."""
+    """The store configuration: the configuration file when present (config\\ of the installed root once
+    installed, with the clones the layout names; else the memory's), then defaults; every key can be
+    overridden (tests). Without a file and without overrides the store is off."""
     unknown = set(overrides) - CONFIG_KEYS
     if unknown:
         raise SecretStoreError("unknown configuration keys: " + ", ".join(sorted(unknown)))
-    root = Path(brain_root) if brain_root else find_brain_root()
+    paths = installed_layout()
+    root = None if paths is not None else Path(brain_root) if brain_root else find_brain_root()
+    file = config_path(root) if paths is None else paths.config / CONFIG_RELATIVE.name
     data: dict[str, Any] = {}
-    if use_config_file and root is not None and (root / CONFIG_RELATIVE).is_file():
+    if use_config_file and file is not None and file.is_file():
         try:
-            data = json.loads((root / CONFIG_RELATIVE).read_text("utf-8"))
+            data = json.loads(file.read_text("utf-8"))
         except (OSError, ValueError):
             raise SecretStoreError("the secrets-store configuration cannot be read") from None
         if not isinstance(data, dict) or set(data) - CONFIG_KEYS:
             raise SecretStoreError("the secrets-store configuration has unknown keys")
         data.setdefault("enabled", True)
+    if paths is not None:  # the layout places the clones (decision 8); an override (tests) still wins
+        data.update(personal_clone=str(paths.personal_clone), team_clone=str(paths.team_clone))
     data.update({k: v for k, v in overrides.items() if v is not None})
     person = data.get("person")
     config: dict[str, Any] = {
@@ -112,7 +165,7 @@ def load_config(use_config_file: bool = True, brain_root: str | os.PathLike | No
         "personal_repo_url": data.get("personal_repo_url"),
         "team_repo_url": data.get("team_repo_url"),
     }
-    repos = project_repos_root(root) if root is not None else Path.home()
+    repos = project_repos_root(root) if paths is not None or root is not None else Path.home()
     config["personal_clone"] = Path(data.get("personal_clone") or repos / "brain-secrets")
     config["team_clone"] = Path(data.get("team_clone") or repos / "brain-team-secrets")
     config["checkpoint_dir"] = Path(data.get("checkpoint_dir") or app_data_dir())
@@ -120,9 +173,10 @@ def load_config(use_config_file: bool = True, brain_root: str | os.PathLike | No
         config["recovery_package_dir"], config["recovery_package_cloud"] = Path(data["recovery_package_dir"]), True
     else:
         config["recovery_package_dir"], config["recovery_package_cloud"] = recovery_package_place()
+    brain = root if root is not None else find_brain_root()
     for name in ("personal_clone", "team_clone"):
-        clone, brain = config[name].resolve(), root.resolve() if root is not None else None
-        if brain is not None and (clone == brain or brain in clone.parents):
+        clone = config[name].resolve()
+        if brain is not None and (clone == brain.resolve() or brain.resolve() in clone.parents):
             raise SecretStoreError("the secrets clone must not be inside the brain repository")
     return config
 

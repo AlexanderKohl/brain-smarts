@@ -22,10 +22,14 @@ the system and the user's own global files are not read. ssh_config holds one Ho
 (no prompt can wait in the terminal) and nothing else: no ProxyCommand, LocalCommand, Match or
 IdentityAgent, and with -F no other ssh configuration file is read.
 
+write replaces gitconfig and ssh_config (temporary file, then os.replace) only when their content
+differs, so an unchanged configuration is not rewritten at every start (Stage 4, R2-8).
+
 check_clone(clone, git) reads a clone's .git/config without includes and allows only the default core
 keys, remote.origin.url and fetch, branch.<name>.remote and merge, and exactly user.name and user.email;
 any other key, an include or includeIf, or a remote URL naming a transport helper (name::address)
-refuses, naming the key. verify(runtime, tools) reads the written files back: a key outside the set, or
+refuses, naming the key. check_clone(mirror, git, env, bare=True) reads a bare repository's own config:
+only the default core keys, core.bare true, and no alternates, commondir, info/attributes or hook. verify(runtime, tools) reads the written files back: a key outside the set, or
 an executable that is not the proved one, refuses.
 
 Every refusal is Refused, whose message names the key or path and the repair. Children are started
@@ -53,6 +57,9 @@ CLONE_KEYS = CORE_DEFAULTS | {"remote.origin.url", "remote.origin.fetch", "user.
 BRANCH_KEY = re.compile(r"^branch\.[^\x00-\x1f]+\.(remote|merge)$")
 WRITTEN_KEYS = frozenset({"credential.helper", "core.sshcommand", "core.hookspath", "core.fsmonitor",
                           "commit.gpgsign", "user.name", "user.email"})
+BARE_FORBIDDEN_FILES = ("commondir", "gitdir", os.path.join("info", "attributes"),
+                        os.path.join("objects", "info", "alternates"),
+                        os.path.join("objects", "info", "http-alternates"))
 NAME_LIMIT, EMAIL_LIMIT = 128, 254
 EMAIL = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
                    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$")
@@ -165,6 +172,25 @@ def _shell_path(path: str | os.PathLike) -> str:
     return f'"{text}"'
 
 
+def _replace_if_different(path: Path, text: str) -> bool:
+    """Write text to path only when its bytes differ, through a temporary file and os.replace, so a
+    reader never sees half a file and an unchanged file keeps its time (stage 4, R2-8). True when written."""
+    data = text.encode("utf-8")
+    try:
+        if path.read_bytes() == data:
+            return False
+    except FileNotFoundError:
+        pass
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return True
+
+
 def write(runtime: str | os.PathLike, tools: Mapping[str, str] | None = None,
           identity: tuple[str, str] | None = None, source: Mapping[str, str] | None = None) -> dict[str, str]:
     """Write the admitted configuration into runtime (proved by the launcher) and return the git
@@ -183,15 +209,15 @@ def write(runtime: str | os.PathLike, tools: Mapping[str, str] | None = None,
     if any(hooks.iterdir()):
         raise Refused(f"{hooks} is not empty. Repair: empty it; the page runs no Git hook")
     ssh_config = runtime / "ssh_config"
-    ssh_config.write_text(SSH_CONFIG, "utf-8", newline="\n")
+    _replace_if_different(ssh_config, SSH_CONFIG)
     text = "\n".join([
-        "# Written by the credential admin page launcher (GIT_CONFIG_GLOBAL); rewritten at every start.",
+        "# Written by the credential admin page launcher (GIT_CONFIG_GLOBAL); rewritten when it differs.",
         "[credential]", f"\thelper = {_quote('!' + _shell_path(tools['gh']) + ' auth git-credential')}",
         "[core]", f"\tsshCommand = {_quote(_shell_path(tools['ssh']) + ' -F ' + _shell_path(ssh_config))}",
         f"\thooksPath = {_quote(str(hooks).replace(chr(92), '/'))}", "\tfsmonitor = false",
         "[commit]", "\tgpgsign = false",
         "[user]", f"\tname = {_quote(name)}", f"\temail = {_quote(email)}", ""])
-    (runtime / "gitconfig").write_text(text, "utf-8", newline="\n")
+    _replace_if_different(runtime / "gitconfig", text)
     env = git_environment(runtime, tools, source)
     verify(runtime, tools, env)
     return env
@@ -258,9 +284,38 @@ def verify(runtime: str | os.PathLike, tools: Mapping[str, str], env: Mapping[st
                 raise Refused(f"ssh_config sets {word}. Repair: restart the page, which writes it again")
 
 
-def check_clone(clone: str | os.PathLike, git: str, env: Mapping[str, str]) -> None:
-    """Refused, naming the key, unless the clone's .git/config holds only allowed keys."""
-    config = Path(clone) / ".git" / "config"
+def _check_bare_files(repository: Path) -> None:
+    """The files beside a bare repository's config that change what Git reads or runs: refused when present."""
+    for relative in BARE_FORBIDDEN_FILES:
+        if (repository / relative).exists():
+            raise Refused(f"{repository / relative} exists; the mirror admits none. Repair: remove it")
+    hooks = repository / "hooks"
+    if hooks.exists():
+        if not hooks.is_dir():
+            raise Refused(f"{hooks} is not a folder. Repair: remove it")
+        for item in hooks.iterdir():
+            if not item.name.endswith(".sample"):
+                raise Refused(f"{item} is a hook; the mirror admits none. Repair: remove it")
+
+
+def check_clone(clone: str | os.PathLike, git: str, env: Mapping[str, str], bare: bool = False) -> None:
+    """Refused, naming the key, unless the clone's .git/config holds only allowed keys. bare: clone is a
+    bare repository (the installed copy's mirror, design credential-admin-stage-4.md 2 step 1): its own
+    config file holds only the default core keys with core.bare true, no remote, branch or user key (the
+    URL and refspec are arguments of every fetch), and no alternates, commondir, info/attributes or hook
+    beside it."""
+    config = Path(clone) / "config" if bare else Path(clone) / ".git" / "config"
+    if bare:
+        _check_bare_files(Path(clone))
+        entries = _entries(git, config, env)
+        for key, value in entries:
+            if key not in CORE_DEFAULTS:
+                raise Refused(f"{config} sets {key}, which the mirror does not admit. Repair: remove it with "
+                              f"git config --file \"{config}\" --unset-all {key}")
+        if dict(entries).get("core.bare") != "true":
+            raise Refused(f"{config} does not set core.bare to true. Repair: make the mirror again with "
+                          "git init --bare")
+        return
     for key, value in _entries(git, config, env):
         allowed = key in CLONE_KEYS or BRANCH_KEY.match(key)
         if not allowed:

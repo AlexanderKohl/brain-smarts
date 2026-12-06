@@ -6,6 +6,8 @@ import base64
 import hashlib
 import json
 import os
+import re
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -50,13 +52,78 @@ def __getattr__(name: str) -> Any:
 
 
 def find_brain_root(start: Path | None = None) -> Path:
-    """Walk upwards from this script (or ``start``) to the folder holding CONTRACT.md."""
+    """Walk upwards from this script (or ``start``) to the folder holding CONTRACT.md. Stage 4 (decision 8):
+    no fixed-depth fallback; a copy outside a brain reads the installed layout (installed_layout) instead."""
     here = (start or Path(__file__)).resolve()
     for candidate in [here, *here.parents]:
         if (candidate / "CONTRACT.md").is_file():
             return candidate
-    # Fallback for a copy of the skill outside a brain: the historical fixed depth.
-    return Path(__file__).resolve().parents[4]
+    raise CredentialError(f"no CONTRACT.md above {here}. Repair: start the command through the installed "
+                          "start.py, or run it from a brain checkout")
+
+
+FROM_CHECKOUT = "BRAIN_VAULT_FROM_CHECKOUT"
+CHECKOUT_WARNING = ("warning: {script} runs from the checkout ({variable}=1), not from the installed copy; "
+                    "for development only")
+CHECKOUT_REFUSAL = ("{script} opens keys only from the installed copy (design credential-admin-stage-4.md, "
+                    "decision 9). Run: {command}  (for development, set {variable}=1)")
+
+
+def installed_layout(environ: Any = None) -> Any:
+    """The installed copy's layout (install.layout.paths), or None on another system than Windows (decision 6)
+    or before an install (NotInstalled). Once installed a layout that cannot be given raises CredentialError:
+    there is no checkout fallback (decision 8). A root the Vault already ran from (layout.vault_lives: migration.json
+    holds `launched`) without current.json refuses too, with the row first.py prints there (review round 8, AA3)."""
+    if sys.platform != "win32":
+        return None
+    from install import layout
+
+    try:
+        root = layout.root(os.environ if environ is None else environ)
+        return layout.paths(root)
+    except layout.NotInstalled:
+        if layout.vault_lives(root):
+            raise CredentialError(layout.relaunch_problem(root)) from None
+        return None
+    except layout.LayoutError as error:
+        raise CredentialError(str(error)) from None
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    here, top = os.path.normcase(str(path)), os.path.normcase(str(folder))
+    return here.startswith(top.rstrip("\\/") + os.sep)
+
+
+def installed_command(root: Path, words: list[str]) -> str:
+    """The PowerShell line that runs words (a script name and its arguments) through the installed start.py."""
+    from install import switch
+
+    try:
+        python = str(switch.python_of(root, switch.current_name(root, required=True)) / "python.exe")
+    except (switch.SwitchError, OSError):
+        python = "python"
+    quoted = ["'" + str(word).replace("'", "''") + "'" if re.search(r"[^A-Za-z0-9_.:=/@-]", str(word)) or not word
+              else str(word) for word in words]
+    return " ".join(["&", "'" + python.replace("'", "''") + "'", "-I", "-B",
+                     "'" + str(root / "start.py").replace("'", "''") + "'", "cli", *quoted])
+
+
+def guard_checkout(script: str, argv: list[str], environ: Any = None, here: Path | None = None,
+                   warn: Any = None) -> None:
+    """Decision 9: once this computer has an installed copy, a command that opens a key runs only from it.
+    CredentialError naming the command to use when this code is not the installed copy, unless
+    BRAIN_VAULT_FROM_CHECKOUT=1, which allows it with a warning line. A guard against mistakes, not attacks."""
+    environ = os.environ if environ is None else environ
+    paths = installed_layout(environ)
+    if paths is None or _inside((here or Path(__file__)).resolve(), paths.root / "versions"):
+        return
+    if environ.get(FROM_CHECKOUT) == "1":
+        (warn or (lambda line: print(line, file=sys.stderr)))(
+            CHECKOUT_WARNING.format(script=script, variable=FROM_CHECKOUT))
+        return
+    from install import layout  # round 9, BB1: a launched root without current.json has no start.py to name
+    raise CredentialError(layout.relaunch_refusal(paths.root) or CHECKOUT_REFUSAL.format(
+        script=script, variable=FROM_CHECKOUT, command=installed_command(paths.root, [script, *argv])))
 
 
 SECRET_STORE_CONFIG = Path("memory") / "skills" / "manage-credentials" / "config" / "secret-store.json"
@@ -64,10 +131,18 @@ STORE_ON_MESSAGE = "the secrets store is on; start the Vault Agent"
 STALE_AGENT_MESSAGE = "the Vault Agent was started before the secrets store was switched on; restart it"
 
 
+def secret_store_config(brain_root: Path | None = None) -> Path:
+    """secret-store.json: config\\ of the installed root once installed (decision 8), else the brain's."""
+    paths = installed_layout()
+    if paths is not None:
+        return paths.config / SECRET_STORE_CONFIG.name
+    return Path(brain_root or find_brain_root()) / SECRET_STORE_CONFIG
+
+
 def secret_store_enabled(brain_root: Path | None = None) -> bool:
     """Whether secret-store.json turns the secrets store on (as store_ops.load_config reads it: a
     file without "enabled" is on). An unreadable file counts as on, so nothing falls back."""
-    path = Path(brain_root or find_brain_root()) / SECRET_STORE_CONFIG
+    path = secret_store_config(brain_root)
     if not path.is_file():
         return False
     try:
@@ -138,8 +213,31 @@ def require_store_agent(status: Any) -> bool:
 
 
 def default_vault_path() -> Path:
-    # Owner data lives in the memory checkout: /memory/projects/credential-management/.
+    # Stage 4 (decision 8): data\ of the installed root once installed; before, the memory checkout's
+    # /memory/projects/credential-management/.
+    paths = installed_layout()
+    if paths is not None:
+        return paths.vault_file("credentials.vault")
     return find_brain_root() / "memory" / "projects" / "credential-management" / "data" / "credentials.vault"
+
+
+VAULT_PATH_VARIABLE = "PORTABLE_VAULT_PATH"
+VAULT_PATH_REFUSAL = ("{variable} is set ({value}), but this computer has an installed copy, whose vault is "
+                      "{vault}. Repair: remove the {variable} variable, then start the command again")
+
+
+def _variable_vault_path() -> str | None:
+    """PORTABLE_VAULT_PATH before an install; once installed (a root with current.json) it is refused, not
+    followed (review round 3, L9): the migration and the installed agent keep the layout's vault. An explicit
+    path argument is not affected."""
+    value = os.getenv(VAULT_PATH_VARIABLE)
+    if not value:
+        return None
+    paths = installed_layout()
+    if paths is not None:
+        raise CredentialError(VAULT_PATH_REFUSAL.format(variable=VAULT_PATH_VARIABLE, value=value,
+                                                        vault=paths.vault_file("credentials.vault")))
+    return value
 
 
 def _encode(value: bytes) -> str:
@@ -219,7 +317,7 @@ class PortableVault:
         # Round-9 plan, row M3: only the migration and rollback path (the Vault Agent under the
         # migration lock, and its unlock in store mode) passes migration=True.
         self._migration = migration
-        configured = path or os.getenv("PORTABLE_VAULT_PATH")
+        configured = path or _variable_vault_path()
         self.path = Path(configured) if configured else default_vault_path()
         self.lock_path = self.path.with_name(self.path.name + ".lock")
 

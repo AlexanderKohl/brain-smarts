@@ -1,161 +1,179 @@
-"""SMART-RULE-0022: the restart on a newer skill, end to end, with real processes.
+"""SMART-RULE-0022: the old tray's hand-over after a switch (design credential-admin-stage-4.md 2 step 9 and 8,
+"Restart"), with real processes, a real installed root and the real go-back.
 
-A real tray (vault_tray.py) runs from a throwaway copy of the skill, with stand-in pystray and PIL
-modules beside it (no icon, no desktop), the test's own runtime folder and pipe (tests/hermetic.py),
-and an empty vault it never unlocks. The copy's watcher looks every half second and restarts in vault
-mode too (the store would need a keychain and a repository; what is proved here is the handover).
-The copy's version is then raised and recorded, and the test waits for: the old process to end, a new
-agent with another process id in the state file, and that agent answering a status request through
-the broker. Nothing of the user's is touched; every process the test started is ended."""
+Stage 4 took away the restart on the checkout this file used to run end to end; the tray now restarts only
+after an install has switched current.json (agent_update.hand_over). Here the new tray is a real child
+process, the state file is the test's own (tests/hermetic.py), the switch and its go-back are the real
+install/switch.py under the real install.lock, and only the clock is faked where the wait is 30 s:
+  - a new tray that writes the state file: the old tray may end, nothing is switched back;
+  - no state file within 30 s (fake clock): the new tray process is ended, current.json, start.py and the
+    autostart go back to the previous copy, and the previous tray is started on it;
+  - a new tray that ends at once: the same, without waiting;
+  - install.lock held by another install: nothing goes back, nothing more starts, the repair is named.
+Nothing of the user's is touched; every process the test started is ended."""
 from __future__ import annotations
 
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
-import os
-import shutil
-import signal
+import json
+import subprocess
 import sys
-import tempfile
+import os
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SKILL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL / "scripts"))
-import child_process  # noqa: E402
+import agent_update  # noqa: E402
+import test_install_4b_unit as fixtures  # noqa: E402  (the 4B root: a fake Python, real copies and switch)
 import vault_agent_runtime  # noqa: E402
-import vault_broker_client  # noqa: E402
+from admin_page import proof  # noqa: E402
+from install import layout, manifest, switch  # noqa: E402
 
-PYSTRAY = '''"""Stand-in for pystray in a test: no icon, run waits until stop."""
-import threading
-
-
-class Menu:
-    SEPARATOR = object()
-
-    def __init__(self, *items):
-        self.items = items
-
-
-class MenuItem:
-    def __init__(self, text, action, enabled=None):
-        self.text, self.action, self.enabled = text, action, enabled
+WRITES_STATE = ("import json, os, sys, time\n"
+                "time.sleep(0.5)\n"
+                "path = sys.argv[1]\n"
+                "open(path + '.tmp', 'w').write(json.dumps({'pid': os.getpid()}))\n"
+                "os.replace(path + '.tmp', path)\n"
+                "time.sleep(60)\n")
+SILENT = "import time\ntime.sleep(60)\n"
+ENDS = "import sys\nsys.exit(3)\n"
 
 
-class Icon:
-    def __init__(self, name, icon=None, title=None, menu=None):
-        self.icon, self.title, self.menu, self.visible = icon, title, menu, False
-        self._stopped = threading.Event()
+class FakeClock:
+    """30 s pass in a moment: each sleep moves the clock ten times on and lets the real process run."""
 
-    def run(self, setup=None):
-        if setup is not None:
-            setup(self)
-        self._stopped.wait()
+    def __init__(self):
+        self.now = 1000.0
 
-    def stop(self):
-        self._stopped.set()
+    def __call__(self):
+        return self.now
 
-    def notify(self, message, title=None):
-        pass
-'''
-PIL_INIT = '"""Stand-in for Pillow in a test."""\n'
-PIL_IMAGE = 'def new(mode, size, colour=None):\n    return object()\n'
-PIL_DRAW = '''class Draw:
-    def __init__(self, image):
-        pass
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
-'''
+    def sleep(self, seconds):
+        self.now += seconds * 10
+        time.sleep(0.01)
 
 
-def wait_for(condition, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        value = condition()
-        if value:
-            return value
-        time.sleep(0.2)
-    return None
-
-
-@unittest.skipUnless(sys.platform == "win32", "the tray is a Windows program")
-class HandoverTest(unittest.TestCase):
+@unittest.skipUnless(sys.platform == "win32", "Stage 4 is Windows only (decision 6)")
+class RealHandOverTest(unittest.TestCase):
     def setUp(self):
-        self.parent = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.parent, ignore_errors=True)
-        (self.parent / "CONTRACT.md").write_text("---\ncontract: /CONTRACT.md\n---\n", "utf-8")
-        self.skill = self.parent / "shared" / "skills" / "manage-credentials"
-        scripts = self.skill / "scripts"
-        shutil.copytree(SKILL / "scripts", scripts, ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copy2(SKILL / "SKILL.md", self.skill / "SKILL.md")
-        (scripts / "pystray.py").write_text(PYSTRAY, "utf-8")
-        (scripts / "PIL").mkdir()
-        (scripts / "PIL" / "__init__.py").write_text(PIL_INIT, "utf-8")
-        (scripts / "PIL" / "Image.py").write_text(PIL_IMAGE, "utf-8")
-        (scripts / "PIL" / "ImageDraw.py").write_text(PIL_DRAW, "utf-8")
-        self.edit(scripts / "agent_update.py", "    CHECK_SECONDS = 60.0", "    CHECK_SECONDS = 0.5")
-        self.edit(scripts / "vault_tray.py", "restarts=lambda: self.agent._store is not None,", "restarts=lambda: True,")
-        self.record()
-        self.scripts = scripts
-        self.pids: list[int] = []
-        self.addCleanup(self.end_all)
+        self.root = fixtures.temporary(self, "handover-root-") / "vault"
+        self.root.mkdir()
+        fixtures.make_python(self.root)
+        layout.write(self.root, "https://example.com/owner/brain.git")
+        self.autostart = []
+        patch = mock.patch.object(switch, "AUTOSTART", lambda root, name: self.autostart.append(name))
+        patch.start()
+        self.addCleanup(patch.stop)
+        real, inside = proof.prove, os.path.normcase(str(self.root))  # the proof is read inside the root (round 3, T2)
+        patch = mock.patch.object(proof, "prove", side_effect=lambda paths: [
+            line for line in real(paths) if os.path.normcase(line).startswith(inside)])
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.first = fixtures.make_partial(self.root, "1.0.0")
+        switch.apply(self.root, self.first)
+        self.second = fixtures.make_partial(self.root, "1.1.0", commit="b" * 40)
+        switch.apply(self.root, self.second)
+        self.assertEqual(self.autostart, [self.second])
+        self.state = vault_agent_runtime.state_path()
+        self.state.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(self._remove_state)
+        self._remove_state()
+        self.processes, self.started = [], []
+        self.addCleanup(self._end_all)
+        self.logs, self.said = [], []
 
-    @staticmethod
-    def edit(path, old, new):
-        text = path.read_text("utf-8")
-        assert old in text, f"{path.name} no longer holds {old!r}"
-        path.write_text(text.replace(old, new), "utf-8")
-
-    def record(self):
-        done = child_process.run([sys.executable, str(self.skill / "scripts" / "skill_version.py"), "--record"],
-                                 capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stderr)
-
-    def end_all(self):
-        state = vault_agent_runtime.read_state()
-        if state and isinstance(state.get("pid"), int):
-            self.pids.append(state["pid"])
-        for pid in set(self.pids):
+    def _remove_state(self):
+        for path in (self.state, self.state.with_name(self.state.name + ".tmp")):
             try:
-                os.kill(pid, signal.SIGTERM)
-            except OSError:
+                path.unlink()
+            except FileNotFoundError:
                 pass
 
-    def agent_pid(self):
-        state = vault_agent_runtime.read_state()
-        return state.get("pid") if state else None
+    def _end_all(self):
+        for process in self.processes:
+            if process.poll() is None:
+                process.kill()
+            process.wait(10)
 
-    def test_a_newer_recorded_version_hands_over_to_a_new_tray(self):
-        vault = self.parent / "example.vault"
-        first = child_process.popen([sys.executable, str(self.scripts / "vault_tray.py"), "--no-prompt",
-                                     "--vault", str(vault)], cwd=str(self.parent))
-        self.pids.append(first.pid)
-        self.assertEqual(wait_for(lambda: self.agent_pid() == first.pid, 30), True, "the first tray never served")
-        self.assertEqual(vault_broker_client.broker_status().get("pid"), first.pid)
+    def launcher(self, *scripts):
+        """launch(root, args): a real child per call, running the next script; records the current copy."""
+        queue = list(scripts)
 
-        version_line = next(line for line in (self.skill / "SKILL.md").read_text("utf-8").splitlines()
-                            if line.strip().startswith("version:"))
-        self.edit(self.skill / "SKILL.md", version_line, "  version: 99.0.0")
-        self.record()
+        def launch(root, args):
+            self.started.append((switch.current_name(root), list(args)))
+            process = subprocess.Popen([sys.executable, "-c", queue.pop(0), str(self.state)],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.processes.append(process)
+            return process
+        return launch
 
-        self.assertIsNotNone(wait_for(lambda: first.poll() is not None, 90), "the old tray did not end")
-        second = wait_for(lambda: (pid := self.agent_pid()) not in (None, first.pid) and pid, 60)
-        self.assertTrue(second, "no new agent took over")
-        self.pids.append(second)
-        status = wait_for(lambda: self._status(), 30)
-        self.assertTrue(status, "the new agent does not answer")
-        self.assertEqual(status.get("pid"), second)
-        self.assertEqual(first.returncode, 0, "the old tray ended with an error")
-        self.assertEqual(Path(status.get("vault_path")), vault.resolve(), "the new tray lost its --vault argument")
-        log = vault_agent_runtime.tray_log_path().read_text("utf-8")
-        self.assertIn("restarted on credential skill 99.0.0", log)
+    def current(self):
+        data = json.loads((self.root / "current.json").read_text("utf-8"))
+        return data["current"], data["previous"]
 
-    @staticmethod
-    def _status():
-        try:
-            return vault_broker_client.broker_status()
-        except Exception:  # noqa: BLE001 - not up yet
-            return None
+    def start_bytes_of(self, name):
+        return (self.root / "versions" / name / switch.VERSION_START).read_bytes()
+
+    def test_a_new_tray_that_writes_its_state_file_keeps_the_new_copy(self):
+        done = agent_update.hand_over(self.root, ["--no-prompt"], log=self.logs.append, notify=self.said.append,
+                                      launch=self.launcher(WRITES_STATE), seconds=20)
+        self.assertTrue(done)
+        self.assertEqual(self.current(), (self.second, self.first))
+        self.assertEqual(self.started, [(self.second, ["--no-prompt"])])
+        self.assertIsNone(self.processes[0].poll(), "the new tray is left running")
+        self.assertEqual(self.said, [])
+
+    def test_no_state_file_within_30_seconds_ends_the_new_tray_and_goes_back(self):
+        clock = FakeClock()
+        done = agent_update.hand_over(self.root, ["--no-prompt"], log=self.logs.append, notify=self.said.append,
+                                      launch=self.launcher(SILENT, SILENT), clock=clock, sleep=clock.sleep)
+        self.assertFalse(done)
+        self.assertGreaterEqual(clock.now - 1000.0, agent_update.RETURN_SECONDS)
+        self.assertIsNotNone(self.processes[0].poll(), "the new tray was not ended")
+        self.assertEqual(self.current(), (self.first, self.second))
+        self.assertEqual((self.root / switch.START).read_bytes(), self.start_bytes_of(self.first))
+        self.assertEqual(self.autostart[-1], self.first, "the autostart was not switched back")
+        self.assertEqual(self.started, [(self.second, ["--no-prompt"]), (self.first, ["--no-prompt"])])
+        self.assertFalse((self.root / switch.JOURNAL).exists())
+        self.assertEqual(switch.verify_root(self.root), [])
+        self.assertEqual(manifest.verify(self.root / "versions" / self.first), [])
+        self.assertIn("within 30 seconds", self.logs[-1])
+        self.assertIn("went back to 1.0.0", self.said[0])
+
+    def test_a_new_tray_that_ends_goes_back_at_once(self):
+        clock = FakeClock()
+        launch = self.launcher(ENDS, SILENT)
+        went_back = []
+
+        def launch_and_wait(root, args):  # the real child has ended before the first look
+            process = launch(root, args)
+            if len(self.processes) == 1:
+                process.wait(20)
+            else:
+                went_back.append(clock.now - 1000.0)  # previous is started once the go-back is made
+            return process
+        done = agent_update.hand_over(self.root, [], log=self.logs.append, notify=self.said.append,
+                                      launch=launch_and_wait, clock=clock, sleep=clock.sleep)
+        self.assertFalse(done)
+        self.assertEqual(len(went_back), 1)
+        self.assertLess(went_back[0], agent_update.RETURN_SECONDS)  # then T4 watches previous's relaunch
+        self.assertEqual(self.current(), (self.first, self.second))
+        self.assertIn("exit code 3", self.said[0])
+
+    def test_a_held_install_lock_leaves_the_new_copy_and_names_the_repair(self):
+        from secret_store.repo import repo_lock
+
+        clock = FakeClock()
+        with mock.patch.object(agent_update, "LOCK_SECONDS", 0.5), \
+                repo_lock(self.root / agent_update.INSTALL_LOCK, timeout=5):
+            done = agent_update.hand_over(self.root, [], log=self.logs.append, notify=self.said.append,
+                                          launch=self.launcher(SILENT, SILENT), clock=clock, sleep=clock.sleep)
+        self.assertFalse(done)
+        self.assertEqual(self.current(), (self.second, self.first))
+        self.assertEqual(len(self.started), 1, "nothing is started while going back failed")
+        self.assertIn("start.py rollback", self.said[0])
 
 
 if __name__ == "__main__":

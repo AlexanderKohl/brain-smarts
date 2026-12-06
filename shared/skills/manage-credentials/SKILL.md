@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 1.0.0
+  version: 1.1.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-05T12:30:00+10:00
+  updated: 2026-12-06T11:30:00+10:00
 ---
 
 # Credential Management
@@ -950,6 +950,27 @@ folder, or a setting the clone should not have). Make each repair, or ask an adm
 the command again. When it refuses, no key has been loaded and no credential touched. Your Git name and e-mail must be
 set in your global Git settings.
 
+## The installed copy (1.1.0, Windows)
+
+From 1.1.0 the code that holds or opens a key runs only from an installed copy in
+`%USERPROFILE%\.portable-ai-brain\vault\`, a folder only the owner, SYSTEM and Administrators can change
+(design `/memory/projects/brain-development/designs/credential-admin-stage-4.md`). The checkout is source only.
+
+- **First install, once per computer:** run `scripts/install/first.py` from the checkout. It proves the checkout,
+  builds the copy with its own Python and moves the configuration, the legacy vault data and the three clones
+  into the root. Afterwards remove `PORTABLE_VAULT_PATH`: the installed copy refuses it.
+- **Every start** goes through the root's `start.py` (`tray`, `agent`, `page`, `cli`, `install`, `rollback`,
+  `status`), run by the copy's own Python with `-I -B`; it verifies every file against its manifest first. A
+  command that opens a key, started from the checkout, refuses and names the installed command to use
+  (`& '<root>\python\<v>\python.exe' -I -B '<root>\start.py' cli <script> <arguments>`);
+  `BRAIN_VAULT_FROM_CHECKOUT=1` allows it for development, with a warning line.
+- **Updates** are offered by the tray and the admin page from the commit the copy fetched itself; the owner types
+  the version number to install (`start.py install`, or `start.py install --commit <sha>` for a commit on any
+  branch of `origin`). *Go back to <previous>* (`start.py rollback`) needs the same typed confirmation.
+- **When a start refuses,** the message names the step that gets out of it, who runs it and with which Python
+  (the recovery table, `scripts/install/recovery.py`).
+- On the Mac nothing changes in 1.1.0 (`start.py` refuses off Windows).
+
 ## Change the recovery passphrase
 
 ```powershell
@@ -970,7 +991,8 @@ This authenticates with the current passphrase, then re-encrypts the vault with 
 ## Version
 
 The skill's version is `metadata.version` above, and nowhere else (`SMART-RULE-0026`); it was
-raised to 1.0.0, the first released version, with the moves and the sign-in handover. `python scripts/skill_version.py` prints it, and
+raised to 1.0.0, the first released version, with the moves and the sign-in handover, and to 1.1.0 with the
+protected installed copy (Stage 4, Windows). `python scripts/skill_version.py` prints it, and
 `--verbose` adds the commit, the branch and whether the checkout has changes; `brain_secrets.py
 --version` and `setup_store.py --version` print the same, and `setup_store.py` names it first, so a
 person reports which version they ran. Every change to a file of the skill raises the version in the

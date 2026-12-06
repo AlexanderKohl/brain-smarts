@@ -100,7 +100,7 @@ EXTERNAL_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
         "wintypes.LONG", "wintypes.LPARAM", "wintypes.LPCWSTR", "wintypes.MSG", "wintypes.UINT", "wintypes.WPARAM"),
     ("fcntl", "secret_store/fileio.py"): _LOCK_F,
     ("fcntl", "secret_store/repo.py"): _LOCK_F,
-    ("fcntl", "vault_agent.py"): _LOCK_F,
+    ("fcntl", "vault_agent_singleton.py"): _LOCK_F,
     ("getpass", "token_relay.py"): ("GetPassWarning", "getpass"),
     ("getpass", "vault_credentials.py"): ("GetPassWarning", "getpass"),
     ("getpass", "vaultctl.py"): ("GetPassWarning", "getpass"),
@@ -108,9 +108,10 @@ EXTERNAL_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
     ("keyring", "secret_store/keys.py"): ("get_keyring",),
     ("msvcrt", "secret_store/fileio.py"): _LOCK_M,
     ("msvcrt", "secret_store/repo.py"): _LOCK_M,
-    ("msvcrt", "vault_agent.py"): _LOCK_M,
+    ("msvcrt", "vault_agent_singleton.py"): _LOCK_M,
     ("msvcrt", "vault_credentials.py"): ("get_osfhandle",),
     ("multiprocessing", "vault_agent.py"): ("AuthenticationError",),
+    ("multiprocessing", "vault_agent_pipe.py"): ("AuthenticationError",),
     ("multiprocessing.connection", "vault_agent.py"): ("Client", "Listener"),
     ("multiprocessing.connection", "vault_broker_client.py"): ("Client",),
     ("shutil", "migrate_to_store.py"): ("copyfile",),
@@ -276,7 +277,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("setup_store.py", "Setup.start_agent"),  # macOS and Linux: the agent's output, appended to the tray log
         ("skill_version.py", "record"),  # VERSION-LEDGER.json: a version and a hash of the skill's files
         ("secret_store/store_ops.py", "write_upkeep_error"), ("token_relay_store.py", "holder_name"),
-        ("vault_agent.py", "VaultAgent._acquire_singleton"), ("vault_agent_runtime.py", "log_tray"),
+        ("vault_agent_singleton.py", "SingletonMixin._acquire_singleton"), ("vault_agent_runtime.py", "log_tray"),
         ("vault_agent_runtime.py", "write_state"),
         ("team_relay/commands.py", "relay_enrol"),  # a relay enrolment: a public key, signed
         ("team_relay/document.py", "write"),  # relay.json: public keys, records and signatures
@@ -548,6 +549,8 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "token_relay_backend.py": "the token record encrypted and decrypted",
     "token_relay_store.py": "the token held, synced, pushed and adopted",
     "vault_agent.py": "every request's value and every answer; the unlock passphrase held in memory",
+    "vault_agent_pipe.py": "the pipe's security descriptor and its listener; the challenge answered over each connection (the key is not held here)",
+    "vault_agent_singleton.py": "no value of its own: the one-agent lock file, which holds the process id",
     "vault_agent_runtime.py": "the agent's IPC key and token, written to and read from the state file (written only "
                               "into a file and a folder proved private to the user and the system account)",
     "vault_broker_client.py": "every request and answer; the IPC key read from the state file",
@@ -635,8 +638,9 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
                              "record: client secret and refresh token; checked by name, digested, never printed",
 }
 NO_CREDENTIAL: dict[str, str] = {  # module -> why none does
-    "agent_update.py": "skill versions and file hashes; the tray's self-check and restart through child_process.py, "
-                       "with arguments only; the agent's in-flight count and begun refreshes looked at, never read",
+    "agent_update.py": "the mirror's offer (versions, a commit, file names) and start.py install, rollback and tray "
+                       "through child_process.py, with arguments only; the agent state file looked at by its times "
+                       "only; the agent's in-flight count and begun refreshes looked at, never read",
     "child_process.py": "starts git and gh without a console window; reads nothing that passes through",
     "migration_lock.py": "a lock file with a process id, a time and a command name",
     "secret_store/__init__.py": "re-exports the error class",
@@ -695,3 +699,22 @@ from credential_inventory_operations import (  # noqa: E402,F401
     OPERATIONS,
     EXTRA_OPERATIONS,
 )
+# -- Stage 4 rows (design credential-admin-stage-4.md), kept in credential_inventory_operations.py ----------
+import credential_inventory_operations as _stage4  # noqa: E402
+
+EXTERNAL_MODULES = EXTERNAL_MODULES | _stage4.STAGE4_EXTERNAL_MODULES
+EXTERNAL_SYMBOLS.update(_stage4.STAGE4_EXTERNAL_SYMBOLS)
+for _key, _more in _stage4.STAGE4_MORE_SYMBOLS.items():
+    EXTERNAL_SYMBOLS[_key] = tuple(sorted(set(EXTERNAL_SYMBOLS[_key]) | set(_more)))
+NO_CREDENTIAL_EXTERNAL.update(_stage4.STAGE4_NO_CREDENTIAL_EXTERNAL)
+for _form, _rows in _stage4.STAGE4_FORMS.items():
+    FORMS[_form] = FORMS[_form] | _rows
+for _form, _module, _scope in _stage4.STAGE4_FORMS_GONE:
+    FORMS[_form] = FORMS[_form] - {(_module, _scope)}
+for _symbol, _rows in _stage4.STAGE4_LIBRARY_SYMBOLS.items():
+    LIBRARY_SYMBOLS[_symbol] = LIBRARY_SYMBOLS[_symbol] | _rows
+for _endpoint, _callers in _stage4.STAGE4_DIRECT_CALLERS.items():
+    DIRECT_CALLERS[_endpoint].update(_callers)
+CREDENTIAL.update(_stage4.STAGE4_CREDENTIAL)
+NO_CREDENTIAL.update(_stage4.STAGE4_NO_CREDENTIAL)
+EXEMPT_IMPORTS.update(_stage4.STAGE4_EXEMPT_IMPORTS)

@@ -28,6 +28,11 @@ LAUNCHERS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
 # The three calls that run the person's own command in the person's console (rule 3), by module and the
 # function that holds them, with how many: vaultctl.py run; vault_credentials.py run and session.
 OWN_COMMAND_CALLS = {("vault_credentials.py", "main"): 2, ("vaultctl.py", "main"): 1}
+# The five starts outside the helper: the installed copy runs on the standard library alone and does not
+# import child_process, so each passes NO_WINDOW (creationflags) itself. By module, function and count.
+INSTALL_CALLS = {("install/deps.py", "_pip"): 1, ("install/manifest.py", "compile"): 1,
+                 ("install/pycopy.py", "copy"): 1, ("install/switch.py", "_autostart"): 1,
+                 ("admin_page/launch.py", "install_update"): 1}
 
 
 def setUpModule():
@@ -84,7 +89,22 @@ class ScanTests(unittest.TestCase):
                 continue
             for where, line in launches(ast.parse(path.read_text("utf-8"), filename=str(path))):
                 seen[(rel, where)] = seen.get((rel, where), 0) + 1
-        self.assertEqual(seen, OWN_COMMAND_CALLS)
+        self.assertEqual(seen, {**OWN_COMMAND_CALLS, **INSTALL_CALLS})
+
+    def test_every_install_call_passes_creationflags(self):
+        """The five starts outside the helper each pass a creationflags keyword (by the syntax tree)."""
+        for (rel, function), count in INSTALL_CALLS.items():
+            tree = ast.parse((SCRIPTS / rel).read_text("utf-8"))
+            lines = {line for where, line in launches(tree) if where == function}
+            calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and any(
+                n.func.lineno <= line <= (n.func.end_lineno or n.func.lineno) for line in lines)
+                and getattr(n.func, "attr", "") in LAUNCHERS]
+            if rel == "admin_page/launch.py":  # the launcher is the run parameter, called with keywords
+                calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                         and n.func.id == "run"]
+            self.assertEqual(len(calls), count, (rel, function))
+            for call in calls:
+                self.assertIn("creationflags", [k.arg for k in call.keywords], (rel, function))
 
     def test_the_scan_sees_every_form(self):
         sample = textwrap.dedent("""

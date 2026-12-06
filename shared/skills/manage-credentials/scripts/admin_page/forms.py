@@ -18,7 +18,9 @@ into the masked window the command opens through its `ask` hook.
   forms.NOT_OFFERED               the commands Stage 1 does not offer (1.3), with why and the command
   forms.COMMAND_LINE_ONLY         other commands that stay on the command line, with why
   forms.command_line(argv, brain_root) -> str
-                                  the exact PowerShell line to copy: cd <brain root>; python ...
+                                  the exact PowerShell line to copy: cd <brain root>; python ... (the page
+                                  copies launch.command_line, which names the installed start.py once
+                                  this computer has an installed copy)
   forms.ACTIONS                   {action id: Action}: Stage 2's in-process actions (packet 2D)
   forms.action(action_id) -> Action   codes.Refused("unknown-action") for anything else
   Action.check(fields, identity) -> dict
@@ -37,6 +39,10 @@ change becomes a request) or "own" (this computer's person).
 Stage 3 (design credential-admin-stage-3.md, packet 3D): move-start, move-resume, move-drop,
 handover-start, handover-resume and handover-recover (forms.STAGE3_ACTIONS) are ACTIONS too, applied by
 operations.Moves; a move off the relay is a job, its values typed afresh into the masked window.
+
+Stage 4 (design credential-admin-stage-4.md, decision 3a): forms.UPDATE, Install update, is an Action outside
+ACTIONS: its "who" is "computer", anyone using the page on this login, store or not, since it installs this
+login's own copy; the typed version in start.py install's confirmation window stays the last word.
 
 Who may run a form follows today's enforcement (1.6): "own" (this person's own computers),
 "member" (a team member computer), "group-member" (a member of the form's --group, or an
@@ -74,6 +80,8 @@ RULES: dict[str, str] = {
     "move-kind": r"to-team|to-personal|to-relay",        # secret_store/move.py KINDS
     "source": r"personal|team|relay",                    # a move's source home
     "vault": r"personal|team",                           # the vault a handed-over sign-in lives in
+    "version": r"[0-9]+\.[0-9]+\.[0-9]+",                 # a credential skill version (Stage 4 offer)
+    "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",              # the offered commit, in full
 }
 NUMBER_LIMIT = 10 ** 18
 RECORD_LIMIT = 64 * 1024
@@ -326,7 +334,7 @@ class Action:
 
     id: str
     title: str
-    who: str                       # administrator | member | own
+    who: str                       # administrator | member | own | computer (UPDATE only)
     fields: tuple[Field, ...] = ()
     one_of: tuple[str, ...] = ()   # exactly one of these must be given
 
@@ -350,6 +358,8 @@ class Action:
                 raise Refused("bad-field")
         if self.one_of and sum(name in values for name in self.one_of) != 1:
             raise Refused("bad-field")
+        if self.who == "computer":  # this login's own installed copy (UPDATE): no store identity needed
+            return values
         if not isinstance(identity, dict):
             raise Refused("not-allowed")
         admin = identity.get("administrator") is True
@@ -440,6 +450,9 @@ STAGE3_ACTIONS = ("move-start", "move-resume", "move-drop", "handover-start", "h
 
 
 ACTIONS: dict[str, Action] = {a.id: a for a in _actions()}
+
+# Stage 4 (decision 3a): the offer the page showed, bound by its version and commit (operations.Update.check).
+UPDATE = Action("install-update", "Install update", "computer", (_a("version", "version"), _a("commit", "commit")))
 
 
 def action(action_id: Any) -> Action:

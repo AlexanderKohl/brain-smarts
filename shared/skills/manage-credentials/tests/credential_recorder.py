@@ -166,7 +166,10 @@ def pipe_request(agent):
     def request(op, **payload):
         connection = FakeConnection({"v": AGENT_PROTOCOL_VERSION, "token": agent._auth_token, "op": op, "id": "t",
                                      **payload})
-        agent._serve_connection(connection)
+        # Stage 4 (4F, M1): the handshake and the admission into the register run in the connection's worker;
+        # this stand-in has no pipe and no listener, so both pass and the request is served as before
+        with mock.patch.object(agent, "_authenticate", return_value=True),                 mock.patch.object(agent, "_register", return_value=True):
+            agent._serve_connection(connection)
         response = connection.sent[0]
         if response.get("ok"):
             return response["result"]

@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import argparse
 import atexit
-import errno
 import os
 import secrets
 import sys
 import threading
 import time
 from multiprocessing import AuthenticationError
-from multiprocessing.connection import Client, Listener
+from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
 from pathlib import Path
 from typing import Any
 
@@ -22,19 +21,18 @@ from vault_agent_runtime import (
     AGENT_PROTOCOL_VERSION,
     NotPrivate,
     clear_state,
-    ipc_address,
+    legacy_ipc_address,
     log_tray,
+    new_ipc_address,
     prepare_runtime_dir,
     read_state,
-    restrict_to_current_user,
-    singleton_lock_path,
     write_state,
 )
 from secret_store.errors import SecretStoreError
+from vault_agent_pipe import PipeListener, _TimedChallenge
+from vault_agent_singleton import LOCK_BUSY_ERRNOS, AgentAlreadyRunning, SingletonMixin  # noqa: F401 - re-exported
 
 
-# The errors a locked file gives on Windows (EACCES, EDEADLOCK) and on POSIX (EACCES, EAGAIN).
-LOCK_BUSY_ERRNOS = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
 # The longest socket path accepted: sun_path holds 104 bytes with its terminator on macOS, 108 on Linux.
 SOCKET_PATH_LIMIT = 103 if sys.platform == "darwin" else 107
 # Operations answered in secret_store/broker_backend.py: vault-only ones and the store's refresh ones.
@@ -42,6 +40,13 @@ from secret_store.broker_backend import AGENT_OPS, VAULT_OPS, agent_operation  #
 
 # Requests a vault-backed agent still answers once the store is on: none reads a credential.
 ALWAYS_ANSWERED = frozenset({"status", "ping", "lock"})
+
+
+def ipc_address() -> Any:
+    """The fixed address of 1.0.0, which the agent also listens on for this release (on Windows; the
+    tests replace it). The agent's own address comes from new_ipc_address and is published in the
+    state file."""
+    return legacy_ipc_address()
 
 
 def build_agent(vault_path: Path | str | None = None, brain_root: Any = None) -> "VaultAgent":
@@ -70,11 +75,7 @@ def migration_backup_age(vault_path: Path | str) -> str | None:
 STOPPING_MESSAGE = "The Vault Agent is stopping and takes no passphrase. Start it again to unlock."
 
 
-class AgentAlreadyRunning(CredentialError):
-    """The singleton lock stayed held for the whole wait: another agent is running."""
-
-
-class VaultAgent:
+class VaultAgent(SingletonMixin):
     # How often a running agent checks that its state file is still there (see _keep_state).
     STATE_CHECK_SECONDS = 5.0
     # How long a start waits for a busy singleton lock before it reports another running agent.
@@ -85,6 +86,8 @@ class VaultAgent:
     # After a failed proof: connections without a key that wake a waiting accept, and the pause after each.
     WAKE_ATTEMPTS = 25
     WAKE_WAIT_SECONDS = 0.2
+    # How long a connected client has for the whole handshake, run in its own worker (vault review M1).
+    CHALLENGE_SECONDS = 10.0
 
     def __init__(self, vault_path: Path | str | None = None, store: Any = None) -> None:
         self.vault = PortableVault(vault_path)
@@ -96,7 +99,8 @@ class VaultAgent:
         self._started_at = time.time()
         self._auth_token = secrets.token_hex(32)
         self._authkey = secrets.token_bytes(32)
-        self._listener: Listener | None = None
+        self._listener: Any = None
+        self._addresses: list[Any] = []  # what the listener listens on, the published address first
         self._singleton_handle: Any = None
         self._state_payload: dict[str, Any] | None = None
         # Why _keep_state stopped the agent (its state file could not be proved private), or None.
@@ -314,97 +318,32 @@ class VaultAgent:
                 return
         raise CredentialError(portable_vault.STALE_AGENT_MESSAGE)
 
-    @staticmethod
-    def _try_lock(handle: Any) -> None:
-        """One attempt at the singleton lock; raises OSError when it cannot be taken."""
-        if os.name == "nt":
-            import msvcrt
-
-            # Measure the file from its end: in append mode a write always lands there, so a
-            # start that is about to be refused must not add a byte to the holder's file.
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b"0")
-                handle.flush()
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    def _acquire_singleton(self, wait_seconds: float | None = None) -> None:
-        """Take the one-agent lock, retrying while another holder may be about to let go.
-
-        At login an agent can meet a holder that is ending, or a process that touches the lock file
-        for a moment, so a busy lock is retried for `LOCK_WAIT_SECONDS` before it is reported as
-        another running agent. Any other failure is reported with its own cause.
-        """
-        wait = self.LOCK_WAIT_SECONDS if wait_seconds is None else wait_seconds
-        path = singleton_lock_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + wait
-        while True:
-            try:
-                handle = path.open("a+b")
-            except OSError as exc:
-                raise CredentialError(f"Vault Agent cannot open its lock file {path}: {exc}") from exc
-            try:
-                self._try_lock(handle)
-                break
-            except OSError as exc:
-                handle.close()
-                if exc.errno not in LOCK_BUSY_ERRNOS:
-                    raise CredentialError(f"Vault Agent could not take its lock {path}: {exc}") from exc
-                if time.monotonic() >= deadline:
-                    raise AgentAlreadyRunning(
-                        "Another Vault Agent instance is already running for this user."
-                    ) from exc
-                time.sleep(self.LOCK_RETRY_SECONDS)
-        handle.seek(0)
-        handle.truncate()
-        handle.write(str(os.getpid()).encode("ascii"))
-        handle.flush()
-        self._singleton_handle = handle
-        restrict_to_current_user(path)
-
-    def _release_singleton(self) -> None:
-        handle = self._singleton_handle
-        self._singleton_handle = None
-        if handle is None:
-            return
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        try:
-            handle.close()
-        except OSError:
-            pass
-
     def serve_forever(self) -> None:
         # A runtime folder that cannot be proved private stops the start here, before the
         # singleton lock and the listener exist (NotPrivate leaves this method).
         prepare_runtime_dir()
         self._acquire_singleton()
         address = ipc_address()
-        if isinstance(address, str) and not address.startswith("\\\\.\\pipe\\"):
-            if len(os.fsencode(address)) > SOCKET_PATH_LIMIT:
-                raise CredentialError(f"Vault Agent cannot listen at {address}: the path is longer than the "
-                                      f"{SOCKET_PATH_LIMIT} bytes a socket's address may have; set XDG_RUNTIME_DIR "
-                                      "to a shorter folder")
-            sock = Path(address)
-            if sock.exists():
-                sock.unlink()
-        self._listener = Listener(address, authkey=self._authkey)
+        if isinstance(address, str) and address.startswith("\\\\.\\pipe\\"):
+            # Windows (decision 7a): the published name, then the fixed name of 1.0.0 for this release
+            # only, both with the explicit descriptor; no handshake in accept (the worker runs it).
+            self._listener = PipeListener([new_ipc_address(), address], optional={address})
+            for skipped, reason in sorted(self._listener.skipped.items()):
+                log_tray(f"agent does not listen on the fixed pipe {skipped} of 1.0.0: {reason}")
+            self._addresses = self._listener.addresses
+        else:
+            if isinstance(address, str):
+                if len(os.fsencode(address)) > SOCKET_PATH_LIMIT:
+                    raise CredentialError(f"Vault Agent cannot listen at {address}: the path is longer than the "
+                                          f"{SOCKET_PATH_LIMIT} bytes a socket's address may have; set "
+                                          "XDG_RUNTIME_DIR to a shorter folder")
+                sock = Path(address)
+                if sock.exists():
+                    sock.unlink()
+            # No handshake in accept: the worker runs it under a time limit (vault review M1).
+            self._listener = Listener(address, authkey=None)
+            self._addresses = [address]
+        address = self._addresses[0]
         try:
             self._serve_with_listener(address)
         except BaseException:
@@ -475,15 +414,10 @@ class VaultAgent:
                 time.sleep(0.1)
                 continue
             failures = 0
-            # The admission of the connection into the register (plan R16, rule 3): one accepted
-            # while the agent is stopping is closed and never served, and the loop ends.
-            admitted = not self._fenced()
-            if admitted:
-                with self._barrier:
-                    admitted = not self._fenced() and self._listener is not None
-                    if admitted:
-                        self._connections.add(connection)
-            if not admitted:
+            # One accepted while the agent is stopping is closed and never served, and the loop ends.
+            # The loop never takes the barrier: a connection is admitted into the register by its own
+            # worker, after the handshake (plan R16, rule 3; vault review M1).
+            if self._fenced() or self._listener is None:
                 _close_quietly(connection)
                 break
             thread = threading.Thread(
@@ -491,7 +425,11 @@ class VaultAgent:
                 args=(connection,),
                 daemon=True,
             )
-            thread.start()
+            try:
+                thread.start()
+            except BaseException:
+                _close_quietly(connection)
+                raise
 
     def _keep_state(self) -> None:
         """Write the state file again when it has gone missing while this agent still listens.
@@ -546,20 +484,51 @@ class VaultAgent:
     def _wake_accept(self, address: Any) -> bool:
         """End an accept that waits on the pipe after shutdown: closing the listener does not end it
         on Windows. One connection without a key does (its handshake fails); a failed connection is
-        retried. True when the accept loop has ended."""
-        for _attempt in range(self.WAKE_ATTEMPTS):
+        retried. True when the accept loop has ended. The address given is tried first, then each one
+        this agent listened on (a caller may name the fixed address once the state file is gone)."""
+        addresses = [address] + [a for a in self._addresses if a != address]
+        for attempt in range(self.WAKE_ATTEMPTS):
             if self._serve_ended.is_set():
                 return True
             try:
-                Client(address).close()
+                Client(addresses[attempt % len(addresses)]).close()
             except Exception:  # noqa: BLE001 - retried; the loop's end is what counts
                 pass
             if self._serve_ended.wait(self.WAKE_WAIT_SECONDS):
                 return True
         return self._serve_ended.is_set()
 
-    def _serve_connection(self, connection: Any) -> None:
+    def _authenticate(self, connection: Any) -> bool:
+        """The handshake of multiprocessing's Listener, run here in the connection's worker and bounded
+        by CHALLENGE_SECONDS: a client with the wrong key, one that leaves and one that stays silent are
+        refused, and none holds up the accept loop or another client (vault review M1)."""
+        timed = _TimedChallenge(connection, time.monotonic() + self.CHALLENGE_SECONDS)
         try:
+            deliver_challenge(timed, self._authkey)
+            answer_challenge(timed, self._authkey)
+        except Exception:  # noqa: BLE001 - AuthenticationError, EOFError, OSError: refused alike
+            return False
+        return True
+
+    def _register(self, connection: Any) -> bool:
+        """The admission of an authenticated connection into the register (plan R16, rule 3): only while
+        the agent is not fenced and still listens; otherwise it is closed and never served."""
+        if self._fenced():
+            return False
+        with self._barrier:
+            if self._fenced() or self._listener is None:
+                return False
+            self._connections.add(connection)
+            return True
+
+    def _serve_connection(self, connection: Any) -> None:
+        registered = False
+        try:
+            if not self._authenticate(connection):
+                return
+            registered = self._register(connection)
+            if not registered:
+                return
             while True:
                 try:
                     request = connection.recv()
@@ -595,8 +564,9 @@ class VaultAgent:
             # Closed first: a refused request's connection closes at once, even while a send holds
             # the barrier (plan R20); it leaves the register when the barrier is free.
             _close_quietly(connection)
-            with self._barrier:
-                self._connections.discard(connection)
+            if registered:  # a connection never registered never waits for the barrier
+                with self._barrier:
+                    self._connections.discard(connection)
 
     def _fenced(self) -> bool:
         """Shutdown was requested or has begun: nothing more is registered, admitted or answered."""

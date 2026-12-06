@@ -20,6 +20,16 @@ and capability entries are passed over (APP_CONTAINER_PREFIXES).
 POSIX: owner root or this user; a required path writable by group or others refuses; an ancestor
 writable by group or others refuses unless its sticky bit is set; a symbolic link anywhere refuses.
 Access lists beyond the mode (POSIX ACLs, the macOS extended list) are not read: a known limit.
+
+Every line prove returns is a Line: the text a person reads (a str), carrying as data the path it is
+about, its kind (ABSENT: the path does not exist; LINK: a link or junction; OWNER: the owner is not this
+user, SYSTEM, Administrators or TrustedInstaller, or there is none; LIST: an entry of the access list, or
+a list that cannot be read), whether it is about a folder above a required path, for a LIST line the
+trustee of the first entry it objects to, in the form icacls takes (*S-1-5-32-545), and, when that entry
+is inherited, the folder it comes from (the nearest folder above holding an entry of its own for that
+trustee; review round 6, Y7: /remove:g on the path does nothing to an inherited entry, so the caller
+names the source and acts on the path). A caller decides by these, never by the text (review round 5,
+X2 and X10).
 """
 from __future__ import annotations
 
@@ -47,20 +57,50 @@ REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
 
 _ALLOW, _DENY, _ALLOW_CALLBACK, _DENY_CALLBACK = 0, 1, 9, 10
 _INHERIT_ONLY = 0x08
+_INHERITED = 0x10  # INHERITED_ACE: the entry came from a folder above
 _SE_FILE_OBJECT, _OWNER_INFO, _DACL_INFO = 1, 0x1, 0x4
 _SE_DACL_PRESENT = 0x0004
 
 REPAIR_RIGHTS = ("remove that right (icacls on the path or the folder it inherits from), or move the folder to "
                  "one only you, SYSTEM and Administrators can change")
 REPAIR_LINK = "replace the link or junction with a real folder or file"
+# The kinds of a Line (review round 5, X2): what fails, as data.
+ABSENT, LINK, OWNER, LIST = "absent", "link", "owner", "list"
+
+
+class Line(str):
+    """One line of prove: the text, with the path it is about, its kind, whether the path is a folder above
+    a required one, for a LIST line the trustee of the first entry it objects to (*SID), else None, and the
+    folder that entry is inherited from, else None."""
+
+    path: Path
+    kind: str
+    above: bool
+    trustee: str | None
+    inherited_from: Path | None
+
+    def __new__(cls, text: str, path: Path, kind: str, above: bool, trustee: str | None = None,
+                inherited_from: Path | None = None) -> "Line":
+        self = super().__new__(cls, text)
+        self.path, self.kind, self.above, self.trustee = path, kind, above, trustee
+        self.inherited_from = inherited_from
+        return self
+
+
+class Reason:
+    """One thing wrong with a path's owner or list: the text, its kind (OWNER or LIST), the trustee, and for an
+    inherited entry the folder it comes from."""
+
+    def __init__(self, text: str, kind: str, trustee: str | None = None, inherited_from: Path | None = None) -> None:
+        self.text, self.kind, self.trustee, self.inherited_from = text, kind, trustee, inherited_from
 
 
 class Unreadable(Exception):
     """The security of a path could not be read; the path counts as not proved."""
 
 
-def prove(required: Iterable[str | os.PathLike]) -> list[str]:
-    """Problems found on the required paths and their ancestors, one line per path; [] is the proof."""
+def prove(required: Iterable[str | os.PathLike]) -> list[Line]:
+    """Problems found on the required paths and their ancestors, one Line per path; [] is the proof."""
     strict: dict[str, Path] = {}
     for item in required:
         path = Path(os.path.abspath(os.fspath(item)))  # absolute, links not resolved: they must be seen
@@ -75,30 +115,37 @@ def prove(required: Iterable[str | os.PathLike]) -> list[str]:
     return problems + [line for path in above.values() for line in _check(path, False)]
 
 
-def _check(path: Path, strict: bool) -> list[str]:
+def _check(path: Path, strict: bool) -> list[Line]:
     where = "" if strict else " (a folder above a required path)"
     try:
         info = os.lstat(path)
     except FileNotFoundError:
-        return [f"{path}{where}: it does not exist. Repair: create it, or start from where it exists"]
+        return [Line(f"{path}{where}: it does not exist. Repair: create it, or start from where it exists", path,
+                     ABSENT, not strict)]
     except OSError as exc:
-        return [f"{path}{where}: it cannot be read ({exc.strerror}). Repair: check the path and its rights"]
+        return [Line(f"{path}{where}: it cannot be read ({exc.strerror}). Repair: check the path and its rights", path,
+                     LIST, not strict)]
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & REPARSE_POINT:
-        return [f"{path}{where}: it is a link or junction. Repair: {REPAIR_LINK}"]
+        return [Line(f"{path}{where}: it is a link or junction. Repair: {REPAIR_LINK}", path, LINK, not strict)]
     try:
         reasons = _windows(path, strict) if os.name == "nt" else _posix(info, strict)
     except Unreadable as exc:
-        reasons = [f"its owner and access list cannot be read ({exc})"]
-    return [f"{path}{where}: {'; '.join(reasons)}. Repair: {REPAIR_RIGHTS}"] if reasons else []
+        reasons = [Reason(f"its owner and access list cannot be read ({exc})", LIST)]
+    if not reasons:
+        return []
+    kind = OWNER if any(reason.kind == OWNER for reason in reasons) else LIST  # the owner first: it sets the list
+    first = next((reason for reason in reasons if reason.trustee), None)
+    text = f"{path}{where}: {'; '.join(reason.text for reason in reasons)}. Repair: {REPAIR_RIGHTS}"
+    return [Line(text, path, kind, not strict, first.trustee if first else None, first.inherited_from if first else None)]
 
 
-def _posix(info: os.stat_result, strict: bool) -> list[str]:
+def _posix(info: os.stat_result, strict: bool) -> list[Reason]:
     reasons = []
     if info.st_uid not in (0, os.geteuid()):
-        reasons.append(f"its owner is user id {info.st_uid}, not this user or root")
+        reasons.append(Reason(f"its owner is user id {info.st_uid}, not this user or root", OWNER))
     writable = stat.S_IMODE(info.st_mode) & 0o022
     if writable and (strict or not info.st_mode & stat.S_ISVTX):
-        reasons.append("its group or other users may write to it")
+        reasons.append(Reason("its group or other users may write to it", LIST))
     return reasons
 
 
@@ -197,7 +244,7 @@ def trusted_sids() -> frozenset[str]:
     return frozenset({current_user_sid(), SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER})
 
 
-def _windows(path: Path, strict: bool) -> list[str]:
+def _windows(path: Path, strict: bool) -> list[Reason]:
     import ctypes
     from ctypes import wintypes
 
@@ -212,14 +259,18 @@ def _windows(path: Path, strict: bool) -> list[str]:
         control, revision = wintypes.WORD(), wintypes.DWORD()
         if not api.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
             raise Unreadable(f"GetSecurityDescriptorControl, Windows error {ctypes.get_last_error()}")
+        owner_wrong = False
         if not owner.value:
-            reasons.append("it has no owner")
+            reasons.append(Reason("it has no owner", OWNER))
+            owner_wrong = True
         else:
             owner_sid = _sid_text(owner.value)
             if owner_sid not in trusted:
-                reasons.append(f"its owner is {_sid_name(owner.value, owner_sid)}, who may change its access list")
+                reasons.append(Reason(f"its owner is {_sid_name(owner.value, owner_sid)}, who may change its access list",
+                                      OWNER, f"*{owner_sid}"))
+                owner_wrong = True
         if not control.value & _SE_DACL_PRESENT or not dacl.value:
-            return reasons + ["it has no access list, which lets everyone change it"]
+            return reasons + [Reason("it has no access list, which lets everyone change it", LIST)]
         size = api.AclSize()
         if not api.GetAclInformation(dacl, ctypes.byref(size), ctypes.sizeof(size), 2):  # AclSizeInformation
             raise Unreadable(f"GetAclInformation, Windows error {ctypes.get_last_error()}")
@@ -232,17 +283,58 @@ def _windows(path: Path, strict: bool) -> list[str]:
             if head.AceType in (_DENY, _DENY_CALLBACK) or head.AceFlags & _INHERIT_ONLY:
                 continue
             if head.AceType not in (_ALLOW, _ALLOW_CALLBACK):
-                reasons.append(f"its access list holds an entry of type {head.AceType}, which the proof does not read")
+                reasons.append(Reason(f"its access list holds an entry of type {head.AceType}, which the proof does not read",
+                                      LIST))
                 continue
             sid = _sid_text(ace.value + 8)
             if sid.startswith(APP_CONTAINER_PREFIXES):
                 continue  # an app package or capability SID grants only beside the user's own access check
-            if sid in trusted or sid == CREATOR_OWNER or (sid == OWNER_RIGHTS and not any(
-                    "its owner is" in reason for reason in reasons)):
+            if sid in trusted or sid == CREATOR_OWNER or (sid == OWNER_RIGHTS and not owner_wrong):
                 continue
             if head.Mask & rights:
-                reasons.append(f"{_sid_name(ace.value + 8, sid)} holds a right to change it (mask {head.Mask:#x})")
+                source = _inherited_from(path, sid) if head.AceFlags & _INHERITED else None
+                came = f", inherited from {source}" if source else ""
+                reasons.append(Reason(f"{_sid_name(ace.value + 8, sid)} holds a right to change it (mask {head.Mask:#x}{came})",
+                                      LIST, f"*{sid}", source))
         return reasons
     finally:
         api.LocalFree(descriptor)
+
+
+def _own_entries(path: Path) -> set[str]:
+    """The SIDs of the allow entries path holds of its own (not inherited); empty when its list cannot be read."""
+    import ctypes
+
+    api = _api()
+    dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+    if api.GetNamedSecurityInfoW(str(path), _SE_FILE_OBJECT, _DACL_INFO, None, None, ctypes.byref(dacl), None,
+                                 ctypes.byref(descriptor)) != 0:
+        return set()
+    try:
+        found: set[str] = set()
+        size = api.AclSize()
+        if not dacl.value or not api.GetAclInformation(dacl, ctypes.byref(size), ctypes.sizeof(size), 2):
+            return found
+        for index in range(size.AceCount):
+            ace = ctypes.c_void_p()
+            if not api.GetAce(dacl, index, ctypes.byref(ace)) or not ace.value:
+                return found
+            head = api.AceHead.from_address(ace.value)
+            if head.AceType in (_ALLOW, _ALLOW_CALLBACK) and not head.AceFlags & _INHERITED:
+                try:
+                    found.add(_sid_text(ace.value + 8))
+                except Unreadable:
+                    pass
+        return found
+    finally:
+        api.LocalFree(descriptor)
+
+
+def _inherited_from(path: Path, sid: str) -> Path | None:
+    """The nearest folder above path holding an entry of its own for sid: where an inherited entry comes from
+    (review round 6, Y7); None when no folder above holds one."""
+    for parent in path.parents:
+        if sid in _own_entries(parent):
+            return parent
+    return None
 

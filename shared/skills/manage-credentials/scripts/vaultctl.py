@@ -94,10 +94,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args()
+    words = sys.argv[1:] if argv is None else list(argv)
+    args = parser.parse_args(words)
     try:
+        if args.operation != "status":  # decision 9 (Stage 4): keys only through the installed start.py
+            portable_vault.guard_checkout("vaultctl.py", words)
         if args.operation not in ("unlock", "lock") and portable_vault.secret_store_enabled():
             # With the store on, a vault-only agent started earlier is refused (round-7 review).
             portable_vault.require_store_agent(broker_status())

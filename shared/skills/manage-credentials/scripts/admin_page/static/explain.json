@@ -102,6 +102,7 @@
     "invitations-in-effect": "The GitHub invitations already sent remain in effect.",
     "unregistered": "Something the page cannot show; the terminal shows it.",
     "unknown-form": "That action does not exist.",
+    "bad-commit": "The commit is not 40 lowercase hex characters. Nothing was started.",
     "bad-field": "A field is missing or not in the form the command accepts.",
     "not-allowed": "This computer's identity may not run that.",
     "no-spool": "The pasted record could not be handed to the command.",
@@ -178,7 +179,13 @@
     "relay-records-changed": "The shared relay records changed.",
     "team-vault-changed": "The team vault changed.",
     "suspension-marked": "The team policy now marks the person as suspended on every credential. The relay switch is turned back on only while this mark is there.",
-    "suspension-unmarked": "The mark of the person-wide suspension is removed. Clearing is complete."
+    "suspension-unmarked": "The mark of the person-wide suspension is removed. Clearing is complete.",
+    "install-update": "The result of Install update.",
+    "install-running": "Another install or go-back is running on this computer. Nothing was started; try again when it ends.",
+    "update-installed": "Installed. The tray and the Vault Agent run the new copy from their next start; the tray offers the restart.",
+    "update-not-installed": "Nothing was installed: the version was not typed in the window, nothing newer was found, or the install stopped. The terminal says which.",
+    "update-changed": "The offer changed since this page read it. Read it again, then install.",
+    "no-installed-copy": "This computer runs no installed copy yet. Run scripts/install/first.py of the credential skill once, from the brain folder."
   },
   "events": {
     "invitation": {

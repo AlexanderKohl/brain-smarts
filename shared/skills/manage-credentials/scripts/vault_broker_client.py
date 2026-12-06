@@ -44,6 +44,8 @@ def _connect() -> Any:
             "(such as the Claude desktop app) may see the app's own old copy of the state file; "
             "see the skill's notes on sandboxed access."
         )
+    # The address the agent published in its state file, else the fixed name of 1.0.0 (decision 7a):
+    # an agent of this release listens on both, one of 1.0.0 only on the fixed name.
     try:
         connection = Client(ipc_address(), authkey=bytes.fromhex(authkey))
     except Exception as exc:  # noqa: BLE001 - surface as broker error

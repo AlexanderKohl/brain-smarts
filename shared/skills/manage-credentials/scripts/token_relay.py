@@ -135,7 +135,9 @@ def config_candidates(vault_path: Path | str | None = None, *, use_agent: bool =
     2. beside the named vault, else PORTABLE_VAULT_PATH, else the default under this brain root;
     3. when that vault is this brain root's default one, beside the default vault under brain_root
        in /memory/OWNER.md: in a session copy that is the shared checkout, which holds the vault.
-    Never only the script's own root, so a session copy finds the shared checkout's config."""
+    Never only the script's own root, so a session copy finds the shared checkout's config. Once this
+    computer has an installed copy (design credential-admin-stage-4.md decision 8) the default vault is in
+    the layout's data folder and no checkout is looked in: step 3 is left out."""
     vaults: list[Path] = []
     if use_agent:
         served = _agent_vault_path()
@@ -143,9 +145,10 @@ def config_candidates(vault_path: Path | str | None = None, *, use_agent: bool =
             vaults.append(served)
     named = PortableVault(vault_path).path
     vaults.append(named)
-    own_root = portable_vault.find_brain_root()
+    installed = portable_vault.installed_layout() is not None
+    own_root = None if installed else portable_vault.find_brain_root()
     default = portable_vault.default_vault_path()
-    if _same(named, default):
+    if own_root is not None and _same(named, default):
         owner_root = _owner_brain_root(own_root)
         if owner_root is not None:
             vaults.append(owner_root / default.relative_to(own_root))
@@ -458,8 +461,8 @@ def main(argv: list[str] | None = None) -> int:
             print("Token relay refused: the migration marker names " + ", ".join(sorted(marked))
                   + "; a migrated sign-in moved to the secrets store and is never relayed.", file=sys.stderr)
             return 2
-    if args.vault:
-        os.environ["PORTABLE_VAULT_PATH"] = args.vault
+    # Review round 3, L9: --vault is passed on as the explicit path (args.vault below), never through
+    # PORTABLE_VAULT_PATH, which an installed copy refuses.
     try:
         if args.command in {"key-new", "key-import", "key-export"}:
             _check_vault(args.vault)

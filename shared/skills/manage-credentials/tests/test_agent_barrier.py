@@ -110,10 +110,10 @@ class BarrierTest(TemporaryRuntime):
         agent, thread = self.start()
         with mock.patch.object(agent, "_serve_connection") as serve:
             self.assertTrue(agent.shutdown())
-            connection = self.client(agent)  # the handshake succeeds: the key is right
+            # 4F (M1): the challenge runs in the connection's worker, which a stopping agent never starts, so
+            # the right key meets a closed pipe at the handshake itself
             with self.assertRaises((EOFError, OSError)):
-                connection.send(self.request(agent))
-                connection.recv()
+                self.client(agent)
             thread.join(5)
         self.assertFalse(thread.is_alive(), "the accept loop did not end")
         serve.assert_not_called()
@@ -623,9 +623,8 @@ class BarrierTest(TemporaryRuntime):
             asking.join(2)
             self.assertEqual(answer, [("no answer", answer[0][1])] if answer else ["missing"],
                              "a request was not refused while shutdown waited for the barrier")
-            third, third_answer = self.ask_in_thread(self.client(agent), self.request(agent))
-            third.join(2)
-            self.assertEqual(third_answer[0][0] if third_answer else "missing", "no answer")
+            with self.assertRaises((EOFError, OSError)):  # 4F: refused at the handshake, run in no worker
+                self.client(agent)
             self.release.set()
             stopping.join(5)
         self.assertNotIn("answer begins", order[order.index("shutdown called"):])
@@ -684,7 +683,9 @@ class BarrierTest(TemporaryRuntime):
             real_start(worker)
 
         with mock.patch.object(threading.Thread, "start", start), mock.patch.object(sys, "stderr", io.StringIO()):
-            third = self.client(agent)  # accepted and registered; its worker cannot start
+            # accepted; its worker, which would answer the challenge (4F, M1), cannot start: the pipe closes
+            with self.assertRaises((EOFError, OSError)):
+                self.client(agent)
             thread.join(5)
         self.assertEqual(len(outcome), 1, "serve_forever did not end")
         self.assertIsInstance(outcome[0][0], RuntimeError)
@@ -692,7 +693,6 @@ class BarrierTest(TemporaryRuntime):
         asking, answer = self.ask_in_thread(second, self.request(agent))
         asking.join(3)
         self.assertEqual(answer[0][0], "no answer")
-        third.close()
 
 if __name__ == "__main__":
     unittest.main()

@@ -396,6 +396,9 @@
     if (event.kind === "signin-disclosure") {
       return h("div", {class: "note"}, h("strong", {}, "Before you connect " + p.credential + ": "), texts["signin-disclosure"].text);
     }
+    if (event.kind === "install-update") {  // Stage 4: the Install update job's result, a registered code
+      return h("p", {class: p.result === "update-installed" ? "good" : "note"}, codeText(p.result) + (p.version ? " (" + p.version + ")" : ""));
+    }
     if (event.kind === "rotate-after-removal") {
       const names = (p.secrets || []).join(", ") || texts["rotate-after-removal"].none;
       return h("pre", {class: "event"}, texts["rotate-after-removal"].text.replace("{secrets}", names));
@@ -407,7 +410,8 @@
     const panel = $("job");
     const job = S.job;
     if (!job) { panel.hidden = true; return; }
-    const f = form(job.command) || (S.data.actions || {})[job.command] || {title: job.command};
+    const f = form(job.command) || (S.data.actions || {})[job.command] ||
+      {title: job.command === "install-update" ? "Install update" : job.command};
     const active = ACTIVE.includes(job.state);
     const items = job.codes.map((c) => h("li", {}, codeText(c.code) +
       (c.code === "finished" && typeof c.exit_code === "number" ? " Exit code " + c.exit_code + "." : "") +

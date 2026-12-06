@@ -1,6 +1,8 @@
-"""Section (c) of the reviewed tables of CREDENTIAL-PATHS.md: the public operations. Split out of
-credential_inventory.py (SMART-RULE-0041, the 800-line limit), which re-exports every name here;
-the same review rules apply: change a table only after reading the code it describes."""
+"""Section (c) of the reviewed tables of CREDENTIAL-PATHS.md: the public operations; and, at the end, the
+Stage 4 rows of sections (a), (b) and (d) (design credential-admin-stage-4.md: the installed copy), which
+credential_inventory.py merges into its own tables. Split out of credential_inventory.py (SMART-RULE-0041,
+the 800-line limit), which re-exports every name here; the same review rules apply: change a table only
+after reading the code it describes."""
 from __future__ import annotations
 
 # -- (c) public operations ------------------------------------------------------------------------
@@ -172,6 +174,13 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
         "rollback": (_AGENT + ("vault-load", "vault-write") + _STORE_READ, _NONE, "rollback",
                      "static values read from the store and restored through the agent"),
     },
+    # Stage 4 (credential-admin-stage-4.md 5): the migration, run once per computer from the checkout
+    "install/first.py": {
+        "(the command)": (_NONE, _NONE, None, "needs this computer's real keychain, the real clones and their "
+                          "remote: it proves the checkout, builds the installed copy (no credential) and moves the "
+                          "clones, whose store open reads the keychain (migrate.open_store); the copy and every refusal "
+                          "run in tests/test_install_4b_unit.py and test_install_migrate_unit.py with a stub opener"),
+    },
     "setup_store.py": {
         "(the command)": (("words", "recovery-keys", "keygen", "keychain-write", "keychain-read", "package", "hpke-seal",
                          "hpke-open", "open", "seal", "vault-load", "vault-write") + _AGENT, _NONE, None,
@@ -296,4 +305,188 @@ EXTRA_OPERATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...], str | None, 
     "the agent's state file": (("agent-auth-make", "agent-state-write", "agent-state-read"), _NONE, "agent-state",
                                "an agent made in-process, its token and key written to and read from a state file in a "
                                "temporary folder, then removed; agent-connect needs the real pipe and is never run"),
+}
+
+
+# -- Stage 4 (design credential-admin-stage-4.md): rows of sections (a), (b) and (d) ---------------------
+# merged by credential_inventory.py into the table of the same name; reviewed against the 1.1.0 code
+_SH, _SP = "shutil", "subprocess"
+STAGE4_EXTERNAL_MODULES = frozenset({
+    "_winapi",  # vault_agent_pipe.py: the pipe listener (4F), CreateNamedPipe with an explicit descriptor
+    "io",  # install/source.py: BytesIO over git archive's output
+    "runpy",  # install/start.py run_entry: an allowed command module run as __main__ from the version's folder
+    "tarfile",  # install/source.py _extract: git archive's tar, every member checked, no link written
+})
+STAGE4_EXTERNAL_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("ctypes", "vault_agent_pipe.py"): (
+        "POINTER", "Structure", "WinDLL", "addressof", "byref", "c_int", "c_void_p", "get_last_error", "sizeof",
+        "wintypes", "wintypes.BOOL", "wintypes.CloseHandle", "wintypes.ConnectNamedPipe", "wintypes.CreateNamedPipe",
+        "wintypes.DWORD", "wintypes.ERROR_NO_DATA", "wintypes.FILE_FLAG_FIRST_PIPE_INSTANCE",
+        "wintypes.FILE_FLAG_OVERLAPPED", "wintypes.HANDLE", "wintypes.INFINITE", "wintypes.NMPWAIT_WAIT_FOREVER",
+        "wintypes.PIPE_ACCESS_DUPLEX", "wintypes.PIPE_READMODE_MESSAGE", "wintypes.PIPE_TYPE_MESSAGE",
+        "wintypes.PIPE_UNLIMITED_INSTANCES", "wintypes.PIPE_WAIT", "wintypes.WORD", "wintypes.WaitForMultipleObjects"),
+    ("ctypes", "install/acl.py"): ("POINTER", "WinDLL", "byref", "c_int", "c_void_p", "get_last_error", "wintypes",
+                                   "wintypes.BOOL", "wintypes.DWORD", "wintypes.LPCWSTR", "wintypes.LPWSTR"),
+    ("multiprocessing.connection", "vault_agent_pipe.py"): ("PipeConnection",),
+    (_SH, "install/deps.py"): ("copytree", "ignore_patterns", "rmtree"),
+    (_SH, "install/migrate.py"): ("copyfile", "rmtree"),
+    (_SH, "install/mirror.py"): ("which",),
+    (_SH, "install/prune.py"): ("rmtree",),
+    (_SH, "install/pycopy.py"): ("copytree", "rmtree"),
+    (_SH, "install/source.py"): ("rmtree",),
+    # fix rounds 1 to 9: the build moved from start.py to rollback.py; first.py removes a failed private Python
+    (_SH, "install/first.py"): ("rmtree",),
+    (_SH, "install/rollback.py"): ("rmtree",),
+    # install.lock with the standard library, before anything but the boot modules is verified (round 1)
+    ("fcntl", "install/start.py"): ("LOCK_EX", "LOCK_NB", "LOCK_UN", "flock"),
+    ("fcntl", "install/switch.py"): ("LOCK_EX", "LOCK_NB", "LOCK_UN", "flock"),
+    ("msvcrt", "install/start.py"): ("LK_NBLCK", "LK_UNLCK", "locking"),
+    ("msvcrt", "install/switch.py"): ("LK_NBLCK", "LK_UNLCK", "locking"),
+    (_SH, "install/switch.py"): ("copy2", "copyfile", "rmtree"),
+    (_SP, "admin_page/launch.py"): ("DEVNULL", "run"),
+    (_SP, "install/deps.py"): ("DEVNULL", "run"),
+    (_SP, "install/manifest.py"): ("DEVNULL", "run"),
+    (_SP, "install/pycopy.py"): ("DEVNULL", "run"),
+    (_SP, "install/switch.py"): ("DEVNULL", "run"),
+    ("tempfile", "install/deps.py"): ("TemporaryDirectory",),
+    ("tkinter", "install_confirm.py"): ("Button", "Entry", "Frame", "Label", "StringVar", "Tk"),
+}
+# rows of an existing (module, skill module) pair: symbols added to the reviewed ones
+STAGE4_MORE_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
+    # 4F: the challenge answered in the connection's worker with a time limit (M1)
+    ("multiprocessing.connection", "vault_agent.py"): ("answer_challenge", "deliver_challenge"),
+    # 4F: the scanner reads the local name w, bound to _winapi in PipeListener, as the module-level alias of
+    # ctypes.wintypes; these are _winapi's pipe calls and constants, and addressof the descriptor's buffer
+}
+STAGE4_NO_CREDENTIAL_EXTERNAL: dict[tuple[str, str], str] = {
+    ("ctypes", "install/acl.py"): "SetNamedSecurityInfoW and the access list it builds: owner, SYSTEM and "
+                                  "Administrators on the installed root; SIDs, no file content",
+    (_SH, "install/deps.py"): "copies the previous version's site-packages when the lock is unchanged",
+    (_SH, "install/mirror.py"): "which: git in the admitted environment's PATH",
+    (_SH, "install/prune.py"): "removes a version or Python folder no kept copy names",
+    (_SH, "install/pycopy.py"): "copies the Python installation into the root",
+    (_SH, "install/source.py"): "removes a partial export that failed its check",
+    (_SH, "install/switch.py"): "copies start.py and the root's files into the switch backup",
+    ("fcntl", "install/switch.py"): "install.lock with the standard library before anything but the boot modules "
+                                    "is verified",
+    ("msvcrt", "install/switch.py"): "install.lock with the standard library before anything but the boot modules "
+                                     "is verified",
+    (_SP, "admin_page/launch.py"): "install_update runs the installed start.py install, whose own typed window "
+                                   "confirms; its output stays in the terminal, no key passes",
+    (_SP, "install/deps.py"): "the private Python's bundled pip: install by hash from the lock, or the one-time "
+                              "lock; no credential in its arguments or environment",
+    (_SP, "install/manifest.py"): "the private Python's compileall over a version folder",
+    (_SP, "install/pycopy.py"): "the private Python's compileall over its own standard library",
+    (_SP, "install/switch.py"): "PowerShell runs install_vault_agent_login.ps1 with the Python and the root",
+    ("tempfile", "install/deps.py"): "the folder of pip's resolution report, one time, for the lock",
+    ("tkinter", "install_confirm.py"): "the confirmation window: the offer shown and the typed version number "
+                                       "read; never a secret",
+}
+STAGE4_FORMS: dict[str, frozenset[tuple[str, str]]] = {
+    # refusals with paths and repairs, progress lines, an offer's version, commit and files; never a value
+    "terminal": frozenset({
+        ("admin_page/launch.py", "install_update"), ("admin_page/launch.py", "prepare"),
+        ("brain_secrets.py", "install_update"), ("install/first.py", "main"), ("install/first.py", "run"),
+        ("install/migrate.py", "finish"), ("install/migrate.py", "move"), ("install/start.py", "ask_typed"),
+        ("install/start.py", "install"), ("install/start.py", "rollback"),
+        # fix rounds 1 to 9: start.py's refusals go through _say_refusal (stderr, or the tray log under pythonw);
+        # its commands moved to rollback.py; first.py says which old places it found
+        ("install/start.py", "_say_refusal"), ("install/first.py", "old_places"), ("install/first.py", "settled_places"),
+        ("install/rollback.py", "ask_typed"), ("install/rollback.py", "install_locked"),
+        ("install/rollback.py", "rollback_locked"), ("install/rollback.py", "self_check_main"),
+        ("install/rollback.py", "status"),
+        # the checkout guard (decision 9): the installed command to use, or the development warning
+        ("portable_vault.py", "guard_checkout"), ("setup_store.py", "guard_checkout")}),
+    # a version number, the origin URL or yes typed back: a confirmation, never a value
+    "input": frozenset({("install/first.py", "run"), ("install/migrate.py", "finish"), ("install/migrate.py", "move"),
+                        ("install/start.py", "ask_typed"), ("install/rollback.py", "ask_typed")}),
+    # the installed copy's own files: JSON records, manifests, the lock, copies of code and of the
+    # configuration and the legacy vault data (ciphertext copied byte for byte), the retired configuration
+    "file-write": frozenset({
+        ("admin_page/gitconfig.py", "_replace_if_different"), ("install/deps.py", "install"), ("install/deps.py", "lock"),
+        ("install/layout.py", "write"), ("install/manifest.py", "write"), ("install/migrate.py", "_write"),
+        ("install/migrate.py", "copy_config"), ("install/pycopy.py", "copy"),
+        ("install/source.py", "_extract"), ("install/switch.py", "_copy_atomic"),
+        ("install/switch.py", "_revert"), ("install/switch.py", "_switch"), ("install/switch.py", "_write_json"),
+        ("secret_store/store_ops.py", "retire_checkout_config"),
+        # fix rounds 1 to 9: one data file carried old over new (_carry, ciphertext); the private Python copied
+        # again; the switch backup; install.lock opened to be held or tested; tray-state.json; self-check.log
+        # (moved from start.py); a refusal appended to the tray log
+        ("install/first.py", "private_python"), ("install/migrate.py", "_carry"), ("install/prune.py", "write_tray_state"),
+        ("install/rollback.py", "check_child"), ("install/start.py", "_say_refusal"), ("install/start.py", "lock_held"),
+        ("install/switch.py", "_backup"), ("install/switch.py", "hold_lock")}),
+    # __import__("keyring") by its literal name, to read the backend class, never a secret
+    "reflection": frozenset({("admin_page/inventory.py", "keyring_backend"),
+                             # getattr of a clone path of layout.Paths over the literal field names
+                             ("install/migrate.py", "pull_clones"), ("install/rollback.py", "moved_absent"),
+                             ("install/rollback.py", "outside_key_row")}),
+}
+# rows a Stage 4 change took away from a table: (form, module, scope)
+STAGE4_FORMS_GONE = frozenset({("file-write", "admin_page/gitconfig.py", "write"),  # now _replace_if_different
+                               # --vault passed on as the path, never set in PORTABLE_VAULT_PATH (round 3, L9)
+                               ("environment-write", "token_relay.py", "main")})
+STAGE4_LIBRARY_SYMBOLS: dict[str, frozenset[tuple[str, str]]] = {
+    "Entry": frozenset({("install_confirm.py", "_tk_window")}),  # the typed version number, not a secret
+}
+STAGE4_DIRECT_CALLERS: dict[str, dict[tuple[str, str], str]] = {
+    "agent-state-read": {("vault_agent_runtime.py", "ipc_address"): "the published address only, checked by "
+                         "is_published_address; the token and key are not used"},
+}
+STAGE4_CREDENTIAL: dict[str, str] = {
+    "install/first.py": "no value of its own: it proves the checkout and builds the installed copy; listed here "
+                        "because it runs the migration, whose store open reads the keychain (the stricter class)",
+    "install/migrate.py": "no value of its own: it copies the configuration and the legacy vault data (ciphertext, "
+                          "by SHA-256) and builds the clones; listed here because each clone is opened by its "
+                          "store, which reads the keychain, under the agent's locks (the stricter class)",
+    "install/start.py": "no value of its own: it verifies the copy and admits the tools; listed here because every "
+                        "entry (tray, agent, page, cli) runs through it in its own process (the stricter class)",
+    # fix rounds 1 to 9: parts split out of start.py and migrate.py (800-line limit), listed with them
+    "install/rollback.py": "no value of its own: start.py's commands that do not run the current copy (rollback, "
+                           "status, install, self-check) and the build of a new copy, split out of start.py and "
+                           "listed with it; its self-check resolves the keyring backend class (the stricter class)",
+    "install/tray_steps.py": "no value of its own: the tray's stop and start in a move's finish and in the repair "
+                             "install, split out of install/migrate.py and listed with it; it asks the agent's "
+                             "status (the stricter class)",
+    "install/move_guards.py": "no value of its own: the refusals before a move overwrites the root's places, split "
+                              "out of install/migrate.py and listed with it (the stricter class)",
+}
+STAGE4_NO_CREDENTIAL: dict[str, str] = {
+    "install/__init__.py": "the published interface: names and signatures",
+    "install/acl.py": "the access list of the installed root: SIDs and rights",
+    "install/deps.py": "the locked packages: names, versions and hashes; pip by hash",
+    "install/layout.py": "the root's paths and config\\layout.json: the origin URL, the refspec and clone paths",
+    "install/manifest.py": "SHA-256 of every file of a version or Python folder",
+    "install/mirror.py": "git init --bare and fetch on the mirror from the pinned URL",
+    "install/prune.py": "names of version and Python folders and their times",
+    "install/pycopy.py": "the copy of the Python installation and its _pth file",
+    "install/source.py": "the offer (version, commit, author, date, file names) and the exported skill's files",
+    "install/switch.py": "current.json, the switch journal, start.py and the autostart's paths",
+    "install_confirm.py": "the confirmation window: the offer shown and the version number typed back",
+    # fix rounds 1 to 9
+    "install/recovery.py": "the recovery table: failure states, the step out of each, who runs it and with which "
+                           "Python; text only",
+    "install/tools.py": "admits git, gh and ssh for every entry: tool paths, the admitted configuration, the clone "
+                        "checks",
+    "vault_tray_autostart.py": "after the tray's start: tray-state.json, the prune and the autostart retry under "
+                               "install.lock; versions and paths only",
+}
+STAGE4_EXEMPT_IMPORTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
+    ("admin_page/launch.py", "portable_vault.py"): (("installed_command",), "the installed command line, text only"),
+    ("admin_page/launch.py", "secret_store/repo.py"): (("repo_lock",), "install.lock, held while an install starts"),
+    ("agent_update.py", "secret_store/repo.py"): (("repo_lock",), "install.lock, held for a go-back"),
+    ("install/prune.py", "secret_store/repo.py"): (("repo_lock",), "install.lock, held while old copies go"),
+    # fix rounds 1 to 9: text of the recovery table and checks that open no key
+    ("agent_update.py", "install/rollback.py"): (("root_row",), "the recovery row for a current copy that fails, "
+                                                 "from start.verify's problems; text only"),
+    ("agent_update.py", "install/start.py"): (("verify",), "the installed copy verified (manifests and access lists) "
+                                              "before the row is chosen; no entry is run"),
+    ("agent_update.py", "vault_agent_runtime.py"): (("state_path", "tray_log_path"), "the state file's path, looked "
+                                                    "at by its times only, never read; the tray log's path, named in "
+                                                    "a row"),
+    ("install/acl.py", "install/rollback.py"): (("owner_command",), "the take-over command lines of the "
+                                                "root-acl-failed row; text only"),
+    ("install/layout.py", "install/first.py"): (("current_json_to_write",), "the current.json to write by hand, "
+                                                "named in a refusal; reads version folders only"),
+    ("install/layout.py", "install/migrate.py"): (("JOURNAL", "journal"), "migration.json read for its recorded "
+                                                  "places and steps; no value"),
 }

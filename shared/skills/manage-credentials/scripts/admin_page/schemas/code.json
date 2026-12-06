@@ -45,6 +45,7 @@
       "verify-failed"
     ],
     "event_kinds": [
+      "install-update",
       "invitation",
       "rotate-after-removal",
       "signin-disclosure"
@@ -172,6 +173,14 @@
       "switch-off",
       "switch-on",
       "team-vault-changed"
+    ],
+    "update": [
+      "bad-commit",
+      "install-running",
+      "no-installed-copy",
+      "update-changed",
+      "update-installed",
+      "update-not-installed"
     ]
   },
   "$defs": {
@@ -214,6 +223,7 @@
         "ValueError",
         "applied-cleanup-pending",
         "approve",
+        "bad-commit",
         "bad-field",
         "bad-header",
         "bad-host",
@@ -240,6 +250,8 @@
         "finished",
         "handover-operation-required",
         "index-content",
+        "install-running",
+        "install-update",
         "invitation",
         "invitations-in-effect",
         "job-running",
@@ -253,6 +265,7 @@
         "migration-skill-old",
         "no-cid",
         "no-handover",
+        "no-installed-copy",
         "no-job",
         "no-operation",
         "no-spool",
@@ -324,6 +337,9 @@
         "unknown-credential",
         "unknown-form",
         "unregistered",
+        "update-changed",
+        "update-installed",
+        "update-not-installed",
         "verify-failed",
         "window-open",
         "wrong-prompt"
@@ -362,6 +378,9 @@
     },
     "event": {
       "oneOf": [
+        {
+          "$ref": "#/$defs/event_install-update"
+        },
         {
           "$ref": "#/$defs/event_invitation"
         },
@@ -484,6 +503,45 @@
                 {
                   "type": "string",
                   "pattern": "^([A-Za-z0-9_-]{1,128})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "event_install-update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "params"
+      ],
+      "description": "The Install update job's result (Stage 4, decision 3a): operations.update_main.",
+      "properties": {
+        "kind": {
+          "const": "install-update"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result",
+            "version"
+          ],
+          "properties": {
+            "result": {
+              "type": "string",
+              "pattern": "^(install-running|update-installed|update-not-installed)$"
+            },
+            "version": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9]+\\.[0-9]+\\.[0-9]+)$"
                 },
                 {
                   "type": "null"

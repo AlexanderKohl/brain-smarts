@@ -24,6 +24,9 @@ relay mutations), and RELAY: the fixed codes the relay refuses those mutations w
 Stage 3 (design credential-admin-stage-3.md, packet 3D) adds STAGE3, the relay 0.8.0 refusals, and
   codes.MOVE_STAGES, codes.HANDOVER_STATES   the stages a move and a handover report
   codes.stage(value, kind) -> str           value when it is a stage of kind, else "unregistered"
+
+Stage 4 (design credential-admin-stage-4.md, decision 3a) adds UPDATE: the results and refusals of the page's
+Install update job, and the typed event install-update that carries the job's result (UPDATE_RESULTS).
 """
 
 from __future__ import annotations
@@ -61,7 +64,7 @@ LOAD = frozenset({
 })
 
 # The three typed events (1.1); the page renders each into fixed text.
-EVENT_KINDS = frozenset({"invitation", "signin-disclosure", "rotate-after-removal"})
+EVENT_KINDS = frozenset({"invitation", "signin-disclosure", "rotate-after-removal", "install-update"})
 
 # Class names of the exceptions today's commands raise, shown when the exception has no code.
 EXCEPTIONS = frozenset({
@@ -145,8 +148,20 @@ SUSPENSION = frozenset({
     "team-vault-changed",     # the team vault changed
 })
 
+# Stage 4 (design credential-admin-stage-4.md, decision 3a): the Install update job of the page.
+UPDATE_RESULTS = ("install-running", "update-installed", "update-not-installed")  # the install-update event's result
+UPDATE = frozenset({
+    "install-running",        # another install or go-back holds install.lock: nothing was started
+    "update-installed",       # the installed copy now names the offered version; it runs from the tray's next start
+    "update-not-installed",   # nothing was installed: the version was not typed, nothing is newer, or the install
+                              # stopped; the terminal says which
+    "update-changed",         # the offer is not the one the page showed: read it again
+    "no-installed-copy",      # this computer runs no installed copy yet (install/first.py once, from the checkout)
+    "bad-commit",             # install-update --commit was not 40 lowercase hex: nothing was started
+})
+
 REGISTRY = frozenset(LIFECYCLE | REQUEST | LOAD | EVENT_KINDS | EXCEPTIONS | COMMIT_REFUSALS | STAGE2 | RELAY
-                     | STAGE3 | SUSPENSION)
+                     | STAGE3 | SUSPENSION | UPDATE)
 
 # The stages a move and a handover report with "progressed" (secret_store/move.py STAGES and ENDS;
 # secret_store/handover_record.py STATES, and "finished" once handover.py removes the record). They are
@@ -206,6 +221,12 @@ EVENTS: dict[str, dict[str, dict[str, Any]]] = {
         "login": _param(_STORE_NAME),
         "secrets": _param(_INDEX_KEY, many=True),
         "computer": _param(_STORE_NAME, optional=True),
+    },
+    # The Install update job's result (operations.update_main): one of UPDATE_RESULTS, and the version the
+    # installed copy names afterwards when it changed.
+    "install-update": {
+        "result": _param("|".join(UPDATE_RESULTS)),
+        "version": _param(r"[0-9]+\.[0-9]+\.[0-9]+", optional=True),
     },
 }
 

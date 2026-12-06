@@ -77,10 +77,64 @@ def log_tray(message: str) -> None:
         pass
 
 
-def ipc_address() -> str | tuple[str, int]:
+# -- the agent's address (Stage 4, decision 7a; vault review M1) ----------------------------------
+# On Windows the agent listens on a pipe named for the user and a random part, published as `address`
+# in the private state file, and, for this release only, on the fixed name 1.0.0 clients use, with the
+# same explicit descriptor. The release after LEGACY_PIPE_LAST_RELEASE drops the fixed name (design
+# credential-admin-stage-4.md, M-H). On macOS and Linux the socket in the private runtime folder stays.
+LEGACY_PIPE_LAST_RELEASE = "1.1.0"
+PIPE_RANDOM_HEX = 32
+
+
+def legacy_ipc_address() -> str:
+    """The fixed address of 1.0.0: on Windows the pipe every user's agent shared one name for, to be
+    dropped after LEGACY_PIPE_LAST_RELEASE; elsewhere the socket in the private runtime folder."""
     if os.name == "nt":
         return rf"\\.\pipe\{AGENT_NAME}"
     return str(runtime_dir() / "agent.sock")
+
+
+def current_user_sid() -> str:
+    """The user SID of this process's token, as text (Windows only)."""
+    return _token_user_sid(_win_api(), "the process token")
+
+
+def new_ipc_address() -> str:
+    """A fresh address for a starting agent: on Windows `<fixed name>-<user SID>-<32 hex>`, the random
+    part from `secrets`; elsewhere the fixed socket path."""
+    if os.name != "nt":
+        return legacy_ipc_address()
+    import secrets
+
+    return rf"{legacy_ipc_address()}-{current_user_sid()}-{secrets.token_hex(PIPE_RANDOM_HEX // 2)}"
+
+
+def is_published_address(address: Any) -> bool:
+    """True when `address` is one this user's agent may have published: on Windows the fixed name, the
+    current user's SID and 32 lower-case hex digits; elsewhere the fixed socket path."""
+    if not isinstance(address, str):
+        return False
+    if os.name != "nt":
+        return address == legacy_ipc_address()
+    prefix = f"{legacy_ipc_address()}-"
+    if not address.startswith(prefix):
+        return False
+    rest = address[len(prefix):]
+    sid, _, random_part = rest.rpartition("-")
+    if len(random_part) != PIPE_RANDOM_HEX or any(c not in "0123456789abcdef" for c in random_part):
+        return False
+    try:
+        return sid == current_user_sid()
+    except (NotPrivate, OSError):
+        return False
+
+
+def ipc_address() -> str:
+    """Where a client connects: the `address` the running agent published in its state file when it is
+    one this user's agent may have published, else the fixed address (an agent of 1.0.0, or none)."""
+    state = read_state()
+    address = state.get("address") if state else None
+    return address if is_published_address(address) else legacy_ipc_address()
 
 
 def _pid_is_running(pid: int) -> bool:

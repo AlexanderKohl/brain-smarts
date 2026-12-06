@@ -55,6 +55,12 @@
   brain_secrets.py share-accept [--file PATH] [--as NAME]    list the logins shared with you, or take one
   brain_secrets.py relay-...                      the team credential relay (team_relay/commands.py)
   brain_secrets.py admin-page                     the local credential admin page (relay-page is an alias)
+  brain_secrets.py install-update                 the installed copy's start.py install: the offered version,
+                                                  confirmed by typing it (the page's Install update job)
+
+Stage 4 (design credential-admin-stage-4.md, decision 9): once this computer has an installed copy, every
+command but --version, install-update and the page commands (launch.py guards those after its proof) runs
+only from it, through start.py cli; BRAIN_VAULT_FROM_CHECKOUT=1 allows the checkout, with a warning line.
 
 --group selects the team repository. Values are typed only into the masked window and the
 enrolment and recovery words are shown only in a local window, never on the command line or in
@@ -63,6 +69,7 @@ the output. All output names entries, fields, groups, people and computers only.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -78,6 +85,7 @@ WORDS_FIELD = "Recovery words"
 STAGE_2 = ("migrate-templates", "request", "revoke", "suspend", "template")  # design credential-admin-stage-2.md, P
 PAGE_COMMANDS = ("admin-page", "relay-page")  # design credential-admin-page.md 1.8: relay-page is an alias
 EVENTS = ("invitation", "signin-disclosure", "rotate-after-removal")  # design 1.1: the three typed events
+INSTALL_UPDATE = "install-update"  # Stage 4 (decision 3a): the page's Install update job
 
 
 def print_event(kind: str, params: dict) -> None:
@@ -179,7 +187,35 @@ def _parser() -> argparse.ArgumentParser:
     act = unfinished.add_mutually_exclusive_group()
     act.add_argument("--apply", metavar="ID", help="write the kept values over the present ones")
     act.add_argument("--discard", metavar="ID", help="remove the kept values for good (type the id to confirm)")
+    update = sub.add_parser(INSTALL_UPDATE, help="install the offered version of the skill (typed confirmation)")
+    update.add_argument("--commit", metavar="COMMIT", help="install only when the offer is this commit (40 hex)")
     return parser
+
+
+def install_update(words: list[str], say=print) -> int:
+    """Stage 4, decision 3a: the installed start.py install as a job (admin_page/launch.install_update), refused
+    at once while install.lock is held; before an install there is nothing to update."""
+    rest, commit = words[1:], None
+    if rest[:1] == ["--commit"] and len(rest) == 2:
+        commit = rest[1]
+    elif rest:
+        print(f"{INSTALL_UPDATE} takes no arguments but --commit COMMIT.", file=sys.stderr)
+        return 2
+    if commit is not None and not re.fullmatch(r"[0-9a-f]{40}", commit):
+        print("bad-commit", file=sys.stderr)
+        return 2
+    import portable_vault
+    from admin_page import launch
+    try:
+        paths = portable_vault.installed_layout()
+    except portable_vault.CredentialError as error:
+        print(f"Install update: {error}", file=sys.stderr)
+        return 2
+    if paths is None:
+        print("This computer has no installed copy yet: run scripts/install/first.py once from the checkout.",
+              file=sys.stderr)
+        return 2
+    return launch.install_update(paths.root, say=say, commit=commit)
 
 
 def _stage_2_parsers(sub) -> None:
@@ -527,6 +563,15 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
         from admin_page import launch
         code = launch.main()
         return 0 if code is None else code
+    if words and words[0] == INSTALL_UPDATE:
+        return install_update(words, say)
+    if "--version" not in words and not {"-h", "--help"} & set(words):
+        import portable_vault  # decision 9: refused before any store is opened
+        try:
+            portable_vault.guard_checkout("brain_secrets.py", words)
+        except portable_vault.CredentialError as error:
+            print(error, file=sys.stderr)
+            return 2
     from secret_store import SecretStoreError, enrol, handover
     from secret_store import team as team_ops
     from secret_store.store import EMPTY_JSON, SecretStore

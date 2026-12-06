@@ -24,7 +24,7 @@ import child_process
 from secret_store import accept_rules, canonical, hpke, keys, signing
 from secret_store.errors import SecretStoreError
 from secret_store.policy import NAME, REQUEST_ID, SCHEMA_2, object_hash
-from secret_store.store_ops import find_brain_root, project_repos_root
+from secret_store.store_ops import find_brain_root, installed_layout, project_repos_root
 
 from .client import RelayUnreachable
 
@@ -47,6 +47,11 @@ class Unconfirmed(SecretStoreError):
 
 
 def clone_path(brain_root: Path | None = None) -> Path:
+    """The brain-team-relay clone: relay_clone of the installed layout once installed (design
+    credential-admin-stage-4.md decision 8, no checkout fallback); before, beside the project repositories."""
+    paths = installed_layout()
+    if paths is not None:
+        return paths.relay_clone
     root = brain_root or find_brain_root()
     if root is None:
         raise SecretStoreError("the brain root cannot be found")

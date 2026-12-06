@@ -32,7 +32,7 @@ repository for today's team forms, whose store then decides by ownership (R5).
 What Stage 1 does not claim (1.3): no refresh health of a sign-in another computer refreshes
 ("unknown"), no snapshot, publication or `served` label. Stage 3 (packet 3D): a relay row's last-refresh
 time is relay 0.8.0 status's last_refresh where it gives one (health.last_refresh), else "unknown"; a
-vault's is "unknown"; "stage3" is operations.stage3_state, what the Move screen shows.
+vault's is "unknown"; "stage3" is operations.stage3_state, what the Move screen shows. Stage 4 (4E): below.
 
 Orders (SMART-RULE-0027): credentials by name without regard to case, then by home in the order
 personal, team, relay; people by login without regard to case, joined people before invited ones as
@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import codes, health
-from .forms import command_line
+from .launch import command_line
 
 LOCK = threading.RLock()
 
@@ -674,16 +674,36 @@ def _migration(team: Any, doc: dict | None, status: dict | None, state_of: Calla
             "policy_epoch": _whole(found.get("policy_epoch")), "relay_epoch": _whole(found.get("relay_epoch"))}
 
 
+KEYRING_BACKENDS = frozenset({"keyring.backends.Windows.WinVaultKeyring"})
+
+
+def keyring_backend(get: Callable[[], Any] | None = None) -> str:
+    """Stage 4 step 7, the installed copy's self-check: the class name of the backend keyring resolves when on
+    KEYRING_BACKENDS, else ValueError. No secret is read."""
+    backend = get() if get is not None else __import__("keyring").get_keyring()
+    if (name := f"{type(backend).__module__}.{type(backend).__qualname__}") not in KEYRING_BACKENDS:
+        raise ValueError(f"keyring backend {name} is not on the allowlist of admin_page/inventory.py")
+    return name
+
+
+def vault_data() -> dict[str, str]:
+    """Each legacy vault data file by name and where it is: data\\ of the installed root once installed."""
+    import portable_vault
+    from install.layout import VAULT_DATA_FILES
+    return {name: str(portable_vault.default_vault_path().parent / name) for name in VAULT_DATA_FILES}
+
+
 # ---------------------------------------------------------------- the load
 
 def _defaults() -> dict[str, Callable]:
     from secret_store import enrol
-    from secret_store.store_ops import find_brain_root
+    from secret_store.store_ops import find_brain_root, installed_layout
     from team_relay import document
 
     import skill_version
     return {"pull": document.pull, "read": document.read, "verify": document.verify, "pending": enrol.pending,
-            "writes": _pending_writes, "brain_root": find_brain_root, "version": skill_version.version}
+            "writes": _pending_writes, "version": skill_version.version,  # Stage 4: the installed root first
+            "brain_root": lambda: getattr(installed_layout(), "root", None) or find_brain_root()}
 
 
 def _invited(invited: Any) -> list[str]:

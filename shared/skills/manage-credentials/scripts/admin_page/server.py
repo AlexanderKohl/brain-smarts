@@ -11,11 +11,10 @@ Routes (1.8 row 1D):
 
   GET  /?t=TOKEN                 the page, once: the token is spent atomically on the first visit and
                                  the response embeds the session value; no cookie is ever set
-  GET  /static/page.js, /static/screens.js, /static/page.css, /static/explain.json
-                                 fixed assets, fixed content types, no path parameter, no state; the
-                                 only routes served without the session header
-  GET  /api/state                the inventory (inventory.load on demand), the forms, the commands
-                                 not offered with their command lines, the jobs of this session
+  GET  /static/*                 the fixed assets of STATIC: fixed content types, no path parameter, no
+                                 state; the only routes served without the session header
+  GET  /api/state                the inventory (inventory.load on demand; My computer's update offer,
+                                 operations.Update), the forms, the commands not offered, the jobs
   POST /api/run                  {"form", "fields"}: forms.get(form).argv(fields, identity) started as
                                  a job (jobs.Runner); 400 with a code when refused, nothing runs
   GET  /api/jobs/ID              the job (schemas/job.json)
@@ -28,7 +27,8 @@ Routes (1.8 row 1D):
                                  result is a registered code, with the comparison or the gate's codes
                                  for the migration (design credential-admin-stage-2.md, packet 2D); Stage 3's
                                  moves and handover steps (forms.STAGE3_ACTIONS) through operations.Moves
-                                 answer "progressed" with the stage (design credential-admin-stage-3.md, 3D)
+                                 answer "progressed" with the stage (design credential-admin-stage-3.md, 3D);
+                                 Stage 4's Install update (forms.UPDATE) starts operations.update_main as a job
 
 Every /api route needs X-Admin-Page with the session value. Every request needs the exact Host
 127.0.0.1:PORT, every POST the exact Origin http://127.0.0.1:PORT. A bad request is answered 403 or
@@ -56,9 +56,8 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
-from . import codes, forms, inventory, jobs, windows
+from . import codes, forms, inventory, jobs, launch, operations, windows
 from .codes import Refused
-from . import operations
 from .operations import _grant, _condition, _difference, Operations
 
 HERE = Path(__file__).resolve().parent
@@ -99,9 +98,7 @@ SECURITY_HEADERS = {
 
 def _same(given: Any, wanted: str) -> bool:
     """Constant-time comparison that also takes text outside ASCII."""
-    if type(given) is not str:
-        return False
-    return hmac.compare_digest(given.encode("utf-8", "surrogateescape"), wanted.encode("utf-8"))
+    return type(given) is str and hmac.compare_digest(given.encode("utf-8", "surrogateescape"), wanted.encode("utf-8"))
 
 
 # ---------------------------------------------------------------- the session
@@ -248,13 +245,16 @@ def register_main(argv: list[str], ask: Callable[..., Any], store_factory: Calla
     return 0
 
 
-def page_main(real: Callable[..., Any] | None) -> Callable[..., Any]:
-    """The jobs' command: today's brain_secrets.main, and the page's own register request."""
+def page_main(real: Callable[..., Any] | None, update_root: Path | None = None) -> Callable[..., Any]:
+    """The jobs' command: today's brain_secrets.main, the page's own register request, and Install update."""
     def main(argv: list[str], **hooks: Any) -> Any:
         if argv and argv[0] == REGISTER:
             return register_main(argv, hooks["ask"])
         if argv and argv[0] == MOVE:
             return operations.move_main(argv, hooks["ask"], hooks["confirm"])
+        if update_root is not None and (argv == [operations.UPDATE_JOB]
+                                        or (len(argv) == 3 and argv[:2] == [operations.UPDATE_JOB, "--commit"])):
+            return operations.update_main(argv, hooks, real or jobs._default_main(), update_root)
         return (real or jobs._default_main())(argv, **hooks)
     return main
 
@@ -262,7 +262,7 @@ def page_main(real: Callable[..., Any] | None) -> Callable[..., Any]:
 # ---------------------------------------------------------------- the routes, apart from HTTP
 
 def _template(form: forms.Form, brain_root: str) -> str:
-    """The form's command line with each field as a placeholder, for a home whose forms cannot run."""
+    """The form's command line, fields as placeholders (launch.command_line: the installed form once installed)."""
     argv = [form.command, *form.fixed]
     for f in form.fields:
         if f.rule == "flag":
@@ -271,15 +271,17 @@ def _template(form: forms.Form, brain_root: str) -> str:
             argv.append(f.name.upper())
         else:
             argv += [f.flag, "FILE" if f.rule == "record" else f.name.upper()]
-    return forms.command_line(argv, brain_root)
+    return launch.command_line(argv, brain_root)
 
 
 class App:
     """The page's state and actions; the handler only checks the request and calls these."""
 
-    def __init__(self, sources: Any, runner: jobs.Runner, brain_root: Any, spool_dir: Path | None) -> None:
+    def __init__(self, sources: Any, runner: jobs.Runner, brain_root: Any, spool_dir: Path | None,
+                 update: "operations.Update | None" = None) -> None:
         self.sources, self.runner = sources, runner
-        self.brain_root = str(brain_root)
+        self.update = update or operations.Update(None, None)  # Stage 4: the copied lines name the installed copy
+        self.brain_root = str(self.update.root or brain_root)
         self.spool_dir = spool_dir
         self.identity: dict | None = None
         self.proof: dict | None = None      # the launch proof passed: the page runs only then
@@ -288,12 +290,12 @@ class App:
         self.forms = {fid: {**form.describe(), "command_line": _template(form, self.brain_root)}
                       for fid, form in forms.REGISTRY.items()}
         self.not_offered = [{"command": name, "why": item["why"], "comes_with": item["comes_with"],
-                             "command_line": forms.command_line(item["template"].split(), self.brain_root)}
+                             "command_line": launch.command_line(item["template"].split(), self.brain_root)}
                             for name, item in sorted(forms.NOT_OFFERED.items())]
         self.actions = {aid: a.describe() for aid, a in forms.ACTIONS.items()}
         self.operations: Any = None
         self.command_line_only = [{"command": name, "why": item["why"],
-                                   "command_line": forms.command_line(item["template"].split(), self.brain_root)}
+                                   "command_line": launch.command_line(item["template"].split(), self.brain_root)}
                                   for name, item in sorted(forms.COMMAND_LINE_ONLY.items())]
 
     # reads
@@ -305,8 +307,10 @@ class App:
         except Exception as error:  # noqa: BLE001 - the terminal has the text; the page a code
             traceback.print_exc(file=sys.stderr)
             raise Refused(codes.of_exception(error)) from None
-        if self.proof is not None and isinstance(data, dict) and isinstance(data.get("computer"), dict):
-            data["computer"]["proof"] = dict(self.proof)
+        if isinstance(data, dict) and isinstance(data.get("computer"), dict):
+            if self.proof is not None:
+                data["computer"]["proof"] = dict(self.proof)
+            data["computer"]["update"] = self.update.state()  # Stage 4, decision 3a: the offer, never an install
         identity = data.get("identity") if isinstance(data, dict) else None
         if isinstance(identity, dict):
             with self._lock:
@@ -383,6 +387,9 @@ class App:
         publishes; the stores it holds are opened again by every store function."""
         if not isinstance(body, dict) or set(body) - {"action", "fields"}:
             raise Refused("bad-request")
+        if body.get("action") == forms.UPDATE.id:  # Stage 4: this login's own copy, store or not
+            values = forms.UPDATE.check(body.get("fields"), None)  # runner.start refuses beside a job
+            return {"result": "started", "job": self.runner.start(forms.UPDATE.id, self.update.check(values), values)}
         found = forms.action(body.get("action"))
         identity = self._identity()
         values = found.check(body.get("fields"), identity)
@@ -767,23 +774,25 @@ def serve(app: App, session: Session, host: Any, opener: Callable[[str], Any] = 
 
 def main(argv: list[str], launched: Any, *, sources: Any = None, run_main: Callable[..., Any] | None = None,
          host: Any = None, opener: Callable[[str], Any] = webbrowser.open, say: Callable[[str], None] = print,
-         ready: Callable[[str], None] | None = None, idle_limit: float = IDLE_LIMIT) -> int:
-    """The page, once launch.py has proved and admitted everything (launched: launch.Launched). The
-    keyword arguments replace today's sources, command, window host and browser; tests give them."""
+         ready: Callable[[str], None] | None = None, idle_limit: float = IDLE_LIMIT, update: Any = None) -> int:
+    """The page, once launch.py has proved and admitted everything (launched: launch.Launched). The keyword
+    arguments replace today's sources, command, window host, browser and update offer; tests give them."""
     words = [w for w in (argv or []) if w not in PAGE_COMMANDS]
     if words:
         print("admin-page takes no arguments.", file=sys.stderr)
         return 2
     echo = None
     if run_main is None:
-        import brain_secrets
-        echo = brain_secrets.print_event  # the terminal keeps today's text of each event
+        import brain_secrets  # the terminal keeps today's text of each event; update_main prints its own line
+        echo = lambda kind, params: kind == operations.UPDATE_JOB or brain_secrets.print_event(kind, params)  # noqa: E731
     runtime = getattr(launched, "runtime", None)
     brain_root = getattr(launched, "brain_root", None) or inventory._defaults()["brain_root"]()
     host = host if host is not None else windows.Host()
-    runner = jobs.Runner(main=page_main(run_main), host=host, echo=echo)
+    update = update if update is not None else operations.Update(operations.installed_root(),
+                                                                getattr(launched, "git_environment", None))
+    runner = jobs.Runner(main=page_main(run_main, update.root), host=host, echo=echo)
     app = App(sources if sources is not None else Sources(), runner, brain_root,
-              Path(runtime) / "records" if runtime is not None else None)
+              Path(runtime) / "records" if runtime is not None else None, update)
     if getattr(launched, "proved", None):
         app.proof = {"passed": True, "problems": []}
     return serve(app, Session(idle_limit), host, opener=opener, say=say,

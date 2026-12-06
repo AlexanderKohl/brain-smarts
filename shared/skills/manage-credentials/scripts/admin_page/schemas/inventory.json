@@ -462,6 +462,28 @@
             "passed": {"type": "boolean"},
             "problems": {"type": "array", "items": {"type": "string", "maxLength": 1000}}
           }
+        },
+        "update": {
+          "description": "Stage 4, decision 3a (operations.Update, added by server.App.state): the offer of this login's installed copy, read from its mirror's origin/main at most once a minute; reading it never installs. not-installed: the page runs where nothing is installed; current: nothing newer; unavailable: the offer could not be read (the terminal says why).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"enum": ["current", "not-installed", "offered", "unavailable"]},
+            "offer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "commit", "author", "date", "changed", "files"],
+              "properties": {
+                "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+                "commit": {"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"},
+                "author": {"type": ["string", "null"], "maxLength": 128},
+                "date": {"type": ["string", "null"], "maxLength": 40},
+                "changed": {"type": "integer", "description": "the number of skill files changed since the installed version"},
+                "files": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "the first 20 of them, in the alphabetical order install/source gives"}
+              }
+            }
+          }
         }
       }
     }

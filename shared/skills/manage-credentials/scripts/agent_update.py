@@ -1,40 +1,48 @@
-"""A running Vault Agent picks up a newer credential skill without anyone restarting it.
+"""A running Vault tray offers a newer credential skill and installs it only when the owner confirms
+(design credential-admin-stage-4.md, Stage 4: section 2 steps 1, 2, 9 and decision 3a; packet 4C).
 
-The agent runs for days, so the rules it loaded at start can fall behind the skill on disk: a
-store commit that a newer version allows (a new request file, a new record) is then refused by
-the running agent while a fresh process accepts it. This module notices that and acts:
+Everything that holds or opens a key runs from the installed copy (install/layout.py: the root), and
+every process starts through the root's start.py. This module never runs code from the checkout,
+never restarts on the files beside it and never starts a tray by a path relative to itself or to the
+current folder:
 
   - LOADED is the skill version (metadata.version in SKILL.md) this process loaded at start.
-  - stale() is the version on disk when it differs from LOADED, else None.
-  - ready(version): the skill on disk is that version and complete – VERSION-LEDGER.json records
-    it with the fingerprint of the files as they are now – so a checkout still being written, or a
-    change not yet recorded, is never started.
-  - hint(message, store_mode) adds to a refusal that the agent is behind, and what happens next.
-  - UpdateWatcher looks every CHECK_SECONDS. Once the same newer version has been seen on two looks
-    in a row and is ready, it checks that the new code starts (a child process runs the tray's
-    --self-check, which reads no credential), then:
-      - store mode (no passphrase held): when the agent is idle (no request in flight, no refresh
-        between its begin and its end), it fences the agent at once and the tray restarts on the
-        new code; while busy it waits for a later look;
-      - vault mode: it only says so, because a restart would drop the unlock the owner typed.
-    New code that does not start leaves the running agent as it is, says why, and is tried again
-    only when its files change.
+  - UpdateWatcher fetches the bare mirror from the pinned origin every FETCH_SECONDS (and at once
+    after check_now(), the tray's Check for updates), and looks for an offer every CHECK_SECONDS
+    (install/source.offer: a newer version, recorded and fingerprint-correct in the mirror's
+    origin/main). A new offer is said once, as a tray balloon; nothing installs and nothing restarts.
+  - install(root, offer) runs `start.py install --commit <sha>` from the root with the current
+    version's own Python; go_back(root) runs `start.py rollback` with the previous version's own Python
+    on the previous version's own start.py (go_back_command), since the current copy may be the reason
+    for going back: start.py verifies, takes install.lock and asks for the typed version
+    (install_confirm.ask) before anything changes.
+  - hand_over(root, args) is the old tray's restart after a switch: it starts `start.py tray` from the
+    root and stays until the new agent's state file appears; when none appears within RETURN_SECONDS
+    (or the new tray ends first) it ends the new tray, switches current.json back to previous
+    (install/switch.rollback, under install.lock: start.py and the autostart included), starts the
+    previous tray and says why.
+  - hint(message, store_mode) adds to a refusal that a newer version is offered, and what to do.
+  - fence_if_idle(agent) fences an idle agent before a restart (unchanged from 1.0.0).
 
-Nothing here reads, passes or logs a credential: the children get no secret, and every child goes
-through child_process.py."""
+Nothing here reads, passes or logs a credential: the children get no secret, the state file is looked
+at by its file times only (never read), and every child goes through child_process.py."""
 from __future__ import annotations
 
 import os
-import sys
+import re
 import threading
+import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import child_process
 import skill_version
 
-TRAY = Path(__file__).resolve().parent / "vault_tray.py"
-SELF_CHECK_SECONDS = 120
+FETCH_SECONDS = 900.0
+RETURN_SECONDS = 30.0
+INSTALL_SECONDS = 1800
+LOCK_SECONDS = 60.0
+INSTALL_LOCK = "install.lock"
 
 
 def _read() -> str | None:
@@ -45,80 +53,268 @@ def _read() -> str | None:
 
 
 LOADED = _read()
-# What a refusal may promise (hint): set by a watcher that restarts by itself, and the newer
-# version whose self-check failed, if any.
-AUTO = False
-FAILED: str | None = None
+OFFERED: str | None = None  # the version the watcher offers now, for hint; None when nothing is offered
 
 
-def stale(loaded: str | None = None) -> str | None:
-    """The version on disk when it is not the loaded one; None when equal or either is unknown."""
-    loaded = LOADED if loaded is None else loaded
-    disk = _read()
-    return disk if disk and loaded and disk != loaded else None
+class NotStarted(RuntimeError):
+    """This process was not started through the installed copy's start.py; the message names the repair."""
 
 
-def fingerprint() -> str | None:
+def installed_root(environ: Any = None) -> Path | None:
+    """The installed root of this login when an installed copy exists there, else None."""
+    from install import layout
+
     try:
-        return skill_version.fingerprint()
-    except (Exception, SystemExit):  # noqa: BLE001 - a file vanishing mid-checkout
+        root = layout.root(os.environ if environ is None else environ)
+    except layout.LayoutError:
         return None
+    return root if layout.installed(root) else None
 
 
-def ready(version: str) -> str | None:
-    """The files' fingerprint when the skill on disk is `version`, complete and recorded; else None."""
+def git_env() -> dict[str, str]:
+    """The environment handed to the mirror's git: start.py has admitted the proved git, whose own
+    environment child_process gives every git child; without an admitted git nothing is fetched."""
+    git = child_process.admitted().get("git")
+    if not git:
+        from install import recovery
+
+        raise NotStarted(f"git is not admitted. {recovery.repair('tools-not-admitted')}")
+    return {"PATH": os.path.dirname(git)}
+
+
+def fetch_mirror(root: Path) -> str | None:
+    """Fetch the mirror from the pinned origin (URL and refspec from config\\layout.json); the commit
+    at origin/main. Refused by install/mirror names why; the last fetched origin/main then stands."""
+    from install import layout, mirror
+
+    paths = layout.paths(root)
+    return mirror.fetch(root, paths.origin_url, paths.refspec, git_env())
+
+
+def read_offer(root: Path) -> Any:
+    """install/source.offer at the mirror's origin/main: an Offer, or None."""
+    from install import source
+
+    return source.offer(root, git_env())
+
+
+def previous_version(root: Path | None) -> str | None:
+    """The version of current.json's previous copy (for Go back to X), or None."""
+    if root is None:
+        return None
+    from install import switch
+
+    name = switch.previous_name(root)
+    return name.split("-", 1)[0] if isinstance(name, str) and name else None
+
+
+def entry_command(root: Path, entry: str, args: Sequence[str] = (), *, windowless: bool = False) -> list[str]:
+    """<root>\\python\\<v>\\python(w).exe -I -B <root>\\start.py <entry> <args>, the Python the current
+    version names; never sys.executable, never a file beside this one."""
+    from install import switch
+
+    name = switch.current_name(root, required=True)
+    python = switch.python_of(root, name) / ("pythonw.exe" if windowless else "python.exe")
+    return [str(python), "-I", "-B", str(root / switch.START), entry, *args]
+
+
+def _run(root: Path, entry: str, command: list[str]) -> tuple[bool, str]:
     try:
-        ledger = skill_version.recorded()
-    except (Exception, SystemExit):  # noqa: BLE001 - a ledger being written
-        return None
-    now = fingerprint()
-    if not isinstance(ledger, dict) or ledger.get("version") != version or not now or ledger.get("fingerprint") != now:
-        return None
-    return now
-
-
-def hint(message: str, store_mode: bool) -> str:
-    """message, with a note when this agent runs an older skill than the one on disk."""
-    newer = stale()
-    if newer is None:
-        return message
-    if FAILED == newer:
-        then = "that version does not start (see tray.log), so the agent stays on this one"
-    elif AUTO and store_mode and ready(newer):
-        then = "it restarts itself on the new version within a few minutes; try again then"
-    elif AUTO and store_mode:
-        then = ("its files do not match VERSION-LEDGER.json yet (a checkout in progress, or a change not "
-                "recorded), so it waits; it restarts itself once they do")
-    elif store_mode:
-        then = "restart the Vault Agent (the tray, or vault_agent.py serve)"
-    else:
-        then = "quit the Vault tray, start it again and unlock it"
-    return f"{message} (this Vault Agent runs credential skill {LOADED}, the skill on disk is {newer}: {then})"
-
-
-def _python(windowless: bool) -> str:
-    """python.exe for a child whose output is read, pythonw.exe for the tray; sys.executable otherwise."""
-    folder = Path(sys.executable).parent
-    name = ("pythonw.exe" if windowless else "python.exe") if os.name == "nt" else Path(sys.executable).name
-    return str(folder / name) if (folder / name).is_file() else sys.executable
-
-
-def self_check(args: list[str] | None = None) -> tuple[bool, str]:
-    """Whether the tray on disk starts: its --self-check in a child process, no credential involved."""
-    try:
-        done = child_process.run([_python(False), str(TRAY), "--self-check", *(args or [])], capture_output=True,
-                                 text=True, timeout=SELF_CHECK_SECONDS, cwd=os.getcwd())
-    except Exception as error:  # noqa: BLE001 - not started or timed out: the agent stays
-        return False, f"the self-check could not run: {type(error).__name__}"
+        done = child_process.run(command, capture_output=True, text=True, stdin=child_process.DEVNULL,
+                                 timeout=INSTALL_SECONDS, cwd=str(root))
+    except Exception as error:  # noqa: BLE001 - not started or timed out: nothing was switched by us
+        return False, f"start.py {entry} could not run: {type(error).__name__}"
     if done.returncode == 0:
         return True, ""
     last = (done.stderr or done.stdout or "").strip().splitlines()[-1:] or [f"exit code {done.returncode}"]
     return False, last[0][:300]
 
 
-def relaunch(args: list[str]) -> Any:
-    """Start the tray on the code on disk, detached, in this process's folder, with the same arguments."""
-    return child_process.popen_detached([_python(True), str(TRAY), *args], cwd=os.getcwd())
+def _run_entry(root: Path, entry: str, args: Sequence[str]) -> tuple[bool, str]:
+    return _run(root, entry, entry_command(root, entry, args))
+
+
+def install(root: Path, offer: Any) -> tuple[bool, str]:
+    """start.py install --commit <the offered commit>: it verifies, asks for the typed version, installs
+    and switches; (True, "") once the switch is made, else (False, why) and nothing changed."""
+    return _run_entry(root, "install", ["--commit", str(offer.commit)])
+
+
+def go_back_command(root: Path) -> list[str]:
+    """<previous's Python>\\python.exe -I -B <root>\\versions\\<previous>\\skill\\scripts\\install\\start.py
+    rollback: start.py rollback runs on the previous copy's own Python and its own start.py, never the
+    current copy's, which may be the reason for going back (review round 1 finding 2)."""
+    from install import recovery, switch
+
+    previous = switch.previous_name(root)
+    if not isinstance(previous, str) or not previous or not switch.VERSION_NAME.match(previous):
+        raise switch.SwitchError(f"current.json names no previous version. {recovery.repair('no-previous')}")
+    python = switch.python_of(root, previous) / "python.exe"
+    return [str(python), "-I", "-B", str(root / "versions" / previous / switch.VERSION_START), "rollback"]
+
+
+def state_row(root: Path) -> str:
+    """The recovery table's row for the root as it is now, for a hand-over that could not go back (review
+    round 3, T3): install/rollback.py root_row, from what start.verify refuses the current copy with (review
+    round 5, X4: an outside line or an unproven layout wins, as it does for start.py), else the go-back command
+    when previous is there, verifies and can be run, else that nothing is there to go back to and first.py repairs
+    the root."""
+    from install import rollback, start
+
+    try:
+        problems = start.verify(root)
+    except Exception as exc:  # noqa: BLE001 - a copy that cannot be verified does not verify
+        problems = [f"{root}: the copy cannot be verified ({type(exc).__name__}: {exc})"]
+    return rollback.root_row(root, start, problems)
+
+
+def not_starting_row(root: Path) -> str:
+    """The row for a copy that is current and wrote no state file after the hand-over went back to it (review
+    round 4, V3): when it verifies, no rebuild and no go-back repairs it, so the final row verifies-not-starting
+    (tray.log, a corrected version, start.py install); when it does not, the row for the state (state_row)."""
+    from install import recovery, start
+    from vault_agent_runtime import tray_log_path
+
+    try:
+        verifies = not start.verify(root)
+    except Exception:  # noqa: BLE001 - a copy that cannot be verified does not verify
+        verifies = False
+    if verifies:
+        return recovery.repair("verifies-not-starting", root=root, log=tray_log_path())
+    return state_row(root)
+
+
+def go_back(root: Path) -> tuple[bool, str]:
+    """start.py rollback (go_back_command): it asks for the typed version, verifies the previous copy and
+    switches back; (True, "") once the switch is made, else (False, why) and nothing changed."""
+    from install import switch
+
+    try:
+        command = go_back_command(root)
+    except switch.SwitchError as error:
+        return False, str(error)[:300]
+    return _run(root, "rollback", command)
+
+
+def launch_tray(root: Path, args: Sequence[str]) -> Any:
+    """Start `start.py tray` from the root, detached, in the root's folder; the process object."""
+    return child_process.popen_detached(entry_command(root, "tray", args, windowless=True), cwd=str(root))
+
+
+def state_stamp() -> tuple[int, int] | None:
+    """The agent state file's (modification time, size), or None when there is none. Its content (the
+    agent's token and key) is never read here."""
+    from vault_agent_runtime import state_path
+
+    try:
+        info = os.stat(state_path())
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+def _plain(text: str) -> str:
+    """text with the user part of any URL (https://user:password@host) taken out before it is logged."""
+    return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@", r"\1", text)
+
+
+def _end(process: Any) -> None:
+    try:
+        process.terminate()
+        process.wait(timeout=5)
+    except Exception:  # noqa: BLE001 - not ended politely: killed
+        try:
+            process.kill()
+        except Exception:  # noqa: BLE001 - already gone
+            pass
+
+
+def _rollback_locked(root: Path) -> str:
+    """Under install.lock: a journal the new tray never recovered (the switch's clean-up failed after
+    current.json was written, review round 2 finding 10) is completed first, or the go-back would refuse
+    it; a journal that recover reverts has undone the switch already, so the copy then current is the
+    answer and nothing is switched twice."""
+    from install import switch
+    from secret_store.repo import repo_lock
+
+    with repo_lock(root / INSTALL_LOCK, timeout=LOCK_SECONDS):
+        if switch.recover(root, lock_held=True) == "reverted":
+            return switch.current_name(root, required=True)
+        return switch.rollback(root)
+
+
+def hand_over(root: Path, args: Sequence[str], *, log: Callable[[str], None], notify: Callable[[str], None],
+              launch: Callable[[Path, Sequence[str]], Any] = launch_tray,
+              stamp: Callable[[], Any] = state_stamp,
+              rollback: Callable[[Path], str] = _rollback_locked,
+              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+              seconds: float = RETURN_SECONDS) -> bool:
+    """The old tray's restart on the copy current.json now names; its agent is already fenced and shut
+    down. True when the new agent's state file appeared (the old tray may end). False when the new tray
+    was ended and the previous copy is current and started again (or could not be: the message names the
+    recovery table's row for the state seen, review round 3 T3; the relaunch is watched the same way, and
+    a previous that does not start either gets its row, T4). Raises only when the new tray cannot be
+    started at all."""
+    from install import prune, recovery
+
+    def watch(process: Any, before: Any) -> str | None:
+        """None once the agent's state file changed; else why not (the process ended, or the time passed)."""
+        deadline = clock() + seconds
+        while clock() < deadline:
+            now = stamp()
+            if now is not None and now != before:
+                return None
+            code = process.poll()
+            if code is not None:
+                return f"the new tray ended with exit code {code}"
+            sleep(0.2)
+        return f"no Vault Agent state file appeared within {seconds:.0f} seconds"
+    before = stamp()
+    process = launch(root, args)
+    why = watch(process, before)
+    if why is None:
+        log("the new tray's agent wrote its state file; this tray ends")
+        return True
+    _end(process)
+    try:
+        name = rollback(root)
+    except Exception as error:  # noqa: BLE001 - the switch module names the step that failed
+        row = _row(root)
+        log(f"the new copy did not start ({why}) and going back failed: {error}. {row}")
+        notify(f"The new credential skill did not start ({why}), and going back failed: {error}. {row}")
+        return False
+    log(f"the new copy did not start ({why}); went back to {name}")
+    ran = prune.tray_version(root)
+    note = "" if ran in (None, name) else (f" {name} is not the version this tray ran ({ran}). "
+                                           f"{recovery.repair('previous-never-ran')}")
+    notify(f"The new credential skill did not start ({why}), so the Vault went back to {name.split('-', 1)[0]}.{note} "
+           "See tray.log.")
+    before = stamp()
+    process = launch(root, args)
+    why = watch(process, before)
+    if why is not None:  # round 4, V3: the copy now current verifies, so the row is the final one, never a go-back
+        row = _row(root, not_starting_row)
+        log(f"the previous copy {name} did not start either ({why}). {row}")
+        notify(f"The previous credential skill {name.split('-', 1)[0]} did not start either ({why}). {row}")
+    return False
+
+
+def _row(root: Path, choose: Callable[[Path], str] = state_row) -> str:
+    try:
+        return choose(root)
+    except Exception as error:  # noqa: BLE001 - the row is the last word; a failure to find it is said
+        return f"(the recovery table's row could not be read: {type(error).__name__})"
+
+
+def hint(message: str, store_mode: bool) -> str:
+    """message, with a note when a newer version is offered and not yet installed."""
+    newer = OFFERED
+    if newer is None or newer == LOADED:
+        return message
+    then = "choose Install update… in the Vault tray, then try again"
+    if not store_mode:
+        then += " (the restart asks for the unlock again)"
+    return f"{message} (this Vault Agent runs credential skill {LOADED}; {newer} is ready to install: {then})"
 
 
 def fence_if_idle(agent: Any) -> bool:
@@ -146,65 +342,70 @@ def fence_if_idle(agent: Any) -> bool:
 
 
 class UpdateWatcher:
+    """Fetches and offers; never installs, never restarts. The offer is the Offer of install/source
+    (version, commit, author, date, changed files) or None."""
+
     CHECK_SECONDS = 60.0
 
-    def __init__(self, *, restarts: Callable[[], bool], restart: Callable[[str], bool],
-                 notify: Callable[[str], None], log: Callable[[str], None], stop: threading.Event,
-                 check: Callable[[], tuple[bool, str]] = self_check,
-                 newer: Callable[[], str | None] = stale,
-                 complete: Callable[[str], str | None] = ready) -> None:
-        self._restarts, self._restart, self._notify, self._log = restarts, restart, notify, log
-        self._stop, self._check, self._newer, self._complete = stop, check, newer, complete
-        self._seen: str | None = None  # the newer version seen on the last look
-        self._said: str | None = None  # vault mode: the version already announced
-        self._waiting: str | None = None  # the version already logged as not matching its ledger
-        self._failed: tuple[str, str] | None = None  # (version, fingerprint) whose self-check failed
+    def __init__(self, *, root: Path, notify: Callable[[str], None], log: Callable[[str], None],
+                 stop: threading.Event, fetch: Callable[[], Any] | None = None,
+                 find: Callable[[], Any] | None = None, clock: Callable[[], float] = time.monotonic) -> None:
+        self.root = root
+        self._notify, self._log, self._stop, self._clock = notify, log, stop, clock
+        self._fetch = fetch or (lambda: fetch_mirror(root))
+        self._find = find or (lambda: read_offer(root))
+        self._wake = threading.Event()
+        self._next_fetch = clock()  # the first look fetches
+        self._failed: str | None = None  # the last fetch failure logged, said again only when it changes
+        self.offer: Any = None
+
+    def check_now(self) -> None:
+        """Check for updates: fetch and look at the next moment, not at the next period."""
+        self._next_fetch = self._clock()
+        self._wake.set()
 
     def tick(self) -> None:
-        global FAILED
-        newer = self._newer()
-        if newer is None or newer != self._seen:
-            self._seen = newer  # first sight of a version: acted on only if the next look agrees
-            return
+        global OFFERED
         if self._stop.is_set():
             return
-        files = self._complete(newer)
-        if files is None:  # still being written, or changed without its ledger: looked at again later
-            if self._waiting != newer:
-                self._waiting = newer
-                self._log(f"credential skill {newer} is on disk, but its files do not match VERSION-LEDGER.json; "
-                          "waiting for them to")
-            return
-        if not self._restarts():
-            if self._said != newer:
-                self._said = newer
-                self._notify(f"Credential skill {newer} is on disk; this Vault Agent runs {LOADED}. "
-                             "Quit the tray, start it again and unlock it to use the new version.")
-            return
-        if self._failed == (newer, files):
-            return  # tried and failed on these very files; a change to them is tried again
-        ok, why = self._check()
+        if self._clock() >= self._next_fetch:
+            self._next_fetch = self._clock() + FETCH_SECONDS
+            try:
+                self._fetch()
+                self._failed = None
+            except Exception as error:  # noqa: BLE001 - the last fetched origin/main stands
+                text = f"update fetch failed: {type(error).__name__}: {_plain(str(error))}"
+                if text != self._failed:
+                    self._failed = text
+                    self._log(text)
+        found = self._find()
         if self._stop.is_set():
-            return  # the tray was told to stop while the self-check ran: nothing more is said or done
-        if not ok:
-            self._failed, FAILED = (newer, files), newer
-            self._notify(f"Credential skill {newer} is on disk but does not start, so the Vault Agent "
-                         f"stays on {LOADED}: {why}")
             return
-        FAILED = None
-        if self._restart(newer):
-            self._log(f"restarted on credential skill {newer} (was {LOADED})")
+        before = self.offer
+        if found is None:
+            if before is not None:
+                self._log(f"the offer of credential skill {before.version} is withdrawn")
+            self.offer, OFFERED = None, None
+            return
+        self.offer, OFFERED = found, found.version
+        if before is None or before.commit != found.commit:
+            self._notify(f"Credential skill {found.version} is ready to install (this Vault Agent runs {LOADED}). "
+                         "Choose Install update… in the Vault tray menu.")
 
     def run(self) -> None:
-        while not self._stop.wait(self.CHECK_SECONDS):
+        while True:
+            deadline = self._clock() + self.CHECK_SECONDS
+            while not self._stop.is_set() and not self._wake.is_set() and self._clock() < deadline:
+                self._stop.wait(0.5)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
             try:
                 self.tick()
             except (Exception, SystemExit) as error:  # noqa: BLE001 - a look that fails is logged, never fatal
-                self._log(f"update check failed: {type(error).__name__}")
+                self._log(f"update check failed: {type(error).__name__}: {_plain(str(error))}")
 
     def start(self) -> Any:
-        global AUTO
-        AUTO = bool(self._restarts())
         thread = threading.Thread(target=self.run, name="vault-agent-update", daemon=True)
         thread.start()
         return thread
