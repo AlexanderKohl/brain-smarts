@@ -139,6 +139,18 @@ function Get-Tree($folder) {
     }
 }
 
+function Expand-Generic([int]$rights) {
+    # An entry copied from the drive (when a folder stops inheriting) may hold generic rights
+    # (GENERIC_READ, _WRITE, _EXECUTE, _ALL), which FileSystemRights cannot take back. Map each to
+    # the file rights it stands for, so the read part of the entry can be kept on its own.
+    $out = $rights -band 0x0FFFFFFF
+    if ($rights -band 0x80000000) { $out = $out -bor 0x120089 }  # GENERIC_READ: Read
+    if ($rights -band 0x40000000) { $out = $out -bor 0x120116 }  # GENERIC_WRITE: Write
+    if ($rights -band 0x20000000) { $out = $out -bor 0x1200A0 }  # GENERIC_EXECUTE: ExecuteFile, ReadAttributes
+    if ($rights -band 0x10000000) { $out = $out -bor 0x1F01FF }  # GENERIC_ALL: FullControl
+    return $out
+}
+
 function Repair-Item($item, $keep) {
     # Lists, and with -Apply removes, the write rights other accounts hold on one item.
     try { $acl = Read-Rights $item } catch { $script:unreadable++; return }
@@ -149,7 +161,7 @@ function Repair-Item($item, $keep) {
         "  write entry: {0}  {1}  {2}" -f $item.FullName, (Get-Name $rule.IdentityReference.Value), $rule.FileSystemRights
         if ($Apply) {
             [void]$acl.RemoveAccessRuleSpecific($rule)
-            $rest = ([int]$rule.FileSystemRights) -band (-bnot $WriteMask) -band (-bnot $Synchronize)
+            $rest = (Expand-Generic ([int]$rule.FileSystemRights)) -band (-bnot $WriteMask) -band (-bnot $Synchronize)
             if ($rest -ne 0) {
                 $reduced = New-Object System.Security.AccessControl.FileSystemAccessRule(
                     $rule.IdentityReference, [System.Security.AccessControl.FileSystemRights]($rest -bor $Synchronize),

@@ -82,7 +82,7 @@ def log_tray(message: str) -> None:
 # in the private state file, and, for this release only, on the fixed name 1.0.0 clients use, with the
 # same explicit descriptor. The release after LEGACY_PIPE_LAST_RELEASE drops the fixed name (design
 # credential-admin-stage-4.md, M-H). On macOS and Linux the socket in the private runtime folder stays.
-LEGACY_PIPE_LAST_RELEASE = "1.1.5"
+LEGACY_PIPE_LAST_RELEASE = "1.1.6"
 PIPE_RANDOM_HEX = 32
 
 
