@@ -642,6 +642,16 @@ class VaultTrayApp:
     def _do_go_back(self, _icon: Any = None, _item: Any = None) -> None:
         self._start_switch("rollback")
 
+    def _do_open_page(self, _icon: Any = None, _item: Any = None) -> None:
+        """The installed start.py page, which opens the browser at a new one-time address; never raises."""
+        try:
+            if self._root is not None: agent_update.launch_page(self._root)  # noqa: E701
+        except Exception as exc:  # noqa: BLE001 - shown, never raised into the menu loop
+            _show_error(f"The admin page could not start ({type(exc).__name__}).")
+
+    def _page_item(self) -> Any:  # shown only from an installed copy
+        return self.pystray.MenuItem("Open the admin page…", self._do_open_page, visible=lambda _i: self._root is not None)
+
     def _do_check(self, _icon: Any = None, _item: Any = None) -> None:
         if self._watcher is not None:
             self._watcher.check_now()
@@ -679,6 +689,7 @@ class VaultTrayApp:
                 enabled=lambda _item: self._unlocked(),
             ),
             self.pystray.MenuItem("Status…", self._do_status),
+            self._page_item(),
             self.pystray.Menu.SEPARATOR,
             *self._update_items(),
             self.pystray.Menu.SEPARATOR,

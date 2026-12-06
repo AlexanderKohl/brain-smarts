@@ -151,6 +151,13 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs["cwd"], str(self.root))
         self.assertNotIn(str(SKILL), " ".join(popen.call_args.args[0]))
 
+    def test_the_page_starts_detached_and_windowless_in_the_root(self):
+        with mock.patch.object(child_process, "popen_detached", return_value="process") as popen:
+            self.assertEqual(agent_update.launch_page(self.root), "process")
+        self.assertEqual(popen.call_args.args[0], [str(self.root / "python" / "3.13.7" / "pythonw.exe"), "-I", "-B",
+                                                   str(self.root / "start.py"), "page"])
+        self.assertEqual(popen.call_args.kwargs["cwd"], str(self.root))
+
     def test_install_and_go_back_run_start_py(self):
         done = SimpleNamespace(returncode=0, stdout="", stderr="")
         with mock.patch.object(child_process, "run", return_value=done) as run:
@@ -420,6 +427,24 @@ class TrayTest(unittest.TestCase):
         self.app._watcher = None
         with mock.patch.object(agent_update, "previous_version", return_value=None):
             self.assertFalse(install.visible(None) or back.visible(None) or check.visible(None))
+
+    def test_the_page_item_opens_the_installed_page_only(self):
+        self.app.pystray = SimpleNamespace(MenuItem=lambda text, action, **kw: SimpleNamespace(text=text, action=action, **kw))
+        item = self.app._page_item()
+        self.assertEqual(item.text, "Open the admin page…")
+        self.assertTrue(item.visible(None))
+        with mock.patch.object(agent_update, "launch_page") as launch:
+            item.action()
+        launch.assert_called_once_with(self.app._root)
+        with mock.patch.object(agent_update, "launch_page", side_effect=OSError("no python")), \
+                mock.patch.object(vault_tray, "_show_error") as shown:
+            item.action()
+        self.assertIn("could not start", shown.call_args.args[0])
+        self.app._root = None
+        self.assertFalse(item.visible(None))
+        with mock.patch.object(agent_update, "launch_page") as launch:
+            item.action()
+        launch.assert_not_called()
 
     def test_no_watcher_without_an_installed_copy(self):
         self.app._root, self.app._watcher = None, None

@@ -201,6 +201,12 @@ def launch_tray(root: Path, args: Sequence[str]) -> Any:
     return child_process.popen_detached(entry_command(root, "tray", args, windowless=True), cwd=str(root))
 
 
+def launch_page(root: Path) -> Any:
+    """Start `start.py page` from the root, detached and windowless, in the root's folder; the page opens itself
+    in the browser with a new one-time address. The process object."""
+    return child_process.popen_detached(entry_command(root, "page", windowless=True), cwd=str(root))
+
+
 def state_stamp() -> tuple[int, int] | None:
     """The agent state file's (modification time, size), or None when there is none. Its content (the
     agent's token and key) is never read here."""
