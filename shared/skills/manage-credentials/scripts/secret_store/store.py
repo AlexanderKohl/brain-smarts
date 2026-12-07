@@ -312,7 +312,9 @@ class SecretStore:
             if retry is False:
                 raise
         commit = checkpoint_commit(self.repo, saved)  # after a crash; pull re-verifies later commits
-        if commit is None:  # the checkpoint is ahead of the clone
+        # The caller holds the lock: a reset only moves the clone to the checkpoint on disk, never
+        # behind a checkpoint another instance saved after this one was read.
+        if commit is None or self._load_checkpoint() != saved:  # the checkpoint is ahead of the clone
             raise SecretStoreError("this computer's checkpoint is ahead of its local copy; refusing to use the copy")
         self.repo.reset_to(commit)
         return self._from_tree(saved, retry=False)
@@ -385,12 +387,12 @@ class SecretStore:
         self.not_created = False
         self._identity()
         self.repo = SecretRepo(self.clone, self._remote_url()).clone_or_open()
-        saved = self._load_checkpoint()
-        pinned = self._load_pin()
-        if pinned is None and fingerprint_to_pin:
-            pinned = "".join(fingerprint_to_pin.split()).lower()
         self.policy, self.checkpoint = None, None
-        with self.repo.lock():
+        with self.repo.lock():  # read under the lock: an open that waited for a writer uses its checkpoint
+            saved = self._load_checkpoint()
+            pinned = self._load_pin()
+            if pinned is None and fingerprint_to_pin:
+                pinned = "".join(fingerprint_to_pin.split()).lower()
             if self.repo.head() is not None:
                 self.policy, self.checkpoint = self._from_tree(saved), saved
             self._head, self._pinned = self.repo.head(), pinned
