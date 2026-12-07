@@ -198,9 +198,14 @@ def _duplicate(message: str) -> bool:
 
 
 def _same_store(store, other) -> bool:
+    """The same repository's store: its own folder, or another working copy of it (a Git worktree
+    or a second clone), which a pointer names by the same repository name. Without this a commit in
+    a worktree found every one of its task identifiers again in the pointer's checkout."""
     if other.kind != "repository" or store.checkout is None or other.checkout is None:
         return False
-    return other.checkout.resolve() == store.checkout.resolve()
+    if other.checkout.resolve() == store.checkout.resolve():
+        return True
+    return bool(store.repository) and str(store.repository).casefold() == str(other.repository).casefold()
 
 
 def _ids_elsewhere(root: Path, store) -> dict[str, str]:

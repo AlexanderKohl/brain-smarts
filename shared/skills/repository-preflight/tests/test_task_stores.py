@@ -167,6 +167,20 @@ class P25FailureTests(StoreTestCase):
         self.assertEqual(brain.project(REPO).errors, [])
         self.assertEqual(brain.project(str(brain.checkout)).errors, [])
 
+    def test_a_second_working_copy_of_the_repository_does_not_clash_with_its_checkout(self) -> None:
+        import shutil
+        import subprocess
+        brain = self.brain()
+        brain.write_repo("brain/tasks/open/TASK-bob-2026-0001.md",
+                         task("TASK-bob-2026-0001", refs=[f"{REPO}:brain"], author="bob"))
+        brain.state()
+        copy = brain.repos / f"{REPO}-wt"
+        shutil.copytree(brain.checkout / "brain", copy / "brain")
+        subprocess.run(["git", "init", "-q", str(copy)], check=True)
+        subprocess.run(["git", "-C", str(copy), "remote", "add", "origin", f"https://example.com/sam/{REPO}.git"],
+                       check=True)
+        self.assertEqual(brain.project(str(copy)).errors, [])
+
     def test_a_record_whose_first_reference_names_another_node_fails(self) -> None:
         brain = self.brain()
         brain.write("memory/projects/garden/tasks/open/TASK-sam-2026-0001.md",
