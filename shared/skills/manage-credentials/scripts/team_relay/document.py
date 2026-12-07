@@ -219,24 +219,36 @@ def retired_along(versions: list[dict]) -> dict:
     return gone
 
 
-def history(clone: Path) -> list[dict]:
-    """Every version of relay.json in the clone's history, newest first. A version git cannot show is
-    left out and one that does not parse raises, as before 1.2.0 (document.change relies on both)."""
-    return [doc for _commit, _time, doc in history_commits(clone, parse_errors=True) if doc is not None]
+class _Unreadable:
+    """The mark history_commits puts where a version cannot be read; never a parsed value."""
+
+    def __repr__(self) -> str:
+        return "UNREADABLE"
+
+
+UNREADABLE = _Unreadable()
+
+
+def history(clone: Path) -> list[Any]:
+    """Every version of relay.json in the clone's history, newest first, each as it parses (null too). A
+    version git cannot show is left out and one that does not parse raises, as before 1.2.0
+    (document.change relies on all three)."""
+    return [doc for _commit, _time, doc in history_commits(clone, parse_errors=True) if doc is not UNREADABLE]
 
 
 def history_commits(clone: Path, limit: int | None = None,
-                    parse_errors: bool = False) -> list[tuple[str, int | None, dict | None]]:
+                    parse_errors: bool = False) -> list[tuple[str, int | None, Any]]:
     """(commit, the time Git recorded for it in seconds, version) of every version of relay.json in the
-    clone's history, newest first; at most limit when given. A version git cannot show, or that does not
-    parse, is (commit, time, None) in its place, so a reader sees the hole (team_relay/history.py); with
-    parse_errors a version that does not parse raises instead, as history() needs."""
+    clone's history, newest first; at most limit when given. The version is the value it parses to, null
+    too; a version git cannot show, or that does not parse, is UNREADABLE in its place, so a reader sees
+    the hole (team_relay/history.py); with parse_errors a version that does not parse raises instead, as
+    history() needs."""
     log = _git(clone, "log", "--format=%H %ct", *((f"-n{int(limit)}",) if limit else ()), "--", FILE)
-    versions: list[tuple[str, int | None, dict | None]] = []
+    versions: list[tuple[str, int | None, Any]] = []
     for line in log.stdout.decode("ascii").splitlines():
         commit, _, when = line.partition(" ")
         shown = _git(clone, "show", f"{commit}:{FILE}", check=False)
-        doc = None
+        doc: Any = UNREADABLE
         if shown.returncode == 0:
             try:
                 doc = canonical.loads(shown.stdout)

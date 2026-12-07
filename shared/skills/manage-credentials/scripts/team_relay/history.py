@@ -146,7 +146,7 @@ def read_chain(clone: Path, cache: _ChainCache = CHAIN) -> dict:
 
 def _chain(clone: Path) -> dict:
     """links: (commit, time, version) along the hash chain from the newest version, newest first; a version
-    git cannot show or parse is skipped while the next one read still has the hash expected (off the
+    git cannot show, parse or hash (one that is not an object, or nests too deep) is skipped while the next one read still has the hash expected (off the
     chain), else the chain ends there ("unreadable"); a version that does not have the expected hash ends
     it too ("unverified" when nothing was skipped). retired: for each link, what the chain through its
     parent retired (document.retired_along's fold), or None when that cannot be told: a schema-2 link
@@ -164,13 +164,19 @@ def _chain(clone: Path) -> dict:
     links: list = out["links"]
     expected, hole = None, False
     for commit, when, doc in versions:
+        found = None
+        if isinstance(doc, dict) and links:
+            try:
+                found = object_hash(doc)
+            except Exception:  # noqa: BLE001 - it parses but does not hash (too deep): unreadable here
+                doc = None
         if not isinstance(doc, dict):
             if not links:
                 out["end"] = "unreadable"
                 break
             hole = True
             continue
-        if links and object_hash(doc) != expected:
+        if links and found != expected:
             out["end"] = "unreadable" if hole else "unverified"
             break
         links.append((commit, when, doc))

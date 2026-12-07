@@ -216,6 +216,34 @@ class Clones(unittest.TestCase):
                           verify=lambda doc, policy: None, names=lambda t, d: {}, cache=activity._Cache())
             self.assertEqual(shows, [False, False])  # the same relay HEAD: the chain is not read again
 
+    def test_a_relay_version_too_deep_to_hash_keeps_the_team_rows(self):
+        """Review round 2 of 1.2.0, finding 1: a relay.json version that parses but that object_hash
+        refuses, on the chain below the current one, cuts the relay history; load still builds."""
+        from secret_store.policy import object_hash
+        from team_relay import history as relay_history
+        from test_team_relay_history import deep
+        team = self.team
+
+        class Store:
+            config = {"enabled": True, "person": "alice"}
+            clone = self.team_clone
+            checkpoint_path = pin_path = None
+
+            def open(self):
+                return team
+        current = dict(self.relay_doc, epoch=3, previous=object_hash(self.relay_doc))  # its parent is unreadable
+        clone = new_clone(Path(self._tmp.name), "deep")
+        commit(clone, {"relay.json": document.history(self.relay_clone)[-1]}, "relay", hf.TIMES[1])
+        deep(clone, hf.TIMES[3])
+        commit(clone, {"relay.json": current}, "relay", hf.TIMES[4] + 1)
+        relay_history.CHAIN.key = None
+        self.addCleanup(setattr, relay_history.CHAIN, "key", None)
+        found = activity.load(Store(), clone, REACHABLE, read=document.read, verify=lambda doc, policy: None,
+                              names=lambda t, d: {}, cache=activity._Cache())
+        self.assertEqual([(r["repository"], r["epoch"], r["verified"]) for r in found["rows"]],
+                         [("relay", 3, False), ("team", 3, True), ("team", 2, True), ("team", 1, True)])
+        self.assertIn("history-unreadable", found["cut"])
+
     def test_an_ancestry_check_git_cannot_answer_is_unknown_on_the_page(self):
         """Review round 1 of 1.2.0, finding 4: homes.team.on_github is null, not false."""
         git(self.team_clone, "update-ref", "refs/remotes/origin/main", self.team_commits[1])

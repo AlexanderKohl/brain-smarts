@@ -147,6 +147,17 @@ def garbage(clone: Path, when: int) -> str:
     return git(clone, "rev-parse", "HEAD")
 
 
+def deep(clone: Path, when: int, depth: int = 70) -> str:
+    """A commit whose relay.json parses (an object nested depth levels) but that canonical.dumps, and so
+    object_hash, refuses: it nests more than 64 levels."""
+    text = '{"a":' * depth + "1" + "}" * depth
+    (clone / "relay.json").write_bytes(text.encode("ascii"))
+    git(clone, "add", "--", "relay.json")
+    stamp = f"{when} +1000"
+    git(clone, "commit", "--quiet", "-m", "deep", env={"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp})
+    return git(clone, "rev-parse", "HEAD")
+
+
 class Chain(unittest.TestCase):
     """Schema 2 on a schema-2 policy (epoch 1 is schema 1, as document.first makes it), and schema-1
     chains with holes; each test commits the versions it needs."""
@@ -291,6 +302,43 @@ class Chain(unittest.TestCase):
         broken, _commits = self.commit_all("parsed", skip={1})
         with self.assertRaises(SecretStoreError):
             document.history(broken)
+
+    def test_an_older_version_too_deep_to_hash_keeps_the_newer_verified_rows(self):
+        """Review round 2 of 1.2.0, finding 1: a version canonical.loads accepts but object_hash refuses
+        is an unreadable version on the walk, never an exception out of read_chain."""
+        self.plain(5)
+        clone = new_clone(self.root, "deep")
+        for i, doc in enumerate(self.docs):
+            if i == 1:
+                deep(clone, 1_755_501_000 + 60 * i)
+            else:
+                commit(clone, {"relay.json": doc}, "relay", 1_755_501_000 + 60 * i)
+        with self.assertRaises(SecretStoreError):
+            object_hash(document.history_commits(clone)[3][2])  # it parses, and does not hash
+        self.assertEqual(self.rows(clone), ([(5, True), (4, True), (3, False)], "history-unreadable"))
+
+    def test_a_null_version_is_kept_by_history_as_before(self):
+        """Review round 2 of 1.2.0, finding 2: history() keeps a relay.json that parses to null, so
+        retired_along (document.change) accepts and refuses as at 2893e25. Off the chain between two
+        chained schema-2 versions it refuses; as the parent a version names it ends the walk."""
+        self.add({"mail": record("c-1")})
+        self.add({"mail": record("c-1")})
+        clone = new_clone(self.root, "between")
+        for i, doc in enumerate(self.docs):
+            if i == 2:
+                commit(clone, {"relay.json": None}, "null", 1_755_501_000 + 60 * i - 10)
+            commit(clone, {"relay.json": doc}, "relay", 1_755_501_000 + 60 * i)
+        self.assertEqual(document.history(clone), [self.docs[2], None, self.docs[1], self.docs[0]])
+        with self.assertRaisesRegex(SecretStoreError, "does not chain"):
+            document.retired_along(document.history(clone))
+
+        parent = new_clone(self.root, "parent")
+        named = dict(self.docs[2], previous=object_hash(None))  # names the null version as its parent
+        commit(parent, {"relay.json": self.docs[0]}, "relay", 1_755_501_000)
+        commit(parent, {"relay.json": None}, "null", 1_755_501_060)
+        commit(parent, {"relay.json": named}, "relay", 1_755_501_120)
+        self.assertEqual(document.history(parent), [named, None, self.docs[0]])
+        self.assertEqual(document.retired_along(document.history(parent)), {})
 
 
 if __name__ == "__main__":
