@@ -85,8 +85,10 @@ window.AdminPageScreens = function (core) {
     const acts = [];
     const notOffered = [];
     if (c.home === "personal") {
-      acts.push(action("put", {entry: c.name}, "Change values"), action("delete", {entry: c.name}, "Delete", {danger: true, note: "The command asks you to type the name to confirm."}),
-        action("share", {entry: c.name}, "Share with a member"));
+      // No copy-share action here (owner, 7 December 2026): a share copies the entry into another person's
+      // personal vault. To share, move it to the team vault or the relay (Move screen), then share it there.
+      // The command-line share stays for a brain that wants it.
+      acts.push(action("put", {entry: c.name}, "Change values"), action("delete", {entry: c.name}, "Delete", {danger: true, note: "The command asks you to type the name to confirm."}));
       if (c.kind !== "static") acts.push(action("delete-field", {entry: c.name}, "Delete one sign-in", {danger: true}), action("replace-signin", {entry: c.name}, "End an uncertain sign-in"),
         action("handover-release", {entry: c.name}, "Release to another computer"));
     } else if (c.home === "team") {

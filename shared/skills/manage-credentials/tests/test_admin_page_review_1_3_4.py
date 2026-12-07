@@ -83,3 +83,9 @@ class CommandLine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoCopyShareOnThePage(unittest.TestCase):
+    def test_a_personal_entry_offers_no_share_with_a_member(self):
+        screens = (Path(__file__).resolve().parents[1] / "scripts" / "admin_page" / "static" / "screens.js").read_text("utf-8")
+        self.assertNotIn('"Share with a member"', screens)
