@@ -191,7 +191,7 @@ def codex_hooks(root: Path) -> list[tuple[str, str | None, str, str]]:
         if event.get("claude_code") not in ("PreCompact", "SessionStart"):
             continue
         script, _sep, args = event["command"].partition(" ")
-        command = f'python "{posix(root / script)}" {args}'.rstrip()
+        command = brain_hooks.host_command(root / script, args)
         wanted.append((event["claude_code"], event.get("matcher"), command, args.split()[0]))
     return wanted
 
