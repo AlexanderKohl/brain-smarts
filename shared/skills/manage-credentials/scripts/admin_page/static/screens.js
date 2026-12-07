@@ -22,7 +22,7 @@ window.AdminPageScreens = function (core) {
 
   function credentialTable(list) {
     return h("table", {},
-      h("tr", {}, ["Name", "Kind", "Home", "Fields held", "Who may use it", "Refresher", "Health", "Last refresh"].map((t) => h("th", {}, t))),
+      h("tr", {}, ["Name", "Type", "Home", "Fields held", "Who may use it", "Refresher", "Health", "Last refresh"].map((t) => h("th", {}, t))),
       list.map((c) => h("tr", {class: "row", onclick: () => { S.detail = {name: c.name, home: c.home, group: c.group}; show("detail"); }},
         h("td", {}, h("strong", {}, c.name)), h("td", {}, KINDS[c.kind]),
         h("td", {}, HOMES[c.home] + (c.group ? " / " + c.group : "")),
@@ -45,7 +45,7 @@ window.AdminPageScreens = function (core) {
     fill($("screen-credentials"),
       h("h1", {}, "Credentials"),
       h("p", {class: "muted"}, "One list across the three homes. Click a row for its detail. Field names only; values are never shown."),
-      h("div", {class: "filters"}, select("home", HOMES, "Every home"), select("kind", KINDS, "Every kind"), select("health", health, "Any health"), search),
+      h("div", {class: "filters"}, select("home", HOMES, "Every home"), select("kind", KINDS, "Every type"), select("health", health, "Any health"), search),
       creds.length ? credentialTable(creds) : h("p", {class: "muted"}, "No credential matches."),
       h("p", {class: "muted small"}, S.explain.last_refresh));
     const again = $("screen-credentials").querySelector("input[type=text]");
@@ -139,7 +139,10 @@ window.AdminPageScreens = function (core) {
       const to = select(others.map((p) => ({value: p, label: p})), "Choose the new owner");
       controls.push(h("div", {}, to, h("button", {class: "act", type: "button", onclick: () => to.value && confirmBox("Transfer " + c.name, [h("p", {}, to.value + " becomes the owner and " + (a.owner || "the owner") + " a co-manager." + (admin ? "" : " The new owner accepts the transfer before an administrator approves it."))], "Transfer", () => act("transfer", {...base, to: to.value}))}, "Transfer ownership")));
       if (!admin && c.home === "team") controls.push(actButton("delete-request", "Ask for deletion", {cid: a.cid}, {danger: true, confirm: {lines: [h("p", {}, "An administrator sees every object and index that would be retired, and approves or declines.")], typed: c.name}}));
-      if (!admin && c.home === "relay" && c.kind === "per-person-signin") controls.push(h("button", {class: "act", type: "button", onclick: () => askBox("Bind a person's own account", "PERSON ACCOUNT, for example carol carol@example.com", "Ask", (text) => { const [p, acc] = text.split(/\s+/); return act("account", {cid: a.cid, credential: c.name, person: p, account: acc}); })}, "Ask to bind an account"));
+      if (!admin && c.home === "relay" && c.kind === "per-person-signin") {
+        const bindWho = h("select", {"aria-label": "Person"}, people().map((p) => h("option", {value: p}, p)));
+        controls.push(h("div", {}, bindWho, h("button", {class: "act", type: "button", onclick: () => bindWho.value && askBox("Bind " + bindWho.value + "'s own account", "Account address, for example carol@example.com", "Ask", (text) => act("account", {cid: a.cid, credential: c.name, person: bindWho.value, account: text}))}, "Ask to bind an account")));
+      }
     }
     if (admin) {
       const sus = select(people().filter((p) => !a.suspended.includes(p)).map((p) => ({value: p, label: p})), "Choose a person");
@@ -181,14 +184,14 @@ window.AdminPageScreens = function (core) {
     const w = S.wizard || (S.wizard = {step: 1, kind: null, home: null, private: false, group: "", name: "", fields: "", record: "", groups: [], people: [], templates: []});
     if (schema2()) w.group = "team";  // under schema 2 the label only selects the team store
     const section = $("screen-add");
-    const steps = h("div", {class: "steps"}, ["1 Kind", "2 Home", "3 Name and fields", "4 Who may use it"].map((t, i) => h("span", {class: w.step === i + 1 ? "on" : ""}, t)));
+    const steps = h("div", {class: "steps"}, ["1 Type", "2 Home", "3 Name and fields", "4 Who may use it"].map((t, i) => h("span", {class: w.step === i + 1 ? "on" : ""}, t)));
     const nav = (back, next, nextLabel) => h("div", {class: "actions"},
       back ? h("button", {class: "act", type: "button", onclick: () => { w.step -= 1; renderAdd(); }}, "Back") : null,
       next ? h("button", {class: "act primary", type: "button", onclick: next}, nextLabel || "Next") : null,
       h("button", {class: "act", type: "button", onclick: () => { S.wizard = null; renderAdd(); }}, "Start again"));
     const body = [];
     if (w.step === 1) {
-      body.push(h("p", {}, "What kind of credential is it?"),
+      body.push(h("p", {}, "What type of credential is it?"),
         h("div", {class: "cards"}, S.explain.kinds.map((k) => kindCard(k, {class: " pick" + (w.kind === k.id ? " chosen" : ""), onclick: () => { w.kind = k.id; w.home = null; w.step = 2; renderAdd(); }}))));
     } else if (w.step === 2) {
       const kind = S.explain.kinds.find((k) => k.id === w.kind);
@@ -302,7 +305,7 @@ window.AdminPageScreens = function (core) {
     const st = inv().stage3 || {};
     const can = isAdmin() && relayUsable() && !st.gate && schema2();
     const why = !isAdmin() ? "Only an administrator adds to the relay." : !relayUsable() ? "The relay is not reachable now."
-      : st.gate ? S.explain.codes[st.gate] || st.gate : !schema2() ? "A private credential needs the team on templates (Migration screen)." : null;
+      : st.gate ? S.explain.codes[st.gate] || st.gate : !schema2() ? "A private credential needs the team on templates (the command migrate-templates moves it)." : null;
     const vault = kind.homes.includes("personal");
     return [h("h3", {}, "Only for you?"), h("div", {class: "cards"},
       homeCard({icon: "1", title: "Personal vault (the default)", line: S.explain.stage3.private_vault}, {class: vault ? " pick" + (w.home === "personal" ? " chosen" : "") : " greyed",
@@ -364,8 +367,7 @@ window.AdminPageScreens = function (core) {
       action("relay-admit-waiting", {waiting: r.login + "/" + r.computer}, "Add the computer's relay key"));
     fill($("screen-people"),
       h("h1", {}, "People"),
-      h("div", {class: "actions"}, action("invite", {}, "Invite a person", {note: "The invitation's message and fingerprint appear in the job; they must reach the person unchanged. The job then waits for their computer; words appear in a window here."}),
-        schema2() ? null : action("team-groups-create", {}, "Create groups")),
+      h("div", {class: "actions"}, action("invite", {}, "Invite a person", {note: "The invitation's message and fingerprint appear in the job; they must reach the person unchanged. The job then waits for their computer; words appear in a window here."})),
       h("h2", {}, "Computers waiting"),
       h("p", {class: "muted small"}, "Re-read every 30 seconds while this screen is open; a computer that runs setup_store.py --join appears within a minute."),
       waiting.length ? h("table", {}, h("tr", {}, ["Login", "Computer", "Home", "Request", "Expires", ""].map((t) => h("th", {}, t))),
@@ -380,52 +382,11 @@ window.AdminPageScreens = function (core) {
           h("td", {}, p.computers.map((c) => h("div", {}, c.name + " ", pill(c.state === "relay-key" ? "approved, relay key" : c.state),
             action("team-remove-computer", {login: p.login, computer: c.name}, "Remove", {danger: true})))),
           h("td", {}, p.signins.map((s) => pill(s))),
-          h("td", {}, p.invited ? null : [schema2() ? actButton("suspend", "Suspend on every credential", {home: "team", person: p.login}, {danger: true, confirm: {lines: [h("p", {}, "Suspension outranks every source and management. Only an administrator clears it, credential by credential.")]}}) : action("team-groups-set", {login: p.login}, "Set groups"), action("team-remove", {login: p.login}, "Remove", {danger: true}),
+          h("td", {}, p.invited ? null : [schema2() ? actButton("suspend", "Suspend on every credential", {home: "team", person: p.login}, {danger: true, confirm: {lines: [h("p", {}, "Suspension outranks every source and management. Only an administrator clears it, credential by credential.")]}}) : null, action("team-remove", {login: p.login}, "Remove", {danger: true}),
             action("relay-disable-person", {person: p.login}, "Switch off at the relay"), action("relay-enable-person", {person: p.login}, "Switch on at the relay"),
             action("relay-account", {person: p.login}, "Set an account")]))))
         : h("p", {class: "muted"}, isAdmin() ? "Nobody listed." : "The people of the team are shown to administrators."),
       later(S.explain.later.roles, "See also: "));
-  }
-
-  // ------------------------------------------------------------ Groups
-
-  async function tick(actionBody) {
-    setStatus("Changing...");
-    const answer = await api("POST", "/api/assign", actionBody);
-    await load();
-    if (answer.status !== 200) setStatus("Refused: " + codeText(answer.data.code || "unregistered"), "bad");
-    else setStatus(answer.data.result === "refused" ? "Refused: " + codeText(answer.data.code || "refused") : answer.data.result === "changed" ? "Changed." : "Nothing needed to change.",
-      answer.data.result === "refused" ? "bad" : "good");
-  }
-
-  function renderGroups() {
-    const data = inv();
-    if (schema2()) {
-      fill($("screen-groups"), h("h1", {}, "Groups"), h("p", {class: "muted"}, "Groups are replaced by templates and direct sharing."),
-        h("button", {class: "act", type: "button", onclick: () => show("templates")}, "Open Templates"));
-      return;
-    }
-    const groups = data.groups || [];
-    const relayCreds = (data.credentials || []).filter((c) => c.home === "relay");
-    const canTick = isAdmin() && relayUsable() && !(S.job && ACTIVE.includes(S.job.state));
-    const matrix = (rows, label, has, body) => h("table", {}, h("tr", {}, h("th", {}, label), groups.map((g) => h("th", {}, g.name))),
-      rows.map((row) => h("tr", {}, h("td", {}, row), groups.map((g) => h("td", {}, h("input", {type: "checkbox", class: "tick", checked: has(row, g), disabled: !canTick,
-        onchange: (event) => tick(body(row, g, event.target.checked))}))))));
-    fill($("screen-groups"),
-      h("h1", {}, "Groups"),
-      h("div", {class: "actions"}, action("team-groups-create", {}, "Create groups")),
-      groups.length ? h("table", {}, h("tr", {}, ["Group", "Members", "Team entries", "Relay credentials"].map((t) => h("th", {}, t))),
-        groups.map((g) => h("tr", {}, h("td", {}, h("strong", {}, g.name)), h("td", {}, g.members.map((m) => pill(m))), h("td", {}, g.entries.map((e) => pill(e))), h("td", {}, g.relay_credentials.map((r) => pill(r))))))
-        : h("p", {class: "muted"}, "No groups this computer can read."),
-      h("h2", {}, "Relay credentials by group"),
-      h("p", {class: "muted small"}, "Each tick is one signed relay.json version, checked at the relay before it is pushed, exactly as relay-page did. The result is changed, unchanged or refused."),
-      relayCreds.length && groups.length ? matrix(relayCreds.map((c) => c.name), "Credential", (name, g) => g.relay_credentials.includes(name),
-        (name, g, on) => ({kind: "credential-group", credential: name, group: g.name, on})) : h("p", {class: "muted"}, "No relay credentials."),
-      h("h2", {}, "People by group"),
-      (data.people || []).filter((p) => !p.invited).length && groups.length ? matrix((data.people || []).filter((p) => !p.invited).map((p) => p.login), "Person",
-        (login, g) => g.members.includes(login), (login, g, on) => ({kind: "person-group", login, group: g.name, on})) : h("p", {class: "muted"}, "No people."),
-      canTick ? null : h("p", {class: "muted small"}, "Ticks need an administrator's computer, a reachable relay and no running job."),
-      later(S.explain.later.groups));
   }
 
   // ------------------------------------------------------------ Templates (Stage 2)
@@ -433,7 +394,7 @@ window.AdminPageScreens = function (core) {
   function renderTemplates() {
     const section = $("screen-templates");
     if (!schema2()) {
-      fill(section, h("h1", {}, "Templates"), h("p", {class: "muted"}, "The team still shares through groups. Templates come with the migration (Migration screen)."));
+      fill(section, h("h1", {}, "Templates"), h("p", {class: "muted"}, "The team still shares through groups. Templates come with the migration: an administrator runs migrate-templates on the command line."));
       return;
     }
     const all = inv().templates || [];
@@ -512,61 +473,6 @@ window.AdminPageScreens = function (core) {
       h("div", {class: "actions"}, actButton("request-cleanup", "Remove applied requests", {})));
   }
 
-  // ------------------------------------------------------------ Migration from groups (Stage 2, M3 and M4)
-
-  function renderMigration() {
-    const section = $("screen-migration");
-    const m = inv().migration;
-    if (!m) { fill(section, h("h1", {}, "Migration"), h("p", {class: "muted"}, "Administrators see the migration.")); return; }
-    const body = [h("h1", {}, "Migration from groups to templates"),
-      h("p", {}, "State: ", pill(m.state, m.state === "migration-incomplete" ? "ended" : m.state === "served" ? "serving" : ""),
-        m.policy_epoch ? " policy epoch " + m.policy_epoch : "", m.relay_epoch ? ", relay epoch " + m.relay_epoch : ""),
-      h("p", {class: "note"}, S.explain.stage2.no_undo)];
-    if (m.state === "migration-incomplete") {
-      body.push(h("p", {class: "bad"}, codeText("migration-incomplete")),
-        h("div", {class: "actions"}, actButton("migration-finish", "Finish", {}, {primary: true})));
-    } else if (m.state === "groups") {
-      // A date and time picker; the announcement gets it in words with the zone, for example
-      // "Saturday 13 December, 10:00 AEST". The value only fills the text: nothing is scheduled.
-      const when = h("input", {type: "datetime-local", value: S.announceAt || ""});
-      when.addEventListener("input", () => {
-        S.announceAt = when.value;
-        const at = when.value ? new Date(when.value) : null;
-        S.announce = at && !isNaN(at) ? at.toLocaleString("en-AU", {weekday: "long", day: "numeric", month: "long",
-          hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short"}) : "";
-      });
-      const text = () => S.explain.stage2.announcement.replace("{when}", S.announce || "...").replace("{skill}", m.required.skill);
-      body.push(h("h2", {}, "1 Announce"), h("label", {}, "When"), when,
-        h("div", {class: "cmd"}, h("code", {text: text()}), h("button", {class: "act", type: "button", onclick: () => renderMigration()}, "Update"), copyButton(text())),
-        h("p", {class: "small muted"}, "Required: credential skill " + m.required.skill + ", relay " + m.required.relay + "."));
-      body.push(h("h2", {}, "2 Version gate"), h("div", {class: "actions"}, h("button", {class: "act", type: "button", disabled: !canAct("migration-gate"), onclick: async () => {
-        const r = await act("migration-gate", {});
-        S.gate = r ? r.problems : null; renderMigration(); }}, "Check")));
-      if (S.gate) body.push(S.gate.length ? h("ul", {class: "bad"}, S.gate.map((c) => h("li", {}, codeText(c)))) : h("p", {class: "good"}, "The gate passes."));
-      body.push(h("h2", {}, "3 Compare"), h("div", {class: "actions"}, h("button", {class: "act", type: "button", disabled: !(S.gate && !S.gate.length), onclick: async () => {
-        const r = await act("migration-compare", {});
-        S.comparison = r ? r.comparison : null; S.accepted = {}; renderMigration(); }}, "Compare")));
-      const cmp = S.comparison;
-      if (cmp) {
-        body.push(h("p", {}, "Against policy epoch " + cmp.policy_epoch + (cmp.relay_epoch ? " and relay epoch " + cmp.relay_epoch : "") + ". Templates it makes: " +
-          (cmp.templates.map((x) => x.name + " (" + (x.people.join(", ") || "nobody") + ")").join(", ") || "none") + "."));
-        body.push(cmp.differences.length ? h("table", {}, h("tr", {}, ["Accept", "Credential", "What", "Who", "Before", "After"].map((x) => h("th", {}, x))),
-          cmp.differences.map((d, i) => h("tr", {class: d.lost ? "lost" : ""},
-            h("td", {}, h("input", {type: "checkbox", checked: !!S.accepted[i], onchange: (event) => { S.accepted[i] = event.target.checked; renderMigration(); }})),
-            h("td", {}, d.credential), h("td", {}, d.what), h("td", {}, d.who),
-            h("td", {class: d.lost ? "bad" : ""}, String(d.before)), h("td", {class: d.lost ? "bad" : ""}, String(d.after)))))
-          : h("p", {class: "good"}, "No difference: everyone reads and calls exactly what they do today."));
-      }
-      const all = cmp && cmp.differences.every((d, i) => S.accepted[i]);
-      body.push(h("h2", {}, "4 Publish"), h("p", {class: "muted small"}, "The policy first, then the relay document naming it, each only on the head compared."),
-        h("div", {class: "actions"}, actButton("migration-publish", "Publish", cmp ? {policy_hash: cmp.policy_hash, accepted: cmp.differences.length} : {}, {primary: true, disabled: !all,
-          confirm: {lines: [h("p", {class: "note"}, S.explain.stage2.no_undo)], typed: "migrate"}})));
-    } else {
-      body.push(h("p", {}, m.state === "served" ? "Finished: the relay serves the migrated pair." : m.state === "published" ? "Published; the relay serves it from its next pull." : "The state could not be read; the terminal shows why."));
-    }
-    fill(section, body);
-  }
-
   // ------------------------------------------------------------ My computer
 
   // Stage 4 (design credential-admin-stage-4.md, decision 3a): the installed copy's offer and Install update, a
@@ -633,6 +539,6 @@ window.AdminPageScreens = function (core) {
 
   return {
     credentialTable, renderAdd, renderComputer, renderCredentials, renderDetail,
-    renderGroups, renderMigration, renderPeople, renderRequests, renderTemplates
+    renderPeople, renderRequests, renderTemplates
   };
 };

@@ -191,12 +191,6 @@
     $("who").textContent = (id.person ? id.person + (id.computer ? " on " + id.computer : "") : "no identity") +
       (id.mode === "member" ? " (member mode)" : id.administrator ? " (administrator)" : "");
     setStatus("Read at " + new Date().toLocaleTimeString() + publication());
-    // Once the migration is served, and under templates, Migration and Groups have nothing left to do.
-    const m = inv().migration;
-    for (const [screen, gone] of [["migration", !!(m && m.state === "served")], ["groups", schema2()]]) {
-      const item = document.querySelector('#nav button[data-screen="' + screen + '"]');
-      if (item) item.hidden = gone && S.screen !== screen;
-    }
     const running = (S.data.jobs || []).find((job) => ACTIVE.includes(job.state));
     if (running && !S.job) { S.job = running; renderJob(); pollJob(); }
     render();
@@ -222,8 +216,8 @@
   function render() {
     if (!S.data || !S.explain) return;
     const screens = {overview: renderOverview, credentials: () => { renderAdd(); renderCredentials(); }, detail: renderDetail, add: renderAdd,
-                     people: renderPeople, groups: renderGroups, computer: renderComputer, activity: renderActivity,
-                     help: renderHelp, templates: renderTemplates, requests: renderRequests, migration: renderMigration,
+                     people: renderPeople, computer: renderComputer, activity: renderActivity,
+                     help: renderHelp, templates: renderTemplates, requests: renderRequests,
                      moves: renderMoves};
     screens[S.screen]();
   }
@@ -417,6 +411,38 @@
     return {node, read: () => (fresh.checked ? [...picked(), FORM_LINE.NEW_TEMPLATE] : picked()), newName: () => name.value.trim()};
   }
 
+  // Every field naming something that exists is a choice from the inventory (owner, 7 December 2026). Free text
+  // stays for a new name (FREE_NAMES), field names whose values the window asks for, an account address, a date,
+  // a typed confirmation, a template's label and a pasted record: fieldChoices gives null for those.
+  const FREE_NAMES = {put: ["entry"], "put-group-new": ["entry"], invite: ["login"], "share-accept": ["as"]};
+  function fieldChoices(id, field, prefill) {
+    if (!["name", "id", "target", "share-path"].includes(field.rule)) return null;
+    if ((FREE_NAMES[id] || []).includes(field.name) || ["secret", "empty_json"].includes(field.name)) return null;
+    const data = inv();
+    const home = form(id).home;
+    const opt = (values) => [...new Set(values.filter(Boolean))].sort().map((v) => ({value: v, label: v}));
+    const creds = data.credentials || [];
+    const people = data.people || [];
+    const waiting = data.waiting || [];
+    const targets = people.flatMap((p) => (p.computers || []).map((c) => p.login + "/" + c.name));
+    switch (field.name) {
+      case "entry": return opt(creds.filter((c) => c.home === home && (!prefill.group || !c.group || c.group === prefill.group)).map((c) => c.name));
+      case "field": return opt(creds.filter((c) => c.home === home && (!prefill.entry || c.name === prefill.entry)).flatMap((c) => c.fields || []));
+      case "credential": return opt(creds.filter((c) => c.home === "relay").map((c) => c.name));
+      case "person": case "with": return opt(people.filter((p) => !p.invited).map((p) => p.login));
+      case "login": return opt([...people.map((p) => p.login), ...(id === "team-admit" ? waiting.map((r) => r.login) : [])]);
+      case "computer": return opt(people.filter((p) => !prefill.login || p.login === prefill.login).flatMap((p) => (p.computers || []).map((c) => c.name)));
+      case "request": return waiting.filter((r) => r.home === home).map((r) => ({value: r.request, label: r.login + " on " + r.computer + " (" + r.request + ")"}));
+      case "apply": case "discard": return ((data.computer || {}).unfinished || data.unfinished || []).filter((w) => !w.home || w.home === home)
+        .map((w) => ({value: w.id, label: w.id + (w.entry ? " (" + w.entry + ")" : "")}));
+      case "to": case "all_from": return opt(targets);
+      case "waiting": return opt(waiting.map((r) => r.login + "/" + r.computer));
+      case "group": return schema2() ? opt(["team"]) : opt([...(data.groups || []).map((g) => g.name), ...(identity().groups || [])]);
+      case "file": return (data.shares || []).filter((s) => s.path).map((s) => ({value: s.path, label: (s.entry || s.path) + (s.from ? " from " + s.from : "")}));
+      default: return null;
+    }
+  }
+
   function openForm(id, prefill, extra) {
     const f = form(id);
     const inputs = {};
@@ -445,13 +471,30 @@
         if (typeof given === "string") input.value = given;
         box.append(h("label", {}, fieldLabel(field, f)), input);
       } else {
-        input = h("input", {type: "text", autocomplete: "off", spellcheck: "false", readonly: given !== undefined && extra.lock !== false});
-        if (given !== undefined) input.value = Array.isArray(given) ? given.join(", ") : given;
-        box.append(h("label", {}, fieldLabel(field, f) + (field.required ? "" : " (optional)")), input);
-        if (field.list) box.appendChild(h("div", {class: "help"}, "Separate several with commas."));
+        const locked = given !== undefined && extra.lock !== false;
+        const options = locked ? null : fieldChoices(id, field, prefill);
+        box.appendChild(h("label", {}, fieldLabel(field, f) + (field.required ? "" : " (optional)")));
+        if (options) {
+          const givenList = given === undefined ? [] : [given].flat();
+          const all = [...options, ...givenList.filter((v) => !options.some((o) => o.value === v)).map((v) => ({value: v, label: v}))];
+          input = h("select", {multiple: field.list}, field.list ? null : h("option", {value: ""}, field.required ? "Choose..." : "None"),
+            all.map((o) => h("option", {value: o.value, selected: givenList.includes(o.value)}, o.label)));
+          box.appendChild(input);
+          if (!all.length) box.appendChild(h("div", {class: "help"}, "Nothing to choose from on this computer."));
+          else if (field.list) box.appendChild(h("div", {class: "help"}, "Hold Ctrl (Cmd on a Mac) to choose several."));
+        } else {
+          input = h("input", {type: "text", autocomplete: "off", spellcheck: "false", readonly: locked});
+          if (given !== undefined) input.value = Array.isArray(given) ? given.join(", ") : given;
+          box.appendChild(input);
+          if (field.list) box.appendChild(h("div", {class: "help"}, "Separate several with commas."));
+        }
       }
       inputs[field.name] = {field, read: () => {
         if (field.rule === "flag") return input.checked ? true : undefined;
+        if (input.tagName === "SELECT") {
+          const picked = [...input.selectedOptions].map((o) => o.value).filter(Boolean);
+          return !picked.length ? undefined : field.list ? picked : picked[0];
+        }
         const text = input.value.trim();
         if (!text) return undefined;
         return field.list ? text.split(/[\s,]+/).filter(Boolean) : text;
@@ -531,7 +574,7 @@
   function model() {
     return h("div", {},
       h("p", {class: "muted"}, S.explain.intro),
-      h("h3", {}, "Three kinds"), h("div", {class: "cards"}, S.explain.kinds.map((k) => kindCard(k))),
+      h("h3", {}, "Three types"), h("div", {class: "cards"}, S.explain.kinds.map((k) => kindCard(k))),
       h("h3", {}, "Three homes"), h("div", {class: "cards"}, S.explain.homes.map((x) => homeCard(x))));
   }
 
@@ -560,14 +603,14 @@
     fill($("screen-overview"),
       h("h1", {}, "Overview"),
       model(),
-      h("h2", {}, "Credentials by home and kind"), counts,
+      h("h2", {}, "Credentials by home and type"), counts,
       h("h2", {}, "Needs attention"),
       attention.length ? credentialTable(attention) : h("p", {class: "muted"}, "Nothing ended, uncertain or switched off that the sources know of."),
       h("h2", {}, "Computers waiting"),
       waiting.length ? h("p", {}, waiting.length + " waiting. ", h("button", {class: "act", type: "button", onclick: () => show("people")}, "Open People")) : h("p", {class: "muted"}, "None."),
       schema2() ? [h("h2", {}, "Requests waiting"), h("p", {}, String((data.requests || []).filter((r) => r.state === "waiting").length) + " ",
         h("button", {class: "act", type: "button", onclick: () => show("requests")}, "Open Requests"))] : null,
-      data.migration && data.migration.state === "migration-incomplete" ? h("p", {class: "bad"}, codeText("migration-incomplete") + " ", h("button", {class: "act", type: "button", onclick: () => show("migration")}, "Open Migration")) : null,
+      data.migration && data.migration.state === "migration-incomplete" ? h("p", {class: "bad"}, codeText("migration-incomplete") + " ", "Finish it on the command line with migrate-templates.") : null,
       h("h2", {}, "Running job"),
       h("p", {class: running ? "" : "muted"}, running ? (form(running.command) || {}).title + ": " + running.state : "None."),
       h("h2", {}, "Homes"),
@@ -593,7 +636,7 @@
 
   const {
     credentialTable, renderAdd, renderComputer, renderCredentials, renderDetail,
-    renderGroups, renderMigration, renderPeople, renderRequests, renderTemplates
+    renderPeople, renderRequests, renderTemplates
   } = window.AdminPageScreens({
     $, ACTIVE, HOMES, KINDS, S, SEVERITY, act, actButton, action, api, askBox, canAct, closeDialog, codeText,
     commandLine, confirmBox, copyButton, credentialName, fill, form, h, healthPill, homeCard, homeState,

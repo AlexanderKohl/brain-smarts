@@ -17,8 +17,9 @@ into the masked window the command opens through its `ask` hook.
   forms.get(form_id) -> Form      codes.Refused("unknown-form") for anything else
   forms.NOT_OFFERED               the commands Stage 1 does not offer (1.3), with why and the command
   forms.COMMAND_LINE_ONLY         other commands that stay on the command line, with why
-  forms.command_line(argv, brain_root) -> str
-                                  the exact PowerShell line to copy: cd <brain root>; python ... (the page
+  forms.command_line(argv, brain_root, platform=sys.platform) -> str
+                                  the exact line to copy: cd <brain root>; python ... in PowerShell on
+                                  Windows, python3 and forward slashes in a POSIX shell elsewhere (the page
                                   copies launch.command_line, which names the installed start.py once
                                   this computer has an installed copy)
   forms.ACTIONS                   {action id: Action}: Stage 2's in-process actions (packet 2D)
@@ -54,6 +55,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -508,6 +510,18 @@ def _quote(token: str) -> str:
     return token if _PLAIN.fullmatch(token) else "'" + token.replace("'", "''") + "'"
 
 
-def command_line(argv: list[str], brain_root: str) -> str:
-    """The exact line to copy into PowerShell (MEMORY-RULE-0010): cd to the brain root first."""
+_POSIX_PLAIN = re.compile(r"[A-Za-z0-9_./:=@%+-]+")  # a POSIX shell reads none of these specially
+
+
+def _posix_quote(token: str) -> str:
+    """A POSIX shell argument: as it is when plain, else in single quotes, each ' closed, escaped and reopened."""
+    return token if _POSIX_PLAIN.fullmatch(token) else "'" + token.replace("'", "'\\''") + "'"
+
+
+def command_line(argv: list[str], brain_root: str, platform: str | None = None) -> str:
+    """The exact line to copy (MEMORY-RULE-0010): cd to the brain root first. On Windows the PowerShell line with
+    python and backslashes; on macOS and Linux python3 and forward slashes, as the invitation gives it."""
+    if (sys.platform if platform is None else platform) != "win32":
+        return ("cd " + _posix_quote(str(brain_root)) + "; python3 " + SCRIPT.replace("\\", "/")
+                + "".join(" " + _posix_quote(t) for t in argv))
     return "cd " + _quote(str(brain_root)) + "; python " + SCRIPT + "".join(" " + _quote(t) for t in argv)

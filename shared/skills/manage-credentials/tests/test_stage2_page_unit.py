@@ -766,9 +766,12 @@ class PageTexts(unittest.TestCase):
     def test_the_screens_exist_and_offer_no_undo(self):
         html = (PAGE / "page.html").read_text("utf-8")
         script = "".join((PAGE / "static" / name).read_text("utf-8") for name in ("page.js", "screens.js"))
-        for screen in ("templates", "requests", "migration"):
+        for screen in ("templates", "requests"):
             self.assertIn(f'data-screen="{screen}"', html)
             self.assertIn(f'id="screen-{screen}"', html)
+        for screen in ("groups", "migration"):  # 1.3.4: the two screens are gone for good
+            self.assertNotIn(f'data-screen="{screen}"', html)
+            self.assertNotIn(f'id="screen-{screen}"', html)
         self.assertNotIn("innerHTML", script)
         self.assertIsNone(re.search(r"[Uu]ndo\"", script))
         for action in re.findall(r'act(?:Button)?\("([a-z-]+)"', script):

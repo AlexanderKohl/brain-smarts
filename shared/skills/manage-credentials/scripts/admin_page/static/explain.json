@@ -1,5 +1,5 @@
 {
-  "intro": "Every credential has a kind and a home. The kind says how it works; the home says where its value lives and who can read it. No value is ever shown here: values are typed only into the masked window this computer opens.",
+  "intro": "Every credential has a type and a home. The type says how it works; the home says where its value lives and who can read it. No value is ever shown here: values are typed only into the masked window this computer opens.",
   "kinds": [
     {
       "id": "static",
@@ -36,7 +36,7 @@
       "homes": [
         "relay"
       ],
-      "greyed": "Each person's own sign-in is kept by the relay, so this kind lives on the relay."
+      "greyed": "Each person's own sign-in is kept by the relay, so this type lives on the relay."
     }
   ],
   "homes": [
@@ -76,7 +76,7 @@
     },
     {
       "stage": "Stage 2",
-      "text": "Owners and co-managers of each credential, live templates in place of groups, assignment requests that an administrator approves, the migration from groups, and relay-serve, relay-delete and relay-revoke-grant on the page with conditions. relay-revoke stays on the command line."
+      "text": "Owners and co-managers of each credential, live templates in place of groups, assignment requests that an administrator approves, the migration from groups (on the command line: migrate-templates), and relay-serve, relay-delete and relay-revoke-grant on the page with conditions. relay-revoke stays on the command line."
     },
     {
       "stage": "Stage 3 (this page)",
@@ -85,8 +85,7 @@
   ],
   "later": {
     "roles": "Owners, co-managers and requests are on the Credential detail and Requests screens. Moving a credential between homes is on the Move screen.",
-    "move": "Move it to another home, or hand a sign-in over to the relay, on the Move screen.",
-    "groups": "Groups are Stage 1's way to share. Stage 2 replaces them with people and live templates: run the migration (Migration screen)."
+    "move": "Move it to another home, or hand a sign-in over to the relay, on the Move screen."
   },
   "codes": {
     "started": "Started.",
