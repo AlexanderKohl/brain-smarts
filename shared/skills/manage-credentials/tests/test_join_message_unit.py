@@ -19,8 +19,8 @@ FINGERPRINT = "e555 770d b952 48e2 659d 01ac 087f 5163 ac29 2373 2bfc b0de 5497 
 ADDRESS = "https://github.com/example-team/brain-team-secrets.git"
 
 
-def command_line(text: str) -> str:
-    return next(line.strip() for line in text.splitlines() if "setup_store.py --join" in line)
+def command_lines(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if "setup_store.py --join" in line]
 
 
 class JoinMessage(unittest.TestCase):
@@ -41,15 +41,20 @@ class JoinMessage(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             brain_secrets.print_event("invitation", {"login": "erin", "fingerprint": FINGERPRINT, "address": ADDRESS})
-        line = command_line(out.getvalue().replace("\\", "/"))
-        self.assertIn(f'--fingerprint "{FINGERPRINT}"', line)
-        self.check(line)
+        windows, mac = command_lines(out.getvalue())
+        self.assertTrue(windows.startswith("python shared\skills\\"), windows)
+        self.assertTrue(mac.startswith("python3 shared/skills/"), mac)  # a Mac's shell reads a backslash as an escape
+        for line in (windows.replace("\\", "/"), mac):
+            self.assertIn(f'--fingerprint "{FINGERPRINT}"', line)
+            self.check(line)
 
     def test_the_page_message_matches(self):
         explain = json.loads((SCRIPTS / "admin_page" / "static" / "explain.json").read_text("utf-8"))
         lines = [x.format(fingerprint=FINGERPRINT, address=ADDRESS) for x in explain["events"]["invitation"]["lines"]]
-        line = command_line("\n".join(lines).replace("\\", "/"))
-        self.assertIn(f'--fingerprint "{FINGERPRINT}"', line)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            brain_secrets.print_event("invitation", {"login": "erin", "fingerprint": FINGERPRINT, "address": ADDRESS})
+        self.assertEqual(command_lines("\n".join(lines)), command_lines(out.getvalue()))  # page and terminal agree
 
 
 if __name__ == "__main__":

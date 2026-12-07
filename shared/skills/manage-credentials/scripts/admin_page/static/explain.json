@@ -189,8 +189,11 @@
     "invitation": {
       "intro": "Send {login} this message (a message app is fine; nothing in it is secret):",
       "lines": [
-        "  In your brain folder, in PowerShell, run this one line (it carries the team fingerprint):",
-        "  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {address} --fingerprint \"{fingerprint}\""
+        "  In your brain folder, run this one line (it carries the team fingerprint).",
+        "  On Windows (PowerShell):",
+        "  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {address} --fingerprint \"{fingerprint}\"",
+        "  On a Mac (Terminal):",
+        "  python3 shared/skills/manage-credentials/scripts/setup_store.py --join {address} --fingerprint \"{fingerprint}\""
       ],
       "note": "The message must reach the person unchanged. The fingerprint lets their computer check it joins this team."
     },
