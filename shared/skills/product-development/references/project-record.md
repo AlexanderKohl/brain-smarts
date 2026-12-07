@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-03T14:05:35+10:00
-updated: 2026-09-28T13:44:41+10:00
+updated: 2026-12-07T19:15:42+10:00
 ---
 
 # Product Development Project Record Specification
@@ -78,6 +78,8 @@ Use the common gate record from the adapted process. Never overwrite history; ad
 Record each worthwhile review suggestion, its rationale, scope, proposed reviewer, time/token estimate or uncertainty, and the owner's decision (`approved`, `declined` or `deferred`); an unanswered suggestion is pending, not approved. Retain decisions across handovers and re-suggest only when material new evidence changes the case.
 
 For an approved review, link the brief, artifact revision and evidence, actual author/reviewer model identities, coverage and access limits, findings, clarification answers and final dispositions (`adopted`, `rejected`, `deferred` or `unresolved`) with reasons. Include remaining owner questions, authorised discussion boundary, and actual time/tokens when available; never invent usage. Update the canonical specification or artifact to reflect accepted changes. Use a compact entry in the existing plan for small work rather than duplicate records.
+
+For a build in several stages, list before the first stage each reviewer's remaining limit (the date it resets, or the share left where the host shows one) and a fallback order – for example the whole-build reviewer the owner layer names, then the next, then the last – so a reviewer reaching its limit changes the reviewer, not the schedule. Check the list again at each stage that needs a review.
 
 ### Delivery and validation
 

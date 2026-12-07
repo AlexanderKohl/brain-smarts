@@ -25,7 +25,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-12-06T08:43:34+10:00
+updated: 2026-12-07T19:15:42+10:00
 owner: brain-owner
 ---
 
@@ -238,7 +238,10 @@ python shared/skills/repository-preflight/scripts/background.py list
   lists the markers still present. Both fire only on a compaction, never on a light session.
   Regenerate `.claude/settings.json` with `hooks.py host-settings` (or `hooks.py install`) after
   changing `hooks/events.json`; the file is git-ignored, so each checkout the owner opens sessions in
-  regenerates its own.
+  regenerates its own. Each generated hook runs its script through a small loader
+  (`hooks.host_command`): when the script is not there – a session copy removed, a brain moved –
+  it prints one warning and exits 0, because a host reads exit 2 (Python's own exit for a missing
+  script) as a block that stops compaction or every prompt.
 
 ## Keeping state files short
 
