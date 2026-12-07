@@ -77,17 +77,97 @@ class Refused(Exception):
 
 
 def resolve_tools(search_path: str | None = None) -> dict[str, str]:
-    """The absolute path of git, gh and ssh as the PATH finds them; Refused when one is missing."""
+    """The absolute path of git, gh and ssh as the PATH finds them; Refused when one is missing. On POSIX a
+    tool found through a link (Homebrew's bin/gh, or a folder on PATH that is a link) is its resolved real
+    file, so the file the proof checks is the file that runs; a dangling link or a loop is Refused. On
+    Windows the found path is kept, and the proof refuses a link or junction there as before."""
+    return {name: real for name, (real, _holders) in _resolved(search_path).items()}
+
+
+def link_folders(tools: Mapping[str, str] | None = None, search_path: str | None = None) -> list[str]:
+    """The real folders that hold each link met on the way to git, gh and ssh (POSIX; [] on Windows): who can
+    change such a folder decides which file the link names at the next start, so each is proved as a required
+    path. With tools, only the tools whose resolution is the given path count."""
+    folders: list[str] = []
+    for name, (real, holders) in _resolved(search_path).items():
+        if tools is not None and os.path.normcase(os.path.abspath(tools.get(name, ""))) != os.path.normcase(real):
+            continue
+        folders += [folder for folder in holders if folder not in folders]
+    return folders
+
+
+def _resolved(search_path: str | None) -> dict[str, tuple[str, list[str]]]:
     tools, missing = {}, []
     for name in TOOLS:
+        _refuse_broken_link(name, search_path)
         found = shutil.which(name, path=search_path)
         if found:
-            tools[name] = os.path.abspath(found)
+            tools[name] = _follow(name, os.path.abspath(found))
         else:
             missing.append(name)
     if missing:
         raise Refused(f"{', '.join(missing)} cannot be found on PATH. Repair: install it, or put its folder on PATH")
     return tools
+
+
+def _refuse_broken_link(name: str, search_path: str | None) -> None:
+    """POSIX: Refused when, before the first program named name on PATH, there is a link of that name whose
+    target is missing or a loop (shutil.which passes over it silently)."""
+    if os.name == "nt":
+        return
+    path = search_path if search_path is not None else os.environ.get("PATH", os.defpath)
+    for folder in filter(None, path.split(os.pathsep)):
+        candidate = os.path.abspath(os.path.join(folder, name))
+        if os.path.islink(candidate) and not os.path.exists(candidate):
+            raise Refused(f"{name}: {candidate} is a link that cannot be followed (its target is missing, or a loop "
+                          "of links). Repair: reinstall it, or put a real file first on PATH")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return
+
+
+LINK_LIMIT = 40  # links followed for one tool before it counts as a loop
+
+
+def _follow(name: str, found: str) -> tuple[str, list[str]]:
+    """found itself when no link is on it (and always on Windows); else its real path and the real folder
+    holding each link met, the file's own link and every folder link alike, in the order met."""
+    if os.name == "nt":
+        return found, []
+    repair = f"{name}: {found} is a link that cannot be followed ({{}}). Repair: reinstall it, or put a real file first on PATH"
+    parts = list(Path(found).parts)
+    current, pending, holders, hops = parts[0], parts[1:], [], 0
+    try:
+        while pending:
+            part = pending.pop(0)
+            if part in ("", "."):
+                continue
+            if part == "..":
+                current = os.path.dirname(current)
+                continue
+            candidate = os.path.join(current, part)
+            if os.path.islink(candidate):
+                hops += 1
+                if hops > LINK_LIMIT:
+                    raise Refused(repair.format("a loop of links"))
+                if current not in holders:
+                    holders.append(current)
+                target = Path(os.readlink(candidate))
+                if target.is_absolute():
+                    current, pending = target.parts[0], list(target.parts[1:]) + pending
+                else:
+                    pending = list(target.parts) + pending
+            else:
+                current = candidate
+        if not holders:
+            return found, []
+        real = os.path.realpath(found, strict=True)
+    except OSError as exc:
+        raise Refused(repair.format(exc.strerror or "its target is missing")) from None
+    except RuntimeError:  # a loop, before Python 3.13
+        raise Refused(repair.format("a loop of links")) from None
+    if real != current:
+        raise Refused(repair.format("it changed while it was read"))
+    return real, holders
 
 
 def base_environment(tools: Mapping[str, str], source: Mapping[str, str] | None = None) -> dict[str, str]:

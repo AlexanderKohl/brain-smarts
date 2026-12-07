@@ -203,9 +203,15 @@ def clone_paths(clones: Iterable[Path]) -> list[Path]:
 
 
 def tool_paths(tools: dict[str, str], exec_path: str | None) -> list[Path]:
+    """Each tool's file and folder, the real folder holding each link met on the way to it (POSIX; never the
+    link itself), and git's exec path when known."""
     paths = []
     for path in tools.values():
         paths += [Path(path), Path(path).parent]
+    try:
+        paths += [Path(folder) for folder in gitconfig.link_folders(tools)]
+    except gitconfig.Refused:
+        pass  # a tool no longer found as it was resolved: the tools passed are proved as they are
     if exec_path:
         paths.append(Path(exec_path))
     return paths
