@@ -93,9 +93,9 @@ def print_event(kind: str, params: dict) -> None:
     terminal shows what it showed before the hook existed. Every parameter is a name, never a value."""
     if kind == "invitation":
         print(f"Send {params['login']} this message (a message app is fine; nothing in it is secret):\n")
-        print(f"  Team fingerprint: {params['fingerprint']}")
-        print("  In your brain folder run:")
-        print(f"  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {params['address']}\n")
+        print("  In your brain folder, in PowerShell, run this one line (it carries the team fingerprint):")
+        print(f"  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {params['address']}"
+              f" --fingerprint \"{params['fingerprint']}\"\n")
     elif kind == "rotate-after-removal":
         print("Removed and re-keyed. Change these provider secrets: " + (", ".join(params["secrets"]) or "none") + ".")
     elif kind == "signin-disclosure":
