@@ -9,7 +9,7 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 1.3.3
+  version: 1.4.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
   updated: 2026-12-07T13:36:32+10:00
@@ -671,7 +671,10 @@ with `share-accept` and takes one with `share-accept --file PATH [--as NAME]`, w
 their personal store and removes the file. A shared login cannot be taken back once read: to end it,
 change its password at the provider. An entry the team credential relay holds is refused: the team's
 app credentials are given to a person or a template only through the relay, by an administrator or by an
-administrator's approval of a request.
+administrator's approval of a request. From 1.4.0 the admin page no longer offers this copy: a credential
+is shared from the page by moving it to the team vault or the relay (Move screen) and sharing it there, so
+nobody else's personal vault holds a copy. Shares already waiting are listed at the top of the receiver's
+Credentials screen, with one **Accept**.
 
 ## The team credential relay
 
@@ -899,8 +902,11 @@ uncertain first, computers waiting, the running job, store status, skill version
 credential across the personal store, the team groups and the relay, with its kind, home, field names,
 who may use it, who refreshes it and its health (`serving`, `ended`, `uncertain`, `disabled on this
 computer` or `unknown`); people, with their templates, computers and per-person sign-ins; from 0.9.0 the
-Templates, Requests and Migration screens; this computer's store health; and a help screen. The Groups
-screen remains only until the team has switched. From 1.0.0 there is also the Move screen, and a
+Templates and Requests screens; this computer's store health; and a help screen. From 1.4.0 the Groups and
+Migration screens are gone (a team still on groups migrates with `migrate-templates` on the command line),
+everything that already exists is chosen from a list rather than typed, the page says "type" for what it
+called "kind", a Mac or Linux computer is shown `python3` command lines, and logins shared with you wait
+at the top of Credentials. From 1.0.0 there is also the Move screen, and a
 relay credential's last refresh time comes from the relay (relay 0.8.0), shown as unknown only where it gives none.
 No secret value ever reaches the page, the address bar or a log: values are typed only into the masked
 window that opens on this computer.
@@ -942,7 +948,10 @@ also stops after 10 minutes with no mouse or keyboard use, unless a job is runni
 
 **The start-up proof, and when it refuses.** Before it loads any key, the command checks that nobody
 else on this computer can change what it is about to run: Python and its folders, the skill, the store
-configuration, the runtime folder, each store clone, and Git, GitHub's `gh` and SSH. It then writes its
+configuration, the runtime folder, each store clone, and Git, GitHub's `gh` and SSH. On macOS and Linux a
+tool found through a link (Homebrew installs `gh` as one) runs from the file the link names, and the proof
+checks that file, its folder and the real folder holding the link; a link that leads nowhere is refused
+(1.4.0). It then writes its
 own Git and SSH settings and checks each clone's settings against a short list. When something fails it
 does not start: it prints "The credential admin page does not start:" with one line per problem, each
 naming the path or setting and its repair (for example, removing another user's right to change a
