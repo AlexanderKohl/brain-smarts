@@ -35,6 +35,7 @@ from install import manifest  # noqa: E402
 
 if sys.platform == "win32":
     import vault_tray  # noqa: E402
+    import vault_tray_message as message  # noqa: E402
 
 CURRENT, PREVIOUS = "1.1.0-0123456789ab", "1.0.0-ba9876543210"
 
@@ -457,6 +458,87 @@ class TrayTest(unittest.TestCase):
             app.return_value.run.return_value = 0
             self.assertEqual(vault_tray.main(["--no-prompt", "--vault", "x.vault"]), 0)
         self.assertEqual(app.return_value.relaunch_args, ["--vault", "x.vault", "--no-prompt"])
+
+
+@unittest.skipUnless(sys.platform == "win32", "the tray is a Windows program")
+class StatusBoxTest(unittest.TestCase):
+    """RUN-20261207-130515: Status… names the running version from the root's own record, and every box
+    runs on a thread of its own (a box on pystray's thread takes no click), one information box at a time."""
+
+    def test_status_names_the_installed_copy_from_the_roots_own_record(self):
+        root = make_root(self)
+        text = message.status_text({"unlocked": False, "pid": 4242, "vault_path": "C:/v.vault"}, root)
+        self.assertTrue(text.startswith("Vault Agent is locked.\nPID: 4242\nVault: C:/v.vault\n"), text)
+        self.assertIn(f"Credential skill {CURRENT}, installed at {root}.", text)
+        self.assertNotIn("checkout", text)
+
+    def test_status_from_a_checkout_says_so_with_the_skills_version(self):
+        self.assertEqual(message.running_version(None, loaded="1.3.2"), "Credential skill 1.3.2, from the checkout.")
+        self.assertIn(f"Credential skill {agent_update.LOADED}, from the checkout.", message.running_version(None))
+
+    def test_status_says_when_this_tray_still_runs_an_older_version(self):
+        root = make_root(self)
+        text = message.running_version(root, loaded="1.0.0")
+        self.assertIn(f"Credential skill {CURRENT}", text)
+        self.assertIn("This tray still runs 1.0.0; 1.1.0 runs from the next start of the tray.", text)
+        self.assertNotIn("still runs", message.running_version(root, loaded="1.1.0"))
+        (root / "current.json").write_text("{}", "utf-8")
+        self.assertIn("names no current version", message.running_version(root, loaded="1.1.0"))
+
+    def test_the_tray_shows_status_through_the_information_box(self):
+        app = vault_tray.VaultTrayApp.__new__(vault_tray.VaultTrayApp)
+        app._root = make_root(self)
+        app.agent = SimpleNamespace(status=lambda: {"unlocked": True, "pid": 7, "vault_path": "C:/v.vault"})
+        with mock.patch.object(vault_tray, "_show_info") as shown:
+            app._do_status()
+        text = shown.call_args.args[0]
+        self.assertTrue(text.startswith("Vault Agent is unlocked.\nPID: 7\nVault: C:/v.vault\n"), text)
+        self.assertIn(CURRENT, text)
+
+    def test_a_box_runs_on_a_thread_of_its_own_and_a_question_waits_for_the_answer(self):
+        seen = {}
+
+        def box(text, title, flags):
+            seen.update(thread=threading.current_thread(), text=text, title=title, flags=flags)
+            return message._IDYES
+
+        self.assertEqual(message._win_message("Restart?", flags=message._MB_YESNO, box=box), message._IDYES)
+        self.assertIsNot(seen["thread"], threading.current_thread())
+        self.assertEqual((seen["text"], seen["title"]), ("Restart?", "Portable Vault"))
+        self.assertTrue(seen["flags"] & message._MB_YESNO)
+
+    def test_one_information_box_at_a_time_and_the_caller_never_waits(self):
+        release, shown = threading.Event(), []
+
+        def box(text, title, flags):
+            shown.append(text)
+            release.wait(5)
+            return 1
+
+        message._info_box = None
+        self.assertTrue(message._show_info("first", box=box))  # returned while the box is still open
+        self.assertFalse(message._show_info("second", box=box))
+        self.assertEqual(shown, ["first"])
+        release.set()
+        message._info_box.join(5)
+        self.assertTrue(message._show_info("third", box=box))
+        message._info_box.join(5)
+        self.assertEqual(shown, ["first", "third"])
+
+    def test_an_error_box_is_shown_without_waiting(self):
+        release, shown = threading.Event(), []
+
+        def box(text, title, flags):
+            shown.append((text, bool(flags & message._MB_ICONERROR)))
+            release.wait(5)
+            return 1
+
+        message._show_error("it failed", box=box)  # returns before the box is closed
+        release.set()
+        for thread in threading.enumerate():
+            if thread.name == "vault-message":
+                thread.join(5)
+        self.assertEqual(shown, [("it failed", True)])
 
 
 if __name__ == "__main__":

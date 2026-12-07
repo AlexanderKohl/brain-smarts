@@ -16,21 +16,16 @@ from secret_store.errors import SecretStoreError
 from vault_agent import AgentAlreadyRunning, VaultAgent, build_agent
 from vault_agent_runtime import NotPrivate, ipc_address, log_tray, prepare_runtime_dir
 from vault_broker_client import broker_available
+# The message boxes run on threads of their own (vault_tray_message says why); the names stay bound
+# here because the tray calls them and its tests patch them here.
+from vault_tray_message import (  # noqa: F401
+    _IDYES, _MB_ICONQUESTION, _MB_YESNO, _ask_unlock_now, _show_error, _show_info, _win_message, status_text,
+)
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 
-# Win32 MessageBox / dialog constants
-_MB_OK = 0x00000000
-_MB_YESNO = 0x00000004
-_MB_ICONERROR = 0x00000010
-_MB_ICONQUESTION = 0x00000020
-_MB_ICONINFORMATION = 0x00000040
-_MB_TOPMOST = 0x00040000
-_IDYES = 6
-_IDOK = 1
-_IDCANCEL = 2
-
+# Win32 dialog constants
 _WM_DESTROY = 0x0002
 _WM_CLOSE = 0x0010
 _WM_COMMAND = 0x0111
@@ -50,8 +45,6 @@ _WS_BORDER = 0x00800000
 _DS_MODALFRAME = 0x00000080
 _WS_EX_DLGMODALFRAME = 0x00000001
 _WS_EX_TOPMOST = 0x00000008
-_WS_EX_TOOLWINDOW = 0x00000080
-_SWP_NOZORDER = 0x0004
 _SWP_SHOWWINDOW = 0x0040
 _SW_SHOW = 5
 _SPI_GETWORKAREA = 0x0030
@@ -125,62 +118,6 @@ def _position_near_tray(width: int, height: int, margin: int = 12) -> tuple[int,
     x = int(area.right - width - margin)
     y = int(area.bottom - height - margin)
     return max(int(area.left), x), max(int(area.top), y)
-
-
-def _create_tray_anchor() -> wintypes.HWND:
-    """Tiny owner window near the notification area so MessageBox appears by the tray."""
-    x, y = _position_near_tray(8, 8, margin=24)
-    hwnd = user32.CreateWindowExW(
-        _WS_EX_TOOLWINDOW | _WS_EX_TOPMOST,
-        "STATIC",
-        "",
-        _WS_POPUP,
-        x,
-        y,
-        8,
-        8,
-        None,
-        None,
-        kernel32.GetModuleHandleW(None),
-        None,
-    )
-    if hwnd:
-        user32.SetWindowPos(hwnd, None, x, y, 8, 8, _SWP_NOZORDER | _SWP_SHOWWINDOW)
-    return hwnd
-
-
-def _win_message(text: str, *, title: str = "Portable Vault", flags: int) -> int:
-    owner = _create_tray_anchor()
-    try:
-        return int(
-            user32.MessageBoxW(
-                owner,
-                str(text),
-                title,
-                flags | _MB_TOPMOST,
-            )
-        )
-    finally:
-        if owner:
-            user32.DestroyWindow(owner)
-
-
-def _show_info(message: str) -> None:
-    _win_message(message, flags=_MB_OK | _MB_ICONINFORMATION)
-
-
-def _show_error(message: str) -> None:
-    _win_message(message, flags=_MB_OK | _MB_ICONERROR)
-
-
-def _ask_unlock_now() -> bool:
-    return (
-        _win_message(
-            "Unlock the portable credential vault for this Windows login?",
-            flags=_MB_YESNO | _MB_ICONQUESTION,
-        )
-        == _IDYES
-    )
 
 
 def _make_icon(unlocked: bool, Image: Any, ImageDraw: Any) -> Any:
@@ -533,13 +470,8 @@ class VaultTrayApp:
         self._refresh_icon()
 
     def _do_status(self, _icon: Any = None, _item: Any = None) -> None:
-        status = self.agent.status()
-        state = "unlocked" if status.get("unlocked") else "locked"
-        _show_info(
-            f"Vault Agent is {state}.\n"
-            f"PID: {status.get('pid')}\n"
-            f"Vault: {status.get('vault_path')}"
-        )
+        """State, pid, vault path and the running version (vault_tray_message.status_text); one box at a time."""
+        _show_info(status_text(self.agent.status(), self._root))
 
     def _do_quit(self, icon: Any, _item: Any = None) -> None:
         # shutdown directly: it takes the passphrase away itself, and lock() would take _lock before

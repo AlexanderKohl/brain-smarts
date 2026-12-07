@@ -361,6 +361,8 @@ STAGE4_MORE_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
 STAGE4_NO_CREDENTIAL_EXTERNAL: dict[tuple[str, str], str] = {
     ("ctypes", "install/acl.py"): "SetNamedSecurityInfoW and the access list it builds: owner, SYSTEM and "
                                   "Administrators on the installed root; SIDs, no file content",
+    ("ctypes", "vault_tray_message.py"): "MessageBoxW on a thread of its own: the tray's information, error and "
+                                         "question boxes; text the caller made, never a credential",
     (_SH, "install/deps.py"): "copies the previous version's site-packages when the lock is unchanged",
     (_SH, "install/mirror.py"): "which: git in the admitted environment's PATH",
     (_SH, "install/prune.py"): "removes a version or Python folder no kept copy names",
@@ -469,6 +471,8 @@ STAGE4_NO_CREDENTIAL: dict[str, str] = {
                         "checks",
     "vault_tray_autostart.py": "after the tray's start: tray-state.json, the prune and the autostart retry under "
                                "install.lock; versions and paths only",
+    "vault_tray_message.py": "the tray's message boxes, each on a thread of its own, and the text of Status…: state, "
+                             "pid, vault path and the running version from current.json or SKILL.md",
 }
 STAGE4_EXEMPT_IMPORTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("admin_page/launch.py", "portable_vault.py"): (("installed_command",), "the installed command line, text only"),
