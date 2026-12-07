@@ -159,10 +159,12 @@ class SecretRepo:
 
     def on_remote(self, commit: str) -> bool | None:
         """Whether commit is in the remote branch as this clone last fetched it; None when the clone
-        holds no remote branch. No fetch."""
+        holds no remote branch, or when git cannot tell (merge-base exits other than 0 or 1: a missing
+        object, a locked repository), as document.on_remote. No fetch. The pull keeps _is_ancestor."""
         if self._rev(self._remote_ref()) is None:
             return None
-        return self._is_ancestor(commit, self._remote_ref())
+        found = self._git("merge-base", "--is-ancestor", commit, self._remote_ref(), check=False).returncode
+        return True if found == 0 else False if found == 1 else None
 
     def read_at(self, commit: str, name: str) -> Any:
         found = self._git("cat-file", "blob", f"{commit}:{name}", check=False)

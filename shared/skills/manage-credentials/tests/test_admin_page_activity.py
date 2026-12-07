@@ -9,11 +9,13 @@ exception text or command output in the body; the route needs the session header
 code. Every key, name and address is fictional; no network."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
@@ -170,9 +172,64 @@ class Clones(unittest.TestCase):
         self.assertEqual(failed["cut"], ["relay-unavailable", "team-unavailable"])
         self.assertNotIn(fx.SENTINEL, json.dumps(failed))
 
-    def test_names_come_from_relay_records_and_readable_indexes_else_ids(self):
+    def test_names_come_from_relay_records_only_else_ids(self):
+        """Review round 1 of 1.2.0, finding 5: the history opens no team object and decrypts no index."""
         doc = {"credentials": {"mail-api": {"cid": "c1"}}}
         self.assertEqual(activity.names_of(None, doc), {"c1": "mail-api"})
+        from secret_store import team as team_ops
+        team = SimpleNamespace(policy=SimpleNamespace(doc={"assignments": {"o1": {"cid": "c2"}}}))
+        with mock.patch.object(team_ops, "entry_names", return_value={"o1": "billing"}) as entry_names:
+            self.assertEqual(activity.names_of(team, doc), {"c1": "mail-api"})
+        entry_names.assert_not_called()
+        source = (HERE.parent / "scripts" / "admin_page" / "activity.py").read_text("utf-8")
+        self.assertNotIn("entry_names", source)
+        self.assertNotIn("import team", source)
+
+    def test_no_git_show_runs_while_the_lock_is_held(self):
+        """Review round 1 of 1.2.0 (plan B2): the relay versions are read outside inventory.LOCK and
+        cached by the relay clone's HEAD."""
+        from admin_page import inventory
+        from team_relay import history as relay_history
+        team = self.team
+
+        class Store:
+            config = {"enabled": True, "person": "alice"}
+            clone = self.team_clone
+            checkpoint_path = pin_path = None
+
+            def open(self):
+                return team
+        shows, real = [], document._git
+
+        def watched(path, *args, **kw):
+            if args and args[0] == "show":
+                shows.append(inventory.LOCK._is_owned())
+            return real(path, *args, **kw)
+        relay_history.CHAIN.key = None
+        self.addCleanup(setattr, relay_history.CHAIN, "key", None)
+        with mock.patch.object(document, "_git", watched):
+            found = activity.load(Store(), self.relay_clone, REACHABLE, read=document.read,
+                                  verify=lambda doc, policy: None, names=lambda t, d: {}, cache=activity._Cache())
+            self.assertEqual(shows, [False, False])
+            self.assertEqual([r["verified"] for r in found["rows"] if r["repository"] == "relay"], [True, True])
+            activity.load(Store(), self.relay_clone, {**REACHABLE, "relay_epoch": 2}, read=document.read,
+                          verify=lambda doc, policy: None, names=lambda t, d: {}, cache=activity._Cache())
+            self.assertEqual(shows, [False, False])  # the same relay HEAD: the chain is not read again
+
+    def test_an_ancestry_check_git_cannot_answer_is_unknown_on_the_page(self):
+        """Review round 1 of 1.2.0, finding 4: homes.team.on_github is null, not false."""
+        git(self.team_clone, "update-ref", "refs/remotes/origin/main", self.team_commits[1])
+        real = self.team.repo._git
+
+        def locked(*args, **kw):
+            if args and args[0] == "merge-base":
+                return subprocess.CompletedProcess(["git", *args], 128, b"", b"")
+            return real(*args, **kw)
+        with mock.patch.object(self.team.repo, "_git", locked):
+            self.assertEqual(activity.on_github(self.team, None), (None, None))
+            team_rows = [r for r in self.build()["rows"] if r["repository"] == "team"]
+            self.assertEqual({r["on_github"] for r in team_rows}, {None})
+        self.assertEqual(activity.on_github(self.team, None), (False, None))
 
 
 class Route(unittest.TestCase):

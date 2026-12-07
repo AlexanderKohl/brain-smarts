@@ -220,20 +220,30 @@ def retired_along(versions: list[dict]) -> dict:
 
 
 def history(clone: Path) -> list[dict]:
-    """Every version of relay.json in the clone's history, newest first."""
-    return [doc for _commit, _time, doc in history_commits(clone)]
+    """Every version of relay.json in the clone's history, newest first. A version git cannot show is
+    left out and one that does not parse raises, as before 1.2.0 (document.change relies on both)."""
+    return [doc for _commit, _time, doc in history_commits(clone, parse_errors=True) if doc is not None]
 
 
-def history_commits(clone: Path, limit: int | None = None) -> list[tuple[str, int | None, dict]]:
+def history_commits(clone: Path, limit: int | None = None,
+                    parse_errors: bool = False) -> list[tuple[str, int | None, dict | None]]:
     """(commit, the time Git recorded for it in seconds, version) of every version of relay.json in the
-    clone's history, newest first; at most limit when given. A version git cannot show is left out."""
+    clone's history, newest first; at most limit when given. A version git cannot show, or that does not
+    parse, is (commit, time, None) in its place, so a reader sees the hole (team_relay/history.py); with
+    parse_errors a version that does not parse raises instead, as history() needs."""
     log = _git(clone, "log", "--format=%H %ct", *((f"-n{int(limit)}",) if limit else ()), "--", FILE)
-    versions = []
+    versions: list[tuple[str, int | None, dict | None]] = []
     for line in log.stdout.decode("ascii").splitlines():
         commit, _, when = line.partition(" ")
         shown = _git(clone, "show", f"{commit}:{FILE}", check=False)
+        doc = None
         if shown.returncode == 0:
-            versions.append((commit, int(when) if when.isdigit() else None, canonical.loads(shown.stdout)))
+            try:
+                doc = canonical.loads(shown.stdout)
+            except (SecretStoreError, ValueError):
+                if parse_errors:
+                    raise
+        versions.append((commit, int(when) if when.isdigit() else None, doc))
     return versions
 
 

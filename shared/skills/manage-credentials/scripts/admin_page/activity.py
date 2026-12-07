@@ -5,11 +5,13 @@
       opened, or None); clone the brain-team-relay checkout (or None); relay the relay fields the last
       GET /api/state sent (state, code, relay_epoch, served_policy_epoch), or None. Under
       inventory.LOCK the team store is opened as /api/state opens it (its pull verifies every new
-      commit), relay.json is read from the clone without a pull and verified against that policy, and
-      both histories are walked (secret_store/history.py, team_relay/history.py). The relay is not
-      called: whether it serves a version comes from the status /api/state fetched last.
-  activity.build(team, clone, relay_doc, relay, names=None, limit=LIMIT) -> dict    the same, from an
-      opened team store and a verified relay document
+      commit) and relay.json is read from the clone without a pull and verified against that policy.
+      The versions of relay.json are then read outside the lock (team_relay/history.read_chain: a git
+      show each, cached by the relay clone's HEAD), and under the lock again both histories are walked
+      (secret_store/history.py, team_relay/history.py). The relay is not called: whether it serves a
+      version comes from the status /api/state fetched last.
+  activity.build(team, clone, relay_doc, relay, names=None, limit=LIMIT, chain=None) -> dict    the
+      same, from an opened team store, a verified relay document and the relay chain when read already
   activity.on_github(team, clone) -> (bool | None, bool | None)
       whether the team clone's HEAD and the relay clone's HEAD are in the branch on GitHub as each clone
       last fetched it; None when that cannot be told (inventory.load's homes.*.on_github)
@@ -66,25 +68,18 @@ def _served(row: dict, relay: Any) -> str:
 
 
 def names_of(team: Any, relay_doc: dict | None) -> dict:
-    """{credential id: name} where this computer knows it: relay.json's records, and the team indexes it
-    reads (as inventory._templates); names it cannot read are left out, and the id is shown instead."""
+    """{credential id: name} from relay.json's records, the only names the history uses: no team object
+    is opened and no index decrypted (CREDENTIAL-PATHS row 66). Any other id is shown as itself. team
+    is not read; it stays in the signature that load's names hook has."""
     found: dict = {}
     for name, record in ((relay_doc or {}).get("credentials") or {}).items():
         if isinstance(record, dict) and type(record.get("cid")) is str:
             found.setdefault(record["cid"], name)
-    try:
-        from secret_store import team as team_ops
-        entries = team_ops.entry_names(team) if team is not None else {}
-        for oid, a in (team.policy.doc.get("assignments") or {}).items():
-            if isinstance(a, dict) and type(a.get("cid")) is str and oid in entries:
-                found.setdefault(a["cid"], entries[oid])
-    except Exception:  # noqa: BLE001 - the ids are shown instead
-        pass
     return found
 
 
 def build(team: Any, clone: Any, relay_doc: dict | None, relay: Any, names: dict | None = None,
-          limit: int = LIMIT) -> dict:
+          limit: int = LIMIT, chain: dict | None = None) -> dict:
     from secret_store import history as team_history
     from secret_store.policy import object_hash
     from team_relay import document
@@ -105,7 +100,7 @@ def build(team: Any, clone: Any, relay_doc: dict | None, relay: Any, names: dict
     if clone is None or relay_doc is None:
         cut.add("relay-unavailable")
     else:
-        found = relay_history.relay_rows(Path(clone), object_hash(relay_doc), policies, limit)
+        found = relay_history.relay_rows(Path(clone), object_hash(relay_doc), policies, limit, chain)
         cut |= {found["cut"]} if found["cut"] else set()
         for row in found["rows"]:
             row["on_github"] = _bool(lambda: document.on_remote(Path(clone), row["commit"]))
@@ -172,6 +167,12 @@ def load(team: Any, clone: Any, relay: Any, *, read: Callable | None = None, ver
                fetched_at(getattr(repo, "path", None)), fetched_at(clone))
         if cache.key == key and cache.value is not None:
             return cache.value
-        value = build(opened, clone if doc is not None else None, doc, relay, (names or names_of)(opened, doc))
+    chain = None
+    if doc is not None:  # git show runs here, never under inventory.LOCK (cached by the relay HEAD)
+        from team_relay import history as relay_history
+        chain = relay_history.read_chain(Path(clone))
+    with inventory.LOCK:
+        value = build(opened, clone if doc is not None else None, doc, relay, (names or names_of)(opened, doc),
+                      chain=chain)
         cache.key, cache.value = key, value
         return value

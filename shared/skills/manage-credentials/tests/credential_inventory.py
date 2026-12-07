@@ -619,8 +619,8 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "admin_page/sources.py": "no value of its own: where the page's data comes from, split out of "
                              "admin_page/server.py and listed with it: it opens the stores and the relay client",
     "admin_page/activity.py": "no value of its own: the activity history and publication status (1.2.0): names, "
-                              "logins, epochs, commits and times; listed here because it opens the team store and "
-                              "reads the indexes it can for credential names (team.entry_names), the stricter class",
+                              "logins, epochs, commits and times; listed here because it opens the team store, the "
+                              "stricter class; it reads no team object and decrypts no index (names from relay.json)",
     "team_relay/history.py": "no value of its own: the versions of relay.json checked again and described by name; "
                              "listed with team_relay/document.py, whose git it uses",
     "admin_page/windows.py": "values typed into the masked window, handed to the waiting job only",

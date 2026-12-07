@@ -5,9 +5,11 @@ the walk shows each verified version with its writer and words, stops at the fir
 not verify (shown unverified, no person), reads no object, and says why it stopped. Every key and
 name is fictional; no network."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import history_fixtures as hf
 from history_fixtures import Team, add_group, admit_bob, commit, git, new_clone
@@ -131,6 +133,23 @@ class Walk(unittest.TestCase):
         git(self.clone, "update-ref", "refs/remotes/origin/main", self.commits[1])
         self.assertTrue(self.repo.on_remote(self.commits[1]))
         self.assertTrue(self.repo.on_remote(self.commits[0]))
+        self.assertFalse(self.repo.on_remote(self.commits[2]))
+
+    def test_an_ancestry_check_git_cannot_answer_is_unknown_not_false(self):
+        """Review round 1 of 1.2.0, finding 4: merge-base exiting 128 (a missing object, a locked
+        repository) is not "not on GitHub"."""
+        git(self.clone, "update-ref", "refs/remotes/origin/main", self.commits[1])
+        self.assertIsNone(self.repo.on_remote("0" * 40))  # an object git does not hold: merge-base exits 128
+        real = self.repo._git
+
+        def locked(*args, **kw):
+            if args and args[0] == "merge-base":
+                return subprocess.CompletedProcess(["git", *args], 128, b"", b"")
+            return real(*args, **kw)
+        with mock.patch.object(self.repo, "_git", locked):
+            self.assertIsNone(self.repo.on_remote(self.commits[1]))
+            self.assertIsNone(self.repo.on_remote(self.commits[2]))
+        self.assertTrue(self.repo.on_remote(self.commits[1]))
         self.assertFalse(self.repo.on_remote(self.commits[2]))
 
     def test_commits_by_name_leave_out_object_commits(self):
