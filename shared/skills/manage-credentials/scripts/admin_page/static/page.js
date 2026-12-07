@@ -198,7 +198,7 @@
       if (item) item.hidden = gone && S.screen !== screen;
     }
     const running = (S.data.jobs || []).find((job) => ACTIVE.includes(job.state));
-    if (running && !S.job) { S.job = running; pollJob(); }
+    if (running && !S.job) { S.job = running; renderJob(); pollJob(); }
     render();
   }
 
@@ -513,119 +513,6 @@
 
   function closeDialog() { fill($("dialog")).hidden = true; }
 
-  async function startJob(id, fields, after) {
-    const answer = await api("POST", "/api/run", {form: id, fields});
-    if (answer.status !== 200) return {ok: false, code: answer.data.code || "unregistered"};
-    S.job = answer.data;
-    S.after = after || null;
-    renderJob();
-    pollJob();
-    return {ok: true, job: answer.data};
-  }
-
-  function pollJob() {
-    clearTimeout(S.jobTimer);
-    if (!S.job || S.ended) return;
-    S.jobTimer = setTimeout(async () => {
-      const answer = await api("GET", "/api/jobs/" + S.job.id);
-      if (answer.status === 200) {
-        const before = S.job.state;
-        S.job = answer.data;
-        renderJob();
-        if (ACTIVE.includes(S.job.state)) pollJob();
-        else if (ACTIVE.includes(before)) jobEnded();
-      } else if (!S.ended) pollJob();
-    }, 2000);
-  }
-
-  function jobEnded() {
-    const job = S.job;
-    const resolve = S.waiter;
-    S.waiter = null;
-    load();
-    if (resolve) resolve(job);
-  }
-
-  function waitForJob() { return new Promise((resolve) => { S.waiter = resolve; }); }
-
-  async function answerPrompt(text) {
-    const job = S.job;
-    const answer = await api("POST", "/api/jobs/" + job.id + "/answer", {prompt: job.prompt.id, text});
-    if (answer.status === 200) S.job = answer.data;
-    else S.jobMessage = codeText(answer.data.code || "unregistered");
-    renderJob();
-  }
-
-  async function cancelJob() {
-    const answer = await api("POST", "/api/jobs/" + S.job.id + "/cancel");
-    if (answer.status === 200) S.job = answer.data;
-    else S.jobMessage = codeText(answer.data.code || "unregistered");
-    renderJob();
-  }
-
-  function renderEvent(event) {
-    const texts = S.explain.events;
-    const p = event.params || {};
-    if (event.kind === "invitation") {
-      const message = texts.invitation.lines.map((line) => line.replace("{fingerprint}", p.fingerprint).replace("{address}", p.address));
-      const printed = texts.invitation.intro.replace("{login}", p.login) + "\n\n" + message.join("\n") + "\n";
-      return h("div", {}, h("pre", {class: "event"}, printed), copyButton(message.join("\n")),
-        h("p", {class: "note small"}, texts.invitation.note));
-    }
-    if (event.kind === "signin-disclosure") {
-      return h("div", {class: "note"}, h("strong", {}, "Before you connect " + p.credential + ": "), texts["signin-disclosure"].text);
-    }
-    if (event.kind === "install-update") {  // Stage 4: the Install update job's result, a registered code
-      return h("p", {class: p.result === "update-installed" ? "good" : "note"}, codeText(p.result) + (p.version ? " (" + p.version + ")" : ""));
-    }
-    if (event.kind === "rotate-after-removal") {
-      const names = (p.secrets || []).join(", ") || texts["rotate-after-removal"].none;
-      return h("pre", {class: "event"}, texts["rotate-after-removal"].text.replace("{secrets}", names));
-    }
-    return h("p", {class: "muted"}, texts.unregistered.text);
-  }
-
-  function renderJob() {
-    const panel = $("job");
-    const job = S.job;
-    if (!job) { panel.hidden = true; return; }
-    const f = form(job.command) || (S.data.actions || {})[job.command] ||
-      {title: job.command === "install-update" ? "Install update" : job.command};
-    const active = ACTIVE.includes(job.state);
-    const items = job.codes.map((c) => h("li", {}, codeText(c.code) +
-      (c.code === "finished" && typeof c.exit_code === "number" ? " Exit code " + c.exit_code + "." : "") +
-      (c.reason ? " (" + c.reason + ")" : "")));
-    const parts = [
-      h("div", {class: "head"}, h("strong", {}, f.title), h("span", {class: "pill"}, job.state)),
-      h("ol", {}, items),
-      job.events.map(renderEvent),
-    ];
-    if (job.prompt && job.state === "needs-input") {
-      if (job.prompt.kind === "approve") {
-        parts.push(h("div", {class: "prompt"}, h("p", {}, job.prompt.text),
-          h("button", {class: "act primary", type: "button", onclick: () => answerPrompt("approve")}, "Approve"),
-          h("button", {class: "act danger", type: "button", onclick: () => answerPrompt("reject")}, "Reject")));
-      } else {
-        const input = h("input", {type: "text", autocomplete: "off", spellcheck: "false"});
-        const send = () => answerPrompt(input.value);
-        input.addEventListener("keydown", (event) => { if (event.key === "Enter") send(); });
-        parts.push(h("div", {class: "prompt"}, h("p", {}, "The command asks:"), h("pre", {class: "event"}, job.prompt.text), input,
-          h("button", {class: "act primary", type: "button", onclick: send}, "Answer"),
-          h("button", {class: "act", type: "button", onclick: () => answerPrompt("")}, "Decline")));
-      }
-    }
-    if (active) {
-      parts.push(h("div", {class: "actions"}, h("button", {class: "act", type: "button", disabled: !job.cancellable, onclick: cancelJob}, "Cancel")));
-      if (!job.cancellable) parts.push(h("p", {class: "muted small"}, "Cancel works only while the job waits for this page or a window. While the command waits on its own (for example invite waiting for the person's computer) it is off; stop the page with Ctrl+C in its terminal if you must."));
-    } else {
-      if (job.state === "done" && job.exit_code === 0 && S.after) parts.push(S.after(job));
-      parts.push(h("div", {class: "actions"}, h("button", {class: "act", type: "button", onclick: () => { S.job = null; S.after = null; renderJob(); }}, "Close")));
-    }
-    if (S.jobMessage) { parts.push(h("p", {class: "bad"}, S.jobMessage)); S.jobMessage = null; }
-    fill(panel, ...parts).hidden = false;
-    if (S.screen === "activity") renderActivity();
-  }
-
   // ------------------------------------------------------------ the model cards
 
   function kindCard(kind, opts) {
@@ -694,6 +581,13 @@
         h("div", {class: "k"}, "Skill version"), h("div", {}, data.skill_version || "unknown")),
       h("p", {class: "muted small"}, S.explain.last_refresh));
   }
+
+  // ------------------------------------------------------------ the running job (jobs.js)
+
+  const {pollJob, renderJob, startJob, waitForJob} = window.AdminPageJobs({
+    $, ACTIVE, S, api, codeText, copyButton, fill, form, h, load, renderActivity: () => renderActivity()
+  });
+  delete window.AdminPageJobs;
 
   // ------------------------------------------------------------ the screens from Credentials to Help (screens.js)
 

@@ -71,6 +71,7 @@ STATIC = {
     "/static/screens.js": ("screens.js", "text/javascript; charset=utf-8"),
     "/static/moves.js": ("moves.js", "text/javascript; charset=utf-8"),
     "/static/activity.js": ("activity.js", "text/javascript; charset=utf-8"),
+    "/static/jobs.js": ("jobs.js", "text/javascript; charset=utf-8"),
     "/static/page.css": ("page.css", "text/css; charset=utf-8"),
     "/static/explain.json": ("explain.json", "application/json; charset=utf-8"),
 }

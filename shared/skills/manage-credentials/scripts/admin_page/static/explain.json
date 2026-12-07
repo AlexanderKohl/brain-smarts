@@ -206,6 +206,20 @@
       "text": "The command reported something the page cannot show; the terminal shows it."
     }
   },
+  "invite_job": {
+    "steps": ["Send the message", "Wait for their computer", "Compare the words", "Done"],
+    "send": "Send this to {login}",
+    "inviting": "Inviting {login} on GitHub; the message to send appears here.",
+    "waiting": "Waiting for {login}'s computer…",
+    "waiting_line": "They accept the GitHub invitation, run the line in their brain folder, then send you four words.",
+    "compare": "Compare the words",
+    "compare_line": "The window on this computer shows their login, computer and four words. Approve only if they match the words {login} sent you; if the page then asks for their login, type it.",
+    "carrying_on": "The command carries on with your answer.",
+    "done": "Done",
+    "not_done": "Not done",
+    "whole": "Show the whole output",
+    "hide": "Hide the whole output"
+  },
   "stage2": {
     "delegation": "Attaching a template delegates who gets this credential to the administrators: everyone they put on the template later gets it too.",
     "no_undo": "The migration cannot be undone. Finish it, then correct with a new change.",

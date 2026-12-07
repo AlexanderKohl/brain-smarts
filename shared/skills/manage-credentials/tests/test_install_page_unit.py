@@ -110,11 +110,11 @@ class Codes(unittest.TestCase):
 
     def test_the_script_names_the_same_action(self):
         screens = (PAGE / "static" / "screens.js").read_text("utf-8")
-        page = (PAGE / "static" / "page.js").read_text("utf-8")
+        page = "".join((PAGE / "static" / n).read_text("utf-8") for n in ("page.js", "jobs.js"))  # job rendering is in jobs.js
         self.assertIn(f'const UPDATE_ACTION = "{forms.UPDATE.id}";', screens)
         self.assertIn("act(UPDATE_ACTION, {version: o.version, commit: o.commit})", screens)
         self.assertIn('event.kind === "install-update"', page)
-        for name in ("screens.js", "page.js"):
+        for name in ("screens.js", "page.js", "jobs.js"):
             text = (PAGE / "static" / name).read_text("utf-8")
             self.assertNotIn("innerHTML", text)
             self.assertNotIn("\u2014", text)  # the banned word is checked over every page file by test_stage3_page_unit
