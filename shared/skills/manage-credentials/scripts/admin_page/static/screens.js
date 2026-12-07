@@ -195,8 +195,12 @@ window.AdminPageScreens = function (core) {
     const acts = [];
     if (manages) {
       acts.push(actButton("relay-serve", "Serve at the relay", base, {confirm: {lines: [shown]}}));
-      acts.push(actButton("relay-delete", "Delete at the relay", {...base, grants: cond.grants.map((g) => g.person + ":" + g.incarnation + ":" + g.revision)}, {danger: true,
-        confirm: {lines: [shown, h("p", {}, "It also deletes every person's own sign-in under it: " + (grants.join(", ") || "none") + ". If any of these changed meanwhile, the relay refuses.")], typed: c.name}}));
+      const del = {...base, grants: cond.grants.map((g) => g.person + ":" + g.incarnation + ":" + g.revision)};
+      acts.push(actButton("relay-delete", "Delete at the relay", del, {danger: true,
+        confirm: {lines: [shown, h("p", {}, "It also deletes every person's own sign-in under it: " + (grants.join(", ") || "none") + ". If any of these changed meanwhile, the relay refuses.")], typed: c.name}},
+        // 2.0.0: a moved credential whose other copy does not serve asks once more (credential-move-fix.md)
+        () => S.refused === "other-copy-not-serving" && confirmBox("Delete anyway?", [h("p", {}, codeText("other-copy-not-serving"))], "Delete at the relay",
+          () => act("relay-delete", {...del, confirmation: "DELETE ANYWAY"}), "DELETE ANYWAY")));
     }
     for (const g of cond.grants) acts.push(actButton("relay-revoke-grant", "Revoke " + g.person + "'s own sign-in", {...base, person: g.person}, {danger: true, confirm: {lines: [shown, h("p", {}, g.person + "'s grant: incarnation " + g.incarnation + ", revision " + g.revision + ".")]}}));
     return [h("h2", {}, "At the relay"), shown, h("p", {}, "Own sign-ins: " + (grants.join(", ") || "none")), h("div", {class: "actions"}, acts.filter(Boolean))];
@@ -464,6 +468,7 @@ window.AdminPageScreens = function (core) {
       if (p.register) parts.push(h("p", {}, "Registers " + p.register.name + " (static), owned by " + (p.register.owner || "unknown") + "; fields " + (p.register.fields.join(", ") || "none") + "; readers " + p.register.readers.join(", ") + "."));
       if (p.register && p.register.suspended_on.length) parts.push(h("p", {class: "bad"}, "The requester is suspended on " + p.register.suspended_on.map(credentialName).join(", ") + "."));
       if (p.delete) parts.push(h("p", {class: "bad"}, "Retires credential " + (p.delete.retire || "") + " for good: objects " + p.delete.objects.join(", ") + "; indexes " + (p.delete.indexes.join(", ") || "none") + "."));
+      if (p.delete && p.delete.move) parts.push(h("p", {}, "Written by move " + p.delete.move.operation + "; its new copy is " + p.delete.move.home + "/" + p.delete.move.name + "."));
     }
     const blocked = !p || !!p.code || r.state !== "waiting" || (r.action === "transfer" && r.accepted !== true);
     if (r.action === "transfer" && r.accepted !== true) parts.push(h("p", {class: "note"}, "It waits for the new owner's acceptance."));

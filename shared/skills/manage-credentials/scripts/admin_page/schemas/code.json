@@ -162,7 +162,8 @@
       "no-operation",
       "progressed",
       "source-changed",
-      "stage3-relay-old"
+      "stage3-relay-old",
+      "other-copy-not-serving"
     ],
     "suspension": [
       "relay-records-changed",
@@ -319,6 +320,7 @@
         "signin-disclosure",
         "source-changed",
         "stage3-relay-old",
+        "other-copy-not-serving",
         "started",
         "store-not-configured",
         "store-unavailable",

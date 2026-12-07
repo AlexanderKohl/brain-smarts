@@ -67,8 +67,8 @@ class Codes(unittest.TestCase):
             self.assertIn(code, EXPLAIN["codes"], code)
 
     def test_stages_pass_only_from_their_lists(self):
-        self.assertEqual(codes.MOVE_STAGES[:6], move.STAGES)
-        self.assertEqual(set(codes.MOVE_STAGES), set(move.STAGES) | set(move.ENDS))
+        self.assertEqual(tuple(s for s in codes.MOVE_STAGES if s in move.STAGES), move.STAGES)
+        self.assertEqual(set(codes.MOVE_STAGES), set(move.STAGES) | set(move.LEGACY_STAGES) | set(move.ENDS))
         self.assertEqual(set(codes.HANDOVER_STATES), set(handover_record.STATES) | {"finished"})
         self.assertEqual(codes.stage("retire-on-GitHub", "move"), "retire-on-GitHub")
         self.assertEqual(codes.stage("fenced", "handover"), "fenced")

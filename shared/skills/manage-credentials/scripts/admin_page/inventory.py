@@ -473,7 +473,12 @@ def _preview(raw: Any) -> dict | None:
         out["delete"] = {"objects": [o["id"] for o in gone.get("objects") or []
                                      if isinstance(o, dict) and type(o.get("id")) is str and _NAME.fullmatch(o["id"])],
                          "indexes": _names(gone.get("indexes")),
-                         "retire": gone.get("retire") if type(gone.get("retire")) is str and _NAME.fullmatch(gone["retire"]) else None}
+                         "retire": gone.get("retire") if type(gone.get("retire")) is str and _NAME.fullmatch(gone["retire"]) else None,
+                         "move": None}
+        moved = gone.get("move")  # 2.0.0: the move on this computer that wrote it (credential-move-fix.md)
+        if (isinstance(moved, dict) and type(moved.get("operation")) is str and _REQUEST.fullmatch(moved["operation"])
+                and moved.get("home") in HOMES and type(moved.get("name")) is str and _NAME.fullmatch(moved["name"])):
+            out["delete"]["move"] = {"operation": moved["operation"], "home": moved["home"], "name": moved["name"]}
     return out
 
 
@@ -489,7 +494,12 @@ def _default_requests(team: Any, doc: dict | None, clone: Any) -> tuple[list, Ca
         except Exception:  # noqa: BLE001 - the relay history is not readable: the team's own history only
             applied = set()
     snap = requests.snapshot(team, doc, applied)
-    return requests.list_requests(team, snap), lambda rid: preview.diff(requests.read_request(team, rid), snap)
+    try:  # this computer's moves, for the line a delete request a move wrote gains
+        from secret_store import move_warning
+        moves = move_warning.local_homes().ready().operations.all()
+    except Exception:  # noqa: BLE001 - no move records readable here: no line
+        moves = []
+    return requests.list_requests(team, snap), lambda rid: preview.diff(requests.read_request(team, rid), snap, moves)
 
 
 def _requests(team: Any, doc: dict | None, clone: Any, me: dict, source: Callable) -> list[dict]:

@@ -1,8 +1,8 @@
-"""Stage 3 packet 3B (design credential-admin-stage-3.md, V, V1, F and T): moves between homes with
-their operation record, retirement as the Stage 2 administrator transaction, the V1 conditions on every
-relay mutation, and a static move's retire resumable after a crash. The stores and the relay are
-stand-ins, except RealStoreRetire, which retires an entry of a real personal store. Every value is
-fictional."""
+"""Stage 3 packet 3B (design credential-admin-stage-3.md, V, V1, F and T), copy-only since skill 2.0.0
+(design credential-move-fix.md): moves between homes with their operation record, the V1 conditions on
+every relay mutation, and a move that finishes with both copies and the source unchanged. The stores and
+the relay are stand-ins, except RealStoreRetire, which retires an entry of a real personal store (the
+removal a drop and the handover use). Every value is fictional."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import json
 import sys
@@ -144,12 +144,18 @@ class MoveCase(unittest.TestCase):
 
 
 class VaultMoves(MoveCase):
-    def test_personal_to_team_copies_verifies_and_retires(self):
+    def test_a_move_finishes_with_both_copies_and_the_source_unchanged(self):
         source = self.personal.add(NAME, VALUES)
-        result = move.to_team(self.homes, NAME)
+        with mock.patch.object(delete_ops, "retire", side_effect=AssertionError("a move retires nothing")), \
+                mock.patch.object(request, "make", side_effect=AssertionError("no request")):
+            result = move.to_team(self.homes, NAME)
         self.assertEqual(result.stage, "finished")
         self.assertEqual(self.team.get_typed(NAME)[0], VALUES)
-        self.assertIn(source, self.personal.policy.doc["retired"])
+        self.assertTrue(delete_ops.live(self.personal.policy, source))
+        self.assertEqual(self.personal.get_typed(NAME)[0], VALUES)
+        self.assertEqual((self.personal.writes, self.personal.policy.doc["retired"]), (0, {}))
+        self.assertIn("is unchanged; remove it with an ordinary delete", result.message)
+        self.assertIn(f"brain_secrets.py delete --entry {NAME}", result.message)
         (op,) = self.ops()
         self.assertEqual((op["stage"], op["source"]["id"], op["destination"]["home"]), ("finished", source, "team"))
         self.assertNotIn("fictional-key-1", self.homes.operations.path.read_text("utf-8"))  # never a value
@@ -160,8 +166,10 @@ class VaultMoves(MoveCase):
         result = move.to_team(self.homes, NAME)
         self.assertEqual(result.stage, "copied")
         self.assertTrue(delete_ops.live(self.personal.policy, source))
-        self.assertEqual(move.drop(result.operation, self.homes).stage, "dropped")
-        self.assertNotIn(NAME, self.team.names)
+        dropped = move.drop(result.operation, self.homes)
+        self.assertEqual(dropped.stage, "dropped")
+        self.assertIn(NAME, self.team.names)  # its value is not the source's: left and named (MOVE8)
+        self.assertIn("it remains", dropped.message)
         self.assertTrue(delete_ops.live(self.personal.policy, source))
 
     def test_team_to_personal_says_others_may_hold_it_and_offers_rotation(self):
@@ -171,53 +179,14 @@ class VaultMoves(MoveCase):
         self.assertIn(move.PRIVACY_NOTE, result.message)
         self.assertTrue(self.ops()[0]["rotate"])
 
-    def test_a_members_retire_is_one_delete_request_until_an_administrator_approves(self):
+    def test_a_members_move_out_of_the_team_files_no_delete_request(self):
         self.team.admin = False
         source = self.team.add(NAME, VALUES)
-        made = []
-        with mock.patch.object(request, "make", side_effect=lambda *a, **k: made.append(k) or "requests/"
-                               "00000000000000aa.request.json"), \
-                mock.patch.object(request, "_existing", side_effect=lambda store, rid: [rid] if made else []):
-            first = move.to_personal(self.homes, NAME)
-            self.assertEqual((first.stage, len(made)), ("retire-committed", 1))
-            self.assertEqual(self.ops()[0]["request"], "00000000000000aa")
-            self.assertEqual(move.resume(first.operation, self.homes).stage, "retire-committed")
-            self.assertEqual(len(made), 1)  # a retry never writes a second request
-            self.assertEqual(made[0]["cid"], "c-" + source)
-            self.team.gone(source)  # the administrator's approval commit
-            self.assertEqual(move.resume(first.operation, self.homes).stage, "finished")
-
-    def test_static_move_killed_before_the_retire_is_pushed_resumes_until_the_source_is_gone(self):
-        """Paper check 10: the destination is on GitHub, the retire's push is refused; restart retries."""
-        source = self.personal.add(NAME, VALUES)
-        self.personal.fail_push = 2
-        result = move.to_team(self.homes, NAME)
-        self.assertEqual(result.stage, "retire-committed")
-        self.assertTrue(delete_ops.live(self.personal.policy, source))
-        self.assertEqual([o["operation"] for o in self.homes.operations.open()], [result.operation])
-        self.assertEqual(move.resume(result.operation, self.homes).stage, "retire-committed")
-        done = move.resume(result.operation, self.homes)
-        self.assertEqual(done.stage, "finished")
-        self.assertFalse(delete_ops.live(self.personal.policy, source))
-        self.assertEqual(self.homes.operations.open(), [])
-        self.assertEqual(self.team.writes, 1)  # the copy was written once
-
-    def test_a_restart_after_retire_committed_finds_the_tombstone_and_only_advances(self):
-        source = self.personal.add(NAME, VALUES)
-        self.personal.fail_push = 1
-        result = move.to_team(self.homes, NAME)
-        self.personal.gone(source)  # the push had landed; only the acknowledgement was lost
-        writes = self.personal.writes
-        self.assertEqual(move.resume(result.operation, self.homes).stage, "finished")
-        self.assertEqual(self.personal.writes, writes)
-
-    def test_finished_only_when_the_source_no_longer_resolves(self):
-        source = self.personal.add(NAME, VALUES)
-        self.personal.fail_push = 1
-        record = self.homes.ready().operations.read(move.to_team(self.homes, NAME).operation)
-        record = self.homes.operations.write({**record, "stage": "retire-on-GitHub"})
-        self.assertEqual(move.resume(record["operation"], self.homes).stage, "retire-committed")
-        self.assertTrue(delete_ops.live(self.personal.policy, source))
+        with mock.patch.object(request, "make", side_effect=AssertionError("no delete request")):
+            result = move.to_personal(self.homes, NAME)
+        self.assertEqual(result.stage, "finished")
+        self.assertTrue(delete_ops.live(self.team.policy, source))
+        self.assertIsNone(self.ops()[0]["request"])
 
     def test_a_copy_lost_before_verified_is_written_again_on_resume(self):
         self.personal.add(NAME, VALUES)
@@ -247,6 +216,8 @@ class VaultMoves(MoveCase):
 
 class RelayMoves(MoveCase):
     def test_vault_to_relay_sends_conditions_read_at_each_step_then_retires(self):
+        """Copy-only (2.0.0): the row is advanced to serving with the condition read at each step, and the
+        vault source stays; no delete is sent."""
         source = self.personal.add(NAME, VALUES)
         result = move.to_relay(self.homes, NAME, CRED, private=False)
         self.assertEqual(result.stage, "finished")
@@ -254,7 +225,8 @@ class RelayMoves(MoveCase):
         advances = [a for action, a in self.relay.calls if action == "advance"]
         self.assertEqual([(a["to"], a["condition"]["revision"]) for a in advances],
                          [("pending-delete", 1), ("serving", 2)])  # the revision read at that step
-        self.assertFalse(delete_ops.live(self.personal.policy, source))
+        self.assertTrue(delete_ops.live(self.personal.policy, source))
+        self.assertNotIn("delete", [action for action, _a in self.relay.calls])
 
     def test_the_source_stays_until_serving(self):
         source = self.personal.add(NAME, VALUES)
@@ -264,6 +236,21 @@ class RelayMoves(MoveCase):
         self.assertTrue(delete_ops.live(self.personal.policy, source))
         self.relay.refuse_advance = None
         self.assertEqual(move.resume(result.operation, self.homes).stage, "finished")
+
+    def test_a_relay_move_whose_source_rotated_at_verified_finishes_with_the_drift_message(self):
+        """MOVE7 finding 1: the source rotates while the move waits at verified for an administrator's
+        advance; the finish says the old copy changed, and nothing is removed."""
+        source = self.personal.add(NAME, VALUES)
+        self.relay.refuse_advance = "not-admin"
+        result = move.to_relay(self.homes, NAME, CRED, private=False)
+        self.assertEqual(result.stage, "verified")
+        self.personal.checkpoint.objects[source]["revision"] = 2  # rotated meanwhile
+        self.relay.refuse_advance = None
+        done = move.resume(result.operation, self.homes)
+        self.assertEqual(done.stage, "finished")
+        self.assertIn("The old copy changed after it was copied (revision 1 is now 2)", done.message)
+        self.assertTrue(delete_ops.live(self.personal.policy, source))
+        self.assertNotIn("delete", [action for action, _a in self.relay.calls])
 
     def test_a_failed_test_keeps_the_source_and_a_resume_retests_with_the_condition(self):
         source = self.personal.add(NAME, VALUES)
@@ -293,6 +280,8 @@ class RelayMoves(MoveCase):
         self.assertTrue(self.ops()[0]["private"])
 
     def test_relay_to_team_is_a_fresh_credential_then_a_conditional_delete(self):
+        """Copy-only (2.0.0): the fresh team copy is tested through its new home and the relay row stays;
+        no delete is sent. The result names relay-delete for the old copy."""
         self.relay.rows[CRED] = {"name": CRED, "cid": CID, "incarnation": 3, "revision": 5, "state": "serving"}
         self.relay.grants = [{"credential": CRED, "person": "bob", "incarnation": 1, "revision": 2}]
         with self.assertRaisesRegex(SecretStoreError, "afresh"):
@@ -302,10 +291,9 @@ class RelayMoves(MoveCase):
         result = move.to_team(self.homes, CRED, source="relay", values=VALUES)
         self.assertEqual(result.stage, "finished")
         self.assertEqual(tested, [("team", CRED)])
-        delete = next(a for action, a in self.relay.calls if action == "delete")
-        self.assertEqual(delete["condition"], {"cid": CID, "incarnation": 3, "revision": 5})
-        self.assertEqual(delete["grants"], [{"person": "bob", "incarnation": 1, "revision": 2}])
-        self.assertNotIn(CRED, self.relay.rows)
+        self.assertNotIn("delete", [action for action, _a in self.relay.calls])
+        self.assertEqual(self.relay.rows[CRED]["state"], "serving")
+        self.assertIn(f"relay-delete --credential {CRED}", result.message)
 
     def test_a_failed_test_through_the_new_home_keeps_the_relay_row(self):
         self.relay.rows[CRED] = {"name": CRED, "cid": CID, "incarnation": 1, "revision": 1, "state": "serving"}
@@ -366,10 +354,11 @@ class OperationRecords(MoveCase):
     def test_open_lists_unfinished_moves_oldest_first(self):
         self.personal.add("a", VALUES)
         self.personal.add("b", VALUES)
-        self.personal.fail_push = 1
+        self.team.corrupt = True
         first = move.to_team(self.homes, "a")
+        self.team.corrupt = False
         second = move.to_team(self.homes, "b")
-        self.assertEqual((first.stage, second.stage), ("retire-committed", "finished"))
+        self.assertEqual((first.stage, second.stage), ("copied", "finished"))
         self.assertEqual([o["operation"] for o in self.homes.operations.open()], [first.operation])
 
 

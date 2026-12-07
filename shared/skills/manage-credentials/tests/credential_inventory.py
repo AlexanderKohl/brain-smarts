@@ -230,6 +230,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("brain_secrets_relay.py", "_request_make"), ("brain_secrets_relay.py", "_revoke"),
         ("brain_secrets_relay.py", "_suspend"), ("brain_secrets_relay.py", "_template"),
         ("admin_page/server.py", "App.act"), ("admin_page/operations.py", "Operations._applied"),
+        ("admin_page/operations.py", "Operations.run"),  # 2.0.0: the other-copy warning of relay-delete, names only
         ("admin_page/operations.py", "Operations._migration"), ("admin_page/operations.py", "Operations.relay"),
         ("admin_page/server.py", "register_main"),
         # Stage 3 (credential-admin-stage-3.md, 3D and 3E): a move's or a handover's message (entries, credentials,
@@ -238,9 +239,9 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("brain_secrets_relay.py", "_said"), ("brain_secrets_relay.py", "handover_start"),
         ("brain_secrets_relay.py", "handover_step"), ("brain_secrets_relay.py", "move_step"),
         ("team_relay/commands.py", "_put_operation"),
-        ("admin_page/operations.py", "Moves._progressed"), ("admin_page/operations.py", "Moves.check"),
-        ("admin_page/operations.py", "Moves.store"), ("admin_page/operations.py", "move_main"),
-        ("admin_page/operations.py", "stage3_state"), ("admin_page/server.py", "App._stage3")}),
+        ("admin_page/moves.py", "Moves._progressed"), ("admin_page/moves.py", "Moves.check"),
+        ("admin_page/moves.py", "Moves.store"), ("admin_page/moves.py", "move_main"),
+        ("admin_page/moves.py", "stage3_state"), ("admin_page/server.py", "App._stage3")}),
     # input(): a typed confirmation (an entry name, a write id), never a value; setup_store.py takes the
     # pasted team fingerprint, which is public
     "input": frozenset({("brain_secrets.py", "_delete"), ("brain_secrets.py", "_unfinished"), ("vault_credentials.py", "main"),
@@ -613,6 +614,10 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "admin_page/operations.py": "no value of its own: the commands behind the page's actions (/api/act), split out "
                                 "of admin_page/server.py and listed with it: they run the commands and the ticks "
                                 "signed with the store key (the stricter class)",
+    "admin_page/moves.py": "no value of its own: the Move screen's steps (moves and the sign-in handover), split "
+                           "out of admin_page/operations.py and listed with it: names, stages and codes",
+    "admin_page/update.py": "no value of its own: the update offer and the Install update job, split out of "
+                            "admin_page/operations.py and listed with it: versions, commits and file names",
     "admin_page/server.py": "no value of its own: names, states and codes on 127.0.0.1; listed here because it runs "
                             "the commands, the window host and the ticks signed with the store key (the stricter "
                             "class)",
@@ -640,8 +645,10 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
                                        "to the relay (its payload holds the refresh token), sealed to this "
                                        "computer's key and opened by it",
     "secret_store/move.py": "a static credential's values read from its source home and written to its "
-                            "destination (a vault put, or sealed to the relay); a register or delete request for a "
-                            "member",
+                            "destination (a vault put, or sealed to the relay); a register request for a member, "
+                            "and the removal of the move's own copy by a drop (a delete request for a member)",
+    "secret_store/move_warning.py": "a moved copy's value opened to check that it serves before an ordinary "
+                                    "delete of the other copy (skill 2.0.0); never returned or shown",
     "team_relay/handover.py": "the handover payload of a rotating sign-in (its refresh token) sealed to the relay; "
                               "an answered journal record published before the seal",
     "team_relay/payload.py": "the handover payload built from the sign-in's shared settings, grant and static "

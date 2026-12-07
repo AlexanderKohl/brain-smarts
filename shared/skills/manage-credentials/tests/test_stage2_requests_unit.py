@@ -328,7 +328,7 @@ class PreviewTests(Fixture):
     def test_delete_register_and_relay_account(self):
         deleted = preview.diff(self.draft("delete", {}, cid="c-3"), self.snap)
         self.assertEqual(deleted["delete"], {"objects": [{"id": "o-3", "kind": "oauth"}, {"id": "o-3g", "kind": "grant"}],
-                                             "indexes": ["index-p-alice", "index-p-bob"], "retire": "c-3"})
+                                             "indexes": ["index-p-alice", "index-p-bob"], "retire": "c-3", "move": None})
         self.assertEqual(deleted["lost"], ["alice", "bob"])
         doc, _staged = self.register()
         registered = preview.diff(doc, self.snap)

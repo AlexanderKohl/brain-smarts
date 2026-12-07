@@ -1,29 +1,32 @@
-"""Moves of a static credential between homes (design credential-admin-stage-3.md, V and V1): copy,
-verify, switch, retire; the source is never retired before the destination is verified.
+"""Moves of a static credential between homes (design credential-move-fix.md, skill 2.0.0): copy, verify,
+switch and stop. A move never retires, tombstones or deletes its source: the old copy stays until a person
+removes it with an ordinary delete.
 
   to_team(homes, name, source="personal"|"relay", values=None)      personal or relay -> team vault
   to_personal(homes, name, source="team"|"relay", values=None)      team or relay -> personal vault
   to_relay(homes, name, credential, private, source="personal"|"team")  a vault -> the relay
-  resume(operation, homes)                                           continue an open move
-  drop(operation, homes)                                             before verified: remove the destination
+  resume(operation, homes)                                           continue an open move, by its id
+  drop(operation, homes)                                             at copied or verified: remove this move's copy
   handover_retire(store, operations)                                 step 7 of the sign-in handover (3A Hooks)
 
-One operation record per move (V1) in <checkpoint folder>/operations.json: operation id, source and
-destination (home, name, group, object id or relay cid, revision), and a stage in step order: copied,
-verified, switched, retire-committed, retire-on-GitHub, finished (dropped ends a move that never reached
-verified). A stage is written before the step it names is taken, so a restart repeats the step, and every
-step is safe to repeat: a copy that is already there is found, not written twice; a retire whose id no
-longer resolves is on GitHub. The record holds names, ids and revisions, never a value. The move is
-finished only when the source no longer resolves: the store's verified state does not hold its object
-id, or relay-status has no row with its cid.
+One operation record per move in <checkpoint folder>/operations.json: operation id, source and destination
+(home, name, group, object id or relay cid, revision), and a stage in step order: copied, verified,
+switched, finished (dropped ends a move before its switch). Records a 1.4.0 computer wrote at
+retire-committed or retire-on-GitHub are read and finished without retiring; nothing writes those stages.
+A stage is written before the step it names is taken, so a restart repeats the step, and every step is
+safe to repeat: a copy that is already there is found, not written twice. The record holds names, ids and
+revisions, never a value.
 
-Retirement is the Stage 2 administrator transaction (R4, delete_ops.retire): an administrator's commit,
-or a team member's delete request that waits for one. A copy into the team vault is an administrator's
-put, or a member's register request (R4) sealed from the source's values. A relay mutation (advance,
-relay-serve, relay-delete) carries {cid, incarnation, revision} read from relay-status at that step, and a
-delete the complete grant set. While the relay reports migration-incomplete, or is older than 0.8.0,
-every move that involves the relay is refused. Sign-ins are not moved here: a rotating one is handed over
-(team_relay/handover.py); one that keeps its refresh token is signed in afresh at its new home."""
+One run lock: start, resume and drop reread the record and run to their result under the operations lock
+(Operations.run, run_new), and every publication is preceded by a _save that rechecks the stage, so a
+stale or cancelled runner never publishes. Under the lock every internal is lock-free.
+
+A copy into the team vault is an administrator's put, or a member's register request (R4) sealed from the
+source's values. A relay mutation (advance, put, test, relay-delete of this move's own row) carries
+{cid, incarnation, revision} read from relay-status at that step. While the relay reports
+migration-incomplete, or is older than 0.8.0, every move that involves the relay is refused. Sign-ins are
+not moved here: a rotating one is handed over (team_relay/handover.py); one that keeps its refresh token is
+signed in afresh at its new home."""
 
 from __future__ import annotations
 
@@ -39,7 +42,8 @@ from . import delete_ops, fileio
 from .errors import SecretStoreError
 
 SCHEMA = 1
-STAGES = ("copied", "verified", "switched", "retire-committed", "retire-on-GitHub", "finished")
+STAGES = ("copied", "verified", "switched", "finished")
+LEGACY_STAGES = ("retire-committed", "retire-on-GitHub")  # written by 1.4.0 only; read and finished
 ENDS = ("finished", "dropped")
 KINDS = {"to-team": ("personal", "relay"), "to-personal": ("team", "relay"), "to-relay": ("personal", "team")}
 DESTINATION = {"to-team": "team", "to-personal": "personal", "to-relay": "relay"}
@@ -53,12 +57,10 @@ PRIVACY_NOTE = ("Others may still hold the old value: the team vault gave it to 
                 "before you treat it as yours alone.")
 SIGNIN = ("{name} is a sign-in, not a plain entry: a rotating sign-in is handed over to the relay (handover), "
           "and one that keeps its refresh token is signed in afresh at its new home")
-
-
-class SourceChanged(SecretStoreError):
-    """A move to the relay whose source changed after its copy was made: the relay's row holds the old
-    value, so it is never accepted and the source is never retired on this path."""
-    code = "source-changed"
+CHANGED_UNDER = "the move changed under this step; resume it again"
+SWITCHED = ("this move has switched readers to the new copy; resume to finish it, then remove the copy you do not "
+            "want with an ordinary delete")
+WHERE = {"team": "the team vault", "personal": "your personal vault", "relay": "the relay"}
 
 
 def now() -> str:
@@ -80,16 +82,25 @@ def check(record: Any) -> dict:
           and side(record["source"]) and side(record["destination"])
           and record["source"]["home"] in KINDS[record["kind"]]
           and record["destination"]["home"] == DESTINATION[record["kind"]]
-          and record["stage"] in STAGES + ENDS and (record["request"] is None or isinstance(record["request"], str))
+          and record["stage"] in STAGES + LEGACY_STAGES + ENDS
+          and (record["request"] is None or isinstance(record["request"], str))
           and isinstance(record["created"], str) and isinstance(record["updated"], str))
     if not ok:
         raise SecretStoreError("a move's operation record is malformed; nothing was changed")
     return record
 
 
+def _operation_id(operation: Any) -> str:
+    if not (isinstance(operation, str) and OPERATION.fullmatch(operation)):
+        raise SecretStoreError("a move is named by its operation id (16 hex characters); nothing was changed")
+    return operation
+
+
 class Operations:
     """The move operations of this computer (V1), in one file under one lock. retire_requests keeps the
-    delete request a handover's retire wrote, by handover operation, so a retry never writes another."""
+    delete request a handover's retire wrote, by handover operation, so a retry never writes another.
+    run and run_new hold the lock from the reread to the result; under them only the *_unlocked methods
+    are used (the lock is not recursive). read, write and set_request are for callers outside a run."""
 
     def __init__(self, folder: Any) -> None:
         self.path = Path(folder) / "operations.json"
@@ -114,17 +125,42 @@ class Operations:
     def _save(self, doc: dict) -> None:
         fileio.write_durable(self.path, json.dumps(doc, sort_keys=True, indent=1).encode("utf-8"))
 
-    def read(self, operation: str) -> dict | None:
+    def _read_unlocked(self, operation: str) -> dict | None:
         found = self._load()["operations"].get(operation)
         return None if found is None else check(found)
 
-    def write(self, record: dict) -> dict:
+    def _record_unlocked(self, record: dict) -> dict:
         record = check({**record, "updated": now()})
-        with self.lock():
-            doc = self._load()
-            doc["operations"][record["operation"]] = record
-            self._save(doc)
+        doc = self._load()
+        doc["operations"][record["operation"]] = record
+        self._save(doc)
         return record
+
+    def _set_request_unlocked(self, key: str, rid: str | None) -> None:
+        doc = self._load()
+        if rid is None:
+            doc["retire_requests"].pop(key, None)
+        else:
+            doc["retire_requests"][key] = rid
+        self._save(doc)
+
+    def read(self, operation: str) -> dict | None:
+        return self._read_unlocked(operation)
+
+    def write(self, record: dict) -> dict:
+        with self.lock():
+            return self._record_unlocked(record)
+
+    def run(self, operation: str, step: Callable[[dict | None], Any]) -> Any:
+        """step(record) under the lock, the record reread inside it (None when there is none)."""
+        with self.lock():
+            return step(self._read_unlocked(operation))
+
+    def run_new(self, record: dict, step: Callable[[dict], Any]) -> Any:
+        """A new move's record written, then step(record), under one lock: the record is on disk before
+        the step's first publication."""
+        with self.lock():
+            return step(self._record_unlocked(record))
 
     def all(self) -> list[dict]:
         """Every move, oldest first (the order they were started in), then by operation id."""
@@ -140,12 +176,7 @@ class Operations:
 
     def set_request(self, key: str, rid: str | None) -> None:
         with self.lock():
-            doc = self._load()
-            if rid is None:
-                doc["retire_requests"].pop(key, None)
-            else:
-                doc["retire_requests"][key] = rid
-            self._save(doc)
+            self._set_request_unlocked(key, rid)
 
 
 @dataclass
@@ -228,7 +259,12 @@ def _values(store: Any, name: str, group: str | None) -> tuple[dict, dict]:
 
 
 def _save(homes: Homes, record: dict, stage: str, **changes: Any) -> dict:
-    return homes.operations.write({**record, **changes, "stage": stage})
+    """Write the record at stage, inside the run's lock, only while the canonical record is still the one
+    this step loaded (same stage, same updated): a runner whose record another runner moved on stops."""
+    canonical = homes.operations._read_unlocked(record["operation"])
+    if canonical is None or canonical["stage"] != record["stage"] or canonical["updated"] != record["updated"]:
+        raise SecretStoreError(CHANGED_UNDER)
+    return homes.operations._record_unlocked({**record, **changes, "stage": stage})
 
 
 def _result(record: dict, message: str) -> Result:
@@ -276,21 +312,21 @@ def _start_vault(homes: Homes, kind: str, name: str, source: str, group: str | N
             raise SecretStoreError(f"the {source} vault has no {name}")
     if homes.admin is not None and source != "relay":
         _status(homes)  # migration-incomplete disables every Stage 3 action
-    record = homes.operations.write(_new(kind, src, _side(dest, dest_home, name, group)))
-    return _continue(homes, record, (values, kinds))
+    record = _new(kind, src, _side(dest, dest_home, name, group))
+    return homes.operations.run_new(record, lambda r: _continue(homes, r, (values, kinds)))
 
 
 def to_team(homes: Homes, name: str, source: str = "personal", group: str | None = None,
             values: dict | None = None, kinds: dict | None = None) -> Result:
-    """personal -> team vault (the personal copy is retired once the team copy is verified), or relay ->
-    team vault with values typed afresh (the relay row is deleted once the team copy passes the test)."""
+    """personal -> team vault, or relay -> team vault with values typed afresh (verified by a test call
+    through the team vault). The old copy stays until you delete it."""
     return _start_vault(homes, "to-team", name, source, group, values, kinds)
 
 
 def to_personal(homes: Homes, name: str, source: str = "team", group: str | None = None,
                 values: dict | None = None, kinds: dict | None = None) -> Result:
     """team -> personal vault: relocation, not privacy (the result says others may still hold the value and
-    offers rotation); or relay -> personal vault with values typed afresh."""
+    offers rotation); or relay -> personal vault with values typed afresh. The old copy stays."""
     return _start_vault(homes, "to-personal", name, source, group, values, kinds)
 
 
@@ -298,7 +334,7 @@ def to_relay(homes: Homes, name: str, credential: str, private: bool, source: st
              group: str | None = None) -> Result:
     """A vault's static credential -> the relay record credential (made beforehand by relay-record, or a
     request where the person is not an administrator). private: the record must be private and owned by
-    this person, and the source is the personal vault (decision 3). The source stays until serving."""
+    this person, and the source is the personal vault (decision 3). The source stays until you delete it."""
     homes.ready()
     if source not in KINDS["to-relay"]:
         raise SecretStoreError(f"a move to the relay starts from the personal or team vault, not {source}")
@@ -321,16 +357,20 @@ def to_relay(homes: Homes, name: str, credential: str, private: bool, source: st
     values, kinds = _values(store, name, group)
     src = _side(store, source, name, group)
     dest = {"home": "relay", "name": credential, "group": None, "id": None, "cid": record["cid"], "revision": None}
-    op = homes.operations.write(_new("to-relay", src, dest, private))
-    return _continue(homes, op, (values, kinds))
+    return homes.operations.run_new(_new("to-relay", src, dest, private),
+                                    lambda r: _continue(homes, r, (values, kinds)))
 
 
 # ---------------------------------------------------------------- the steps
 
-def resume(operation: Any, homes: Homes) -> Result:
-    """Continue an open move from its stage (V1 crash table); operation is an id or a record."""
+def resume(operation: str, homes: Homes) -> Result:
+    """Continue an open move from its stage, under the run lock; operation is its id, nothing else."""
     homes.ready()
-    record = homes.operations.read(operation) if isinstance(operation, str) else check(operation)
+    _operation_id(operation)
+    return homes.operations.run(operation, lambda record: _resume(homes, operation, record))
+
+
+def _resume(homes: Homes, operation: str, record: dict | None) -> Result:
     if record is None:
         raise SecretStoreError(f"there is no move {operation}")
     if record["stage"] in ENDS:
@@ -349,22 +389,26 @@ def _continue(homes: Homes, record: dict, fresh: tuple | None) -> Result:
         record, stop = _switch(homes, record)
         if stop is not None:
             return _result(record, stop)
-    if record["stage"] in ("switched", "retire-committed"):
-        record, stop = _retire(homes, record)
-        if stop is not None:
-            return _result(record, stop)
-    return _finish(homes, record)
+    return _finish(homes, record)  # switched, or a 1.4.0 record at a legacy stage
+
+
+def _foreign(home: str, name: str) -> str:
+    return (f"The {home} vault already holds an entry named {name} that this move did not write; it is not verified "
+            "or removed by this move; rename or delete it by hand, or drop the move.")
 
 
 def _copy(homes: Homes, record: dict, fresh: tuple | None) -> tuple[dict, str | None]:
-    """copied -> verified: the copy is written once (found, not written again, on a retry), then verified."""
+    """copied -> verified: the copy is written once (found, not written again, on a retry), then verified.
+    Only an object this move wrote is recorded and verified: one this run's put made (revision 1), one this
+    move's register request created, or the id an earlier run of this move recorded."""
     if record["destination"]["home"] == "relay":
         return _copy_relay(homes, record, fresh)
+    from . import request
     dest_home, src = record["destination"]["home"], record["source"]
     name, group = record["destination"]["name"], record["destination"]["group"]
     dest = homes.store(dest_home)
-    if _object(dest, name, group) is None:
-        from . import request
+    found = _object(dest, name, group)
+    if found is None:
         if record["request"] is not None and request._existing(dest, record["request"]):
             return record, f"The register request {record['request']} for {name} waits for an administrator."
         if src["home"] != "relay":
@@ -374,13 +418,21 @@ def _copy(homes: Homes, record: dict, fresh: tuple | None) -> tuple[dict, str | 
                             "drop this move and start it again with the values typed afresh.")
         values, kinds = fresh
         if dest_home == "team" and not delete_ops._is_admin(dest):
+            record = _save(homes, record, "copied")  # the stage that authorises the request
             path = request.make(dest, "register", {"name": name, "kind": "static"}, values=values, kinds=kinds)
             rid = str(path).rsplit("/", 1)[-1].split(".", 1)[0]
             record = _save(homes, record, "copied", request=rid)
             return record, f"The register request {rid} for {name} is written; an administrator approves it."
+        record = _save(homes, record, "copied")  # the stage that authorises the put
         dest.put_entry(name, values, field_kinds=kinds, group=group)
         dest = homes.store(dest_home)
-        record = _save(homes, record, "copied", destination=_side(dest, dest_home, name, group))  # drop finds it
+        side = _side(dest, dest_home, name, group)
+        if side["id"] is None or side["revision"] != 1:  # the put updated an entry someone else wrote meanwhile
+            return record, _foreign(dest_home, name)
+        record = _save(homes, record, "copied", destination=side)  # drop finds it
+    elif found != record["destination"]["id"] and not (
+            record["request"] is not None and record["request"] in request.team_applied(dest)):
+        return record, _foreign(dest_home, name)
     side = _side(dest, dest_home, name, group)
     if src["home"] == "relay":
         verified = homes.test is not None and homes.test(dest_home, name) is True
@@ -392,9 +444,17 @@ def _copy(homes: Homes, record: dict, fresh: tuple | None) -> tuple[dict, str | 
     return _save(homes, record, "verified", destination=side, request=None), None
 
 
+def _changed(text: str) -> SecretStoreError:
+    error = SecretStoreError(text)
+    error.code = "source-changed"  # the page's registered code for it
+    return error
+
+
 def _copy_relay(homes: Homes, record: dict, fresh: tuple | None) -> tuple[dict, str | None]:
     """copied -> verified at the relay: a put sealed from the source (revision 1) when no row exists, a
-    retest with the condition read now when the row waits in pending-test; verified once tested."""
+    retest with the condition read now when the row waits in pending-test; verified once tested. A row of
+    this move's cid is refused when its revision is not 1, or when the vault source's revision is no longer
+    the recorded one: a static row stays at revision 1 however the source changes."""
     from team_relay import envelope
     from team_relay.commands import condition_of
     dest, src = record["destination"], record["source"]
@@ -402,19 +462,23 @@ def _copy_relay(homes: Homes, record: dict, fresh: tuple | None) -> tuple[dict, 
     row = _row(_status(homes), name)
     if row is not None and row.get("cid") != dest["cid"]:
         raise SecretStoreError(f"the relay's row {name} has another credential id; the move stops")
-    if row is not None and src["home"] != "relay":
+    if row is not None and row.get("revision") != 1:
+        raise _changed(f"the relay's row {name} changed after this move sealed it; drop the move and start it again")
+    if row is not None:
         changed = _source_changed(homes, record)
         if changed is not None:  # the row was sealed from an older revision of the source: never accepted
-            raise SourceChanged(_source_changed_text(src["name"], src["revision"], changed["revision"]))
+            raise _changed(_source_changed_text(src["name"], src["revision"], changed["revision"]))
     if row is None:
         values = (fresh or _values(homes.store(src["home"]), src["name"], src["group"]))[0]
         sealed = envelope.seal(homes.relay_public, name, 1, dict(values), dest["cid"])
+        record = _save(homes, record, "copied")  # the stage that authorises the put
         answer = homes.admin("put", {"credential": name, "revision": 1, "envelope": sealed})
         if answer.get("test") != "passed":
             return record, (f"The relay's test of {name} did not pass ({answer.get('test')}); the source is kept. "
                             "Resume to test again, or drop the move.")
         row = _row(_status(homes), name)
     elif row.get("state") == "pending-test":
+        record = _save(homes, record, "copied")  # the stage that authorises the test
         answer = homes.admin("test", {"credential": name, "condition": condition_of(row)})
         if answer.get("test") != "passed":
             return record, f"The relay's test of {name} failed again; the source is kept."
@@ -440,6 +504,7 @@ def _switch(homes: Homes, record: dict) -> tuple[dict, str | None]:
                 return record, f"The relay shows no row {name} of this move; run relay-status."
             if row["state"] != before:
                 continue
+            record = _save(homes, record, "verified")  # the stage that authorises the advance
             try:
                 homes.admin("advance", {"credential": name, "to": to, "condition": condition_of(row)})
             except RelayRefused as refusal:
@@ -451,153 +516,193 @@ def _switch(homes: Homes, record: dict) -> tuple[dict, str | None]:
     return _save(homes, record, "switched"), None
 
 
-def _retire(homes: Homes, record: dict) -> tuple[dict, str | None]:
-    """switched or retire-committed -> retire-on-GitHub: retire-committed is written before the retire, so
-    a crash or a refused push repeats it; a retire that finds the source gone only advances the stage."""
-    src = record["source"]
-    changed = _source_changed(homes, record)
-    if changed is not None:
-        return _back_to_copied(homes, record, changed)
-    if record["stage"] != "retire-committed":
-        record = _save(homes, record, "retire-committed")
-    if src["home"] == "relay":
-        return _retire_relay(homes, record)
-    try:
-        outcome = delete_ops.retire(homes.store(src["home"]), src["id"], record["request"])
-    except SecretStoreError as error:
-        return record, (f"The retire of {src['name']} did not reach GitHub ({error}); the move stays open. "
-                        "Resume it to push the retire again.")
-    if outcome.state == "requested":
-        record = _save(homes, record, "retire-committed", request=outcome.request)
-        return record, (f"The delete request {outcome.request} for {src['name']} waits for an administrator; "
-                        "the move stays open until it is approved.")
-    return _save(homes, record, "retire-on-GitHub", request=None), None
-
-
 def _source_changed(homes: Homes, record: dict) -> dict | None:
-    """The source side as it is now when its revision is no longer the one the record verified the copy
-    against, else None. A vault source is compared by its object's revision in the verified state (an
-    object that no longer resolves is left to the retire, which finds it on GitHub); a relay source by
-    its row's revision, when the row of its cid is still there."""
+    """A vault source as it is now when its object's revision is no longer the recorded one, else None
+    (also None for a relay source, and for a source that no longer resolves)."""
     src = record["source"]
-    if src["revision"] is None:
+    if src["home"] == "relay" or src["revision"] is None or src["id"] is None:
         return None
-    if src["home"] == "relay":
-        row = _row(_status(homes), src["name"])
-        if row is None or row.get("cid") != src["cid"] or row.get("revision") == src["revision"]:
-            return None
-        return {**src, "revision": row.get("revision")}
     store = homes.store(src["home"])
-    if src["id"] is None or not delete_ops.live(store.policy, src["id"]):
+    if not delete_ops.live(store.policy, src["id"]):
         return None
     revision = store.checkpoint.objects[src["id"]]["revision"]
     return None if revision == src["revision"] else {**src, "revision": revision}
 
 
-def _back_to_copied(homes: Homes, record: dict, changed: dict) -> tuple[dict, str | None]:
-    """The source changed after the copy was verified: nothing is retired, an open delete request of
-    the source is withdrawn, and the move goes back to copied with the source's new revision, so the
-    copy is verified again against it (or the move is dropped)."""
-    src = record["source"]
-    if src["home"] != "relay" and record["request"] is not None:
-        from . import request
-        store = homes.store(src["home"])
-        if request._existing(store, record["request"]):
-            request.decline(store, record["request"])
-    if record["destination"]["home"] == "relay":
-        # The relay's row holds the old value and the relay returns none to compare: the source keeps the
-        # revision the copy was made from, so _copy_relay refuses the row until the move is dropped.
-        _save(homes, record, "copied", request=None)
-        raise SourceChanged(_source_changed_text(src["name"], src["revision"], changed["revision"]))
-    record = _save(homes, record, "copied", source=changed, request=None)
-    return record, (f"{src['name']} changed in its old home after the copy was verified (revision {src['revision']} "
-                    f"is now {changed['revision']}); nothing was retired. Resume to verify the copy again, or drop "
-                    "the move.")
-
-
 def _source_changed_text(name: str, was: Any, now_: Any) -> str:
-    return (f"{name} changed in its old home after it was copied to the relay (revision {was} is now {now_}); "
-            "nothing was retired. Drop the move and start it again.")
-
-
-def _retire_relay(homes: Homes, record: dict) -> tuple[dict, str | None]:
-    """relay-delete of the source row with {cid, incarnation, revision} and the grant set read now (V1)."""
-    from team_relay.client import RelayRefused
-    from team_relay.commands import condition_of, grant_set_of
-    name, cid = record["source"]["name"], record["source"]["cid"]
-    status = _status(homes)
-    row = _row(status, name)
-    if row is not None and row.get("cid") == cid:
-        want, grants = condition_of(row), grant_set_of(status, name)
-        if want is None or grants is None:
-            return record, f"The relay's row {name} reports no incarnation; delete it by hand after relay-status."
-        try:
-            homes.admin("delete", {"credential": name, "condition": want, "grants": grants})
-        except RelayRefused as refusal:
-            return record, f"The relay refused to delete {name} ({refusal.code}); resume the move."
-    return _save(homes, record, "retire-on-GitHub"), None
+    return (f"{name} changed after this move sealed it (revision {was} is now {now_}); drop the move and start "
+            "it again")
 
 
 def _resolves(homes: Homes, record: dict) -> bool:
+    """Whether the move's source still resolves: a vault object live in the verified state, or a relay row
+    with the recorded cid in relay-status."""
     src = record["source"]
     if src["home"] == "relay":
         return any(r.get("cid") == src["cid"] for r in _status(homes).get("credentials") or ())
     return delete_ops.live(homes.store(src["home"]).policy, src["id"])
 
 
-def _finish(homes: Homes, record: dict) -> Result:
-    """retire-on-GitHub -> finished, only once the source no longer resolves."""
+def _copy_resolves(homes: Homes, record: dict) -> bool:
+    """Whether the move's recorded copy still resolves: a vault object by its id, a relay row by its cid."""
+    dest = record["destination"]
+    if dest["home"] == "relay":
+        return any(r.get("cid") == dest["cid"] for r in _status(homes).get("credentials") or ())
+    return dest["id"] is not None and delete_ops.live(homes.store(dest["home"]).policy, dest["id"])
+
+
+def _drift(homes: Homes, record: dict) -> str | None:
+    """Once more before finished, with both copies resolving: vault-to-vault the two values, a vault source
+    to the relay its object's revision; a move from the relay compares nothing."""
     src, dest = record["source"], record["destination"]
-    if _resolves(homes, record):
-        record = _save(homes, record, "retire-committed")
-        return _result(record, f"{src['name']} still resolves in its old home; resume the move.")
-    record = _save(homes, record, "finished")
-    where = {"team": "the team vault", "personal": "your personal vault", "relay": "the relay"}[dest["home"]]
-    message = f"{src['name']} is moved to {where} as {dest['name']}; the old copy is retired."
+    if src["home"] == "relay":
+        return None
+    changed = _source_changed(homes, record)
+    if changed is not None:
+        return (f"the old copy changed after it was copied (revision {src['revision']} is now {changed['revision']}); "
+                "check which value is right before you delete either")
+    if dest["home"] != "relay" and (_values(homes.store(dest["home"]), dest["name"], dest["group"])[0]
+                                    != _values(homes.store(src["home"]), src["name"], src["group"])[0]):
+        return "the two copies no longer hold the same value; check which value is right before you delete either"
+    return None
+
+
+def _how_to_delete(src: dict) -> str:
+    if src["home"] == "relay":
+        return f"brain_secrets.py relay-delete --credential {src['name']}"
+    team = " --group " + src["group"] if src["group"] else ""
+    return f"brain_secrets.py delete --entry {src['name']}{team}"
+
+
+def _finish(homes: Homes, record: dict) -> Result:
+    """switched (or a 1.4.0 legacy stage) -> finished. Nothing is retired. A legacy record's own open delete
+    request is declined first, the only decline the engine makes. The two copies are compared only when
+    both resolve, and no comparison error blocks finished."""
+    src, dest = record["source"], record["destination"]
+    notes = []
+    legacy = record["stage"] in LEGACY_STAGES
+    if legacy and src["home"] != "relay" and record["request"] is not None:
+        from . import request
+        store = homes.store(src["home"])
+        if request._existing(store, record["request"]):
+            record = _save(homes, record, record["stage"])  # the stage that authorises the decline
+            request.decline(store, record["request"])
+            notes.append(f"the delete request {record['request']} this move wrote under the earlier version is "
+                         "withdrawn; the old copy stays until you delete it.")
+    source, copy = _resolves(homes, record), _copy_resolves(homes, record)
+    if source and copy:
+        try:
+            drift = _drift(homes, record)
+        except SecretStoreError as error:
+            drift = f"the two copies could not be compared ({error})"
+        if drift is not None:
+            notes.append(drift[0].upper() + drift[1:] + ".")
+    record = _save(homes, record, "finished", request=None)
+    where, old = WHERE[dest["home"]], WHERE[src["home"]]
+    if copy:
+        message = f"{src['name']} is copied to {where} as {dest['name']} and the new copy serves."
+    else:
+        message = f"{src['name']} was copied to {where} as {dest['name']}; that copy no longer resolves (deleted by hand)."
+    if source:
+        message += (f" The old copy in {old} is unchanged; remove it with an ordinary delete when you are sure the "
+                    f"new one is right ({_how_to_delete(src)}).")
+    elif legacy:
+        message += " The old copy was already retired by the earlier version."
+    else:
+        message += f" The old copy in {old} no longer resolves."
+    message = " ".join([message, *notes])
     return _result(record, message + (" " + PRIVACY_NOTE if record["rotate"] else ""))
 
 
-def drop(operation: Any, homes: Homes) -> Result:
-    """Before verified only: the move's open register request, if any, is withdrawn (it holds the sealed
-    value); the destination copy this move recorded, by its object id or relay cid, is removed (its own
-    retirement, or relay-delete with the condition read now), never another entry of the same name; and
-    the move ends dropped. The source was never touched."""
+# ---------------------------------------------------------------- drop
+
+def drop(operation: str, homes: Homes) -> Result:
+    """At copied or verified only, under the run lock; operation is its id, nothing else. While the source
+    resolves: the move's open register request is withdrawn (it holds the sealed value) and the copy this
+    move recorded, by its object id or relay cid, is removed (its own retirement, or relay-delete with the
+    condition read now), never another entry of the same name and never the source. When the source no
+    longer resolves, nothing is removed or declined, and the result names what is left."""
     homes.ready()
-    record = homes.operations.read(operation) if isinstance(operation, str) else check(operation)
+    _operation_id(operation)
+    return homes.operations.run(operation, lambda record: _drop(homes, operation, record))
+
+
+def _left(homes: Homes, record: dict) -> list[str]:
+    """What a drop with the source gone leaves: the recorded copy that resolves, the open register request."""
+    from . import request
+    dest, left = record["destination"], []
+    state = "verified" if record["stage"] == "verified" else "not verified"
+    if _copy_resolves(homes, record):
+        left.append(f"the recorded copy at {dest['home']}/{dest['name']} ({state})")
+    if dest["home"] != "relay" and record["request"] is not None and request._existing(
+            homes.store(dest["home"]), record["request"]):
+        left.append(f"the open register request {record['request']}")
+    return left
+
+
+def _same_value(homes: Homes, record: dict, store: Any, oid: str) -> bool:
+    """A vault source's value equals the value of the recorded object oid, read by its name."""
+    src, dest = record["source"], record["destination"]
+    if _object(store, dest["name"], dest["group"]) != oid:
+        return False
+    try:
+        return (_values(store, dest["name"], dest["group"])[0]
+                == _values(homes.store(src["home"]), src["name"], src["group"])[0])
+    except SecretStoreError:
+        return False
+
+
+def _drop(homes: Homes, operation: str, record: dict | None) -> Result:
+    from . import request
     if record is None:
         raise SecretStoreError(f"there is no move {operation}")
-    if record["stage"] != "copied":
-        raise SecretStoreError(f"the move is {record['stage']}; only a move that never verified is dropped")
+    if record["stage"] == "dropped":
+        raise SecretStoreError("the move is dropped already; nothing was changed")
+    if record["stage"] not in ("copied", "verified"):
+        raise SecretStoreError(SWITCHED)
+    name = record["source"]["name"]
+    if not _resolves(homes, record):
+        left = _left(homes, record)
+        record = _save(homes, record, "dropped")
+        return _result(record, f"The move of {name} is dropped. The old copy of {name} no longer resolves, so "
+                               f"nothing is removed; left: {'; '.join(left) if left else 'nothing'}.")
     dest, remains = record["destination"], ""
     if dest["home"] == "relay":
         from team_relay.commands import condition_of, grant_set_of
         status = _status(homes)
         row = _row(status, dest["name"])
         if row is not None and row.get("cid") == dest["cid"]:
+            record = _save(homes, record, record["stage"])  # the stage that authorises the removal
             homes.admin("delete", {"credential": dest["name"], "condition": condition_of(row),
                                    "grants": grant_set_of(status, dest["name"]) or []})
     else:
         store = homes.store(dest["home"])
         oid = dest["id"]  # only this move's own copy, never another entry of the same name
         if record["request"] is not None:
-            from . import request
             if request._existing(store, record["request"]):  # still open: it holds the sealed value
+                record = _save(homes, record, record["stage"])  # the stage that authorises the decline
                 request.decline(store, record["request"])
             elif oid is None and record["request"] in request.team_applied(store):
                 oid = _object(store, dest["name"], dest["group"])  # approved: the object it created, by name
-            record = _save(homes, record, "copied", request=None,
+            record = _save(homes, record, record["stage"], request=None,
                            destination=_side(store, dest["home"], dest["name"], dest["group"]) if oid else dest)
         if oid is not None and oid != record["source"]["id"]:
-            outcome = delete_ops.retire(store, oid)
-            if outcome.state == "requested":  # a member's retire: one delete request for an administrator
-                remains = (f" The delete request {outcome.request} for the {dest['home']} copy waits for an "
-                           "administrator; the copy stays until it is approved.")
+            if (record["stage"] == "copied" and record["source"]["home"] != "relay"
+                    and not _same_value(homes, record, store, oid)):
+                # a 1.4.0 record may hold an id it adopted by name: only a copy of the source's value is removed
+                remains = (f" The {dest['home']} vault's entry {dest['name']} that this move recorded does not hold "
+                           "the source's value; it remains (delete it by hand if it is the copy).")
+            else:
+                record = _save(homes, record, record["stage"])  # the stage that authorises the removal
+                outcome = delete_ops.retire(store, oid)
+                if outcome.state == "requested":  # a member's removal: one delete request for an administrator
+                    remains = (f" The delete request {outcome.request} for the {dest['home']} copy waits for an "
+                               "administrator; the copy stays until it is approved.")
         elif oid is None and _object(store, dest["name"], dest["group"]) is not None:
             remains = (f" The {dest['home']} vault holds an entry named {dest['name']} that this move did not record "
                        "as its copy; it remains (delete it by hand if it is the copy).")
     record = _save(homes, record, "dropped", request=None)
-    return _result(record, f"The move of {record['source']['name']} is dropped; the source is unchanged."
-                   + remains)
+    return _result(record, f"The move of {name} is dropped; the source is unchanged." + remains)
 
 
 # ---------------------------------------------------------------- the handover's retire (3A, H3 step 7)
@@ -605,12 +710,21 @@ def drop(operation: Any, homes: Homes) -> Result:
 def handover_retire(store: Any, operations: Operations) -> Callable[[dict], bool]:
     """Hooks.retire for team_relay.handover: the retirement of a handover record's source sign-in, by the
     grant object id its journal key names (an administrator transaction for a team entry). True once the
-    tombstone is on GitHub; safe to call again (a member's delete request is written once)."""
+    tombstone is on GitHub; safe to call again (a member's delete request is written once). When the
+    request cannot be recorded (the operations lock is held), the request just filed is declined and the
+    lock's message raised, so the retry files one request, not a second beside an unrecorded one."""
     def retire(record: dict) -> bool:
         grant_id = record["key"].rsplit("/", 1)[-1]
         if record["source"]["repository"] != (store.open() or store).policy.repository:
             raise SecretStoreError("the handover's source is in another repository; nothing was retired")
-        outcome = delete_ops.retire(store, grant_id, operations.request_of(record["operation"]))
-        operations.set_request(record["operation"], outcome.request)
+        known = operations.request_of(record["operation"])
+        outcome = delete_ops.retire(store, grant_id, known)
+        try:
+            operations.set_request(record["operation"], outcome.request)
+        except SecretStoreError:
+            if outcome.request is not None and outcome.request != known:
+                from . import request
+                request.decline(store.open() or store, outcome.request)
+            raise
         return outcome.state == "on-github"
     return retire

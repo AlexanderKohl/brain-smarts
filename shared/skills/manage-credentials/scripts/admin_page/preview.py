@@ -23,8 +23,11 @@ The result, for every action:
   register   {"name", "kind", "fields", "owner", "readers", "suspended_on"}: field names only, never a
              value; suspended_on lists every credential id that suspends the requester (R1), and
              request.approve refuses while it is not empty.
-  delete     {"objects": [{"id", "kind"}], "indexes": [ids], "retire": cid}: every object and index the
-             approval tombstones or rewrites, and the credential id retired for good.
+  delete     {"objects": [{"id", "kind"}], "indexes": [ids], "retire": cid, "move": {...} or None}: every
+             object and index the approval tombstones or rewrites, the credential id retired for good, and,
+             when this computer's move operations (moves) hold a move whose source is that credential,
+             {"operation", "home", "name"} of it and its new copy, shown as "written by move <operation>;
+             its new copy is <home>/<name>" (design credential-move-fix.md).
 
 Names, logins, ids and account addresses only: the preview never opens an object. A stale request is
 still described (with its reason) when its credential exists, so the administrator sees why; its
@@ -116,20 +119,31 @@ def _register(doc: dict, snap: Any, out: dict) -> None:
                        "readers": sorted(readers, key=_fold), "suspended_on": _suspended_on(snap, owner)}
 
 
-def _delete(doc: dict, snap: Any, out: dict) -> None:
+def _move_line(moves: Any, cid: str) -> dict | None:
+    """The move of this computer whose source is cid (any stage but dropped) and its new copy, or None."""
+    for record in moves or ():
+        if record.get("stage") != "dropped" and (record.get("source") or {}).get("cid") == cid:
+            dest = record.get("destination") or {}
+            return {"operation": record.get("operation"), "home": dest.get("home"), "name": dest.get("name")}
+    return None
+
+
+def _delete(doc: dict, snap: Any, out: dict, moves: Any = None) -> None:
     from secret_store import access
     from secret_store import request as requests
     policy, cid = snap.policy, doc["cid"]
     oids = policy.by_cid[cid]
     out["delete"] = {"objects": [{"id": o, "kind": policy.doc["assignments"][o]["kind"]} for o in sorted(oids)],
-                     "indexes": requests.credential_indexes(policy, cid), "retire": cid}
+                     "indexes": requests.credential_indexes(policy, cid), "retire": cid,
+                     "move": _move_line(moves, cid)}
     readers = access.readers_v2(policy.doc, policy.doc["assignments"][oids[0]])
     out["rows"].append(_row("readers", sorted(readers), []))
     out["lost"] = sorted(readers, key=_fold)
 
 
-def diff(request: dict, snapshot: Any) -> dict:
-    """The before-and-after of one request against the verified snapshot (R3)."""
+def diff(request: dict, snapshot: Any, moves: Any = None) -> dict:
+    """The before-and-after of one request against the verified snapshot (R3). moves: this computer's move
+    records (secret_store.move.Operations.all), for the line a delete request a move wrote gains."""
     from secret_store import request as requests
     from secret_store.errors import SecretStoreError
     from secret_store.policy import object_hash
@@ -143,7 +157,7 @@ def diff(request: dict, snapshot: Any) -> dict:
         if doc["action"] == "register":
             _register(doc, snapshot, out)
         elif doc["action"] == "delete":
-            _delete(doc, snapshot, out)
+            _delete(doc, snapshot, out, moves)
         else:
             _access_rows(doc, snapshot, out)
     except (SecretStoreError, KeyError) as error:

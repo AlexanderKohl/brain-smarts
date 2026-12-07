@@ -10,7 +10,7 @@ window.AdminPageMoves = function (core) {
   const {$, HOMES, KINDS, S, act, action, canAct, codeText, confirmBox, fill, h, inv, isAdmin, pill, setStatus} = core;
 
   // The steps in their order (a sequence, SMART-RULE-0027): V1 for a move, H3 for a handover.
-  const MOVE_STEPS = ["copied", "verified", "switched", "retire-committed", "retire-on-GitHub", "finished"];
+  const MOVE_STEPS = ["copied", "verified", "switched", "finished"];  // 2.0.0: copy-only; legacy stages finish
   const HANDOVER_STEPS = ["fenced", "sealed", "sent", "tested", "activated", "retire-committed", "finished"];
   const text = () => S.explain.stage3;
   const st = () => inv().stage3 || null;
@@ -49,12 +49,9 @@ window.AdminPageMoves = function (core) {
     if (blocked) return off(blocked);
     const f = {operation: m.operation};
     const label = text().move_stages[m.stage] || m.stage;
-    if (m.stage === "copied") {  // V1: before verified the page offers to continue or to drop the new copy
+    if (m.stage === "copied" || m.stage === "verified") {  // 2.0.0: before the switch the page offers to drop the new copy
       return [stepButton("move-resume", label, f),
-        stepButton("move-drop", "Drop the new copy", f, {danger: true, confirm: {lines: [h("p", {}, "The new copy is removed; the old one was never touched.")]}})];
-    }
-    if (m.stage === "retire-committed" && m.requested) {
-      return [h("span", {class: "muted small"}, "A request waits for an administrator. "), stepButton("move-resume", "Check again", f)];
+        stepButton("move-drop", "Drop the new copy", f, {danger: true, confirm: {lines: [h("p", {}, "The new copy this move made is removed; the old one was never touched.")]}})];
     }
     return stepButton("move-resume", label, f);
   }
@@ -65,7 +62,7 @@ window.AdminPageMoves = function (core) {
         h("td", {}, h("strong", {}, m.source.name), m.private ? pill("private") : null),
         h("td", {}, HOMES[m.source.home] + (m.source.group ? " / " + m.source.group : "")),
         h("td", {}, HOMES[m.destination.home] + (m.destination.name !== m.source.name ? " as " + m.destination.name : "")),
-        h("td", {}, steps(MOVE_STEPS, m.stage, text().move_stages), m.rotate ? h("p", {class: "note small"}, text().privacy_note) : null),
+        h("td", {}, steps(MOVE_STEPS, m.stage.startsWith("retire-") ? "switched" : m.stage, text().move_stages), m.rotate ? h("p", {class: "note small"}, text().privacy_note) : null),
         h("td", {}, moveNext(m)))));
   }
 
@@ -169,7 +166,7 @@ window.AdminPageMoves = function (core) {
     if (s.gate) { out.push(off(s.gate)); return out; }
     out.push(stepButton("move-start", "Move " + c.name + " to the relay as " + target.name,
       withGroup({kind: "to-relay", name: c.name, source: c.home, credential: target.name, ...(target.private ? {private: true} : {})}, c.group),
-      {confirm: {lines: [h("p", {}, "The relay tests the copy; the " + HOMES[c.home].toLowerCase() + " copy is retired only once the relay serves it.")]}}));
+      {confirm: {lines: [h("p", {}, "The relay tests the copy and then serves it; the " + HOMES[c.home].toLowerCase() + " copy stays until you delete it.")]}}));
     return out;
   }
 
@@ -180,7 +177,7 @@ window.AdminPageMoves = function (core) {
     const out = [];
     const vault = (kind, label, lines) => (s.vault_gate ? off(s.vault_gate)
       : stepButton("move-start", label, withGroup({kind, name: c.name, source: c.home}, c.group), {confirm: {lines}}));
-    if (c.home === "personal") out.push(h("div", {class: "actions"}, vault("to-team", "Move to the team vault", [h("p", {}, "The team copy is verified against yours before yours is retired.")])), ...toRelay(c));
+    if (c.home === "personal") out.push(h("div", {class: "actions"}, vault("to-team", "Move to the team vault", [h("p", {}, "The team copy is verified against yours; yours stays until you delete it.")])), ...toRelay(c));
     if (c.home === "team") out.push(h("p", {class: "note"}, text().relocation + " " + text().privacy_note),
       h("div", {class: "actions"}, vault("to-personal", "Move to my personal vault", [h("p", {}, text().relocation), h("p", {}, text().privacy_note)])), ...toRelay(c));
     if (c.home === "relay") {

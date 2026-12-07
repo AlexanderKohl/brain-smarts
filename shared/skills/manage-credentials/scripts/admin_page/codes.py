@@ -133,6 +133,7 @@ STAGE3 = frozenset({
     "no-handover",            # the relay has no handover for this provider (only HighLevel is handed over)
     "no-cid",                 # the relay record has no credential id (schema 1): migrate first
     "source-changed",         # a move to the relay whose source changed after the copy: drop it, start again
+    "other-copy-not-serving",  # 2.0.0: a delete of a moved copy whose other copy does not serve; DELETE ANYWAY
 })
 
 # A person-wide suspension or its clearing (brain_secrets_relay.suspend_person): each part done, in the
@@ -163,9 +164,11 @@ UPDATE = frozenset({
 REGISTRY = frozenset(LIFECYCLE | REQUEST | LOAD | EVENT_KINDS | EXCEPTIONS | COMMIT_REFUSALS | STAGE2 | RELAY
                      | STAGE3 | SUSPENSION | UPDATE)
 
-# The stages a move and a handover report with "progressed" (secret_store/move.py STAGES and ENDS;
-# secret_store/handover_record.py STATES, and "finished" once handover.py removes the record). They are
-# states, as a relay row's state is, not codes; the page shows each with its own text.
+# The stages a move and a handover report with "progressed" (secret_store/move.py STAGES, LEGACY_STAGES and
+# ENDS; secret_store/handover_record.py STATES, and "finished" once handover.py removes the record). They are
+# states, as a relay row's state is, not codes; the page shows each with its own text. Since skill 2.0.0 a
+# move copies, verifies, switches and stops: the old copy stays until you delete it. retire-committed and
+# retire-on-GitHub are kept only to list a move a 1.4.0 computer left open; nothing writes them now.
 MOVE_STAGES = ("copied", "verified", "switched", "retire-committed", "retire-on-GitHub", "finished", "dropped")
 HANDOVER_STATES = ("fenced", "sealed", "sent", "tested", "activated", "retire-committed", "retired", "abandoned",
                    "recovery", "finished")

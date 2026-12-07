@@ -394,11 +394,15 @@
           "anyOf": [{"type": "null"}, {
             "type": "object",
             "additionalProperties": false,
-            "required": ["objects", "indexes", "retire"],
+            "required": ["objects", "indexes", "retire", "move"],
             "properties": {
               "objects": {"type": "array", "items": {"$ref": "#/$defs/name"}},
               "indexes": {"type": "array", "items": {"$ref": "#/$defs/name"}},
-              "retire": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]}
+              "retire": {"anyOf": [{"$ref": "#/$defs/name"}, {"type": "null"}]},
+              "move": {"anyOf": [{"type": "null"}, {"type": "object", "additionalProperties": false,
+                "required": ["operation", "home", "name"],
+                "properties": {"operation": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+                  "home": {"enum": ["personal", "team", "relay"]}, "name": {"$ref": "#/$defs/name"}}}]}
             }
           }]
         },

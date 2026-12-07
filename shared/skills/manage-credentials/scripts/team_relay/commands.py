@@ -664,8 +664,14 @@ def relay_delete(credential: str, confirm: Callable[[str], str] | None = None, c
     elif grants is None:
         raise SecretStoreError("a condition on relay-delete comes with the complete grant set")
     people = f"; its grants of {', '.join(g['person'] for g in grants)} go too" if grants else ""
-    if (confirm or input)(f"Type {credential} to remove it from the relay{_shown(condition)}{people}: "
-                          ).strip() != credential:
+    from secret_store import move_warning  # the other-copy warning (design credential-move-fix.md)
+    warning = move_warning.prompt(move_warning.local_homes(client.admin), "relay", credential)
+    if warning is not None:
+        if (confirm or input)(warning).strip() != move_warning.CONFIRM:
+            print("Nothing was removed.")
+            return 1
+    elif (confirm or input)(f"Type {credential} to remove it from the relay{_shown(condition)}{people}: "
+                            ).strip() != credential:
         print("Nothing was removed.")
         return 1
     client.admin("delete", {"credential": credential,

@@ -505,45 +505,19 @@ class MoveFixes(mv.MoveCase):
         self.assertEqual(move.drop(op["operation"], self.homes).stage, "dropped")
         self.assertTrue(delete_ops.live(self.team.policy, other))
 
-    def test_drop_still_retires_its_own_unverified_copy(self):
+    def test_a_legacy_record_at_copied_whose_recorded_copy_holds_another_value_is_dropped_with_nothing_retired(self):
+        """MOVE8: 1.4.0 recorded whatever the name resolved to; drop retires the recorded copy at copied only
+        when it holds the source's value."""
         self.personal.add(mv.NAME, mv.VALUES)
         self.team.corrupt = True
         result = move.to_team(self.homes, mv.NAME)
         copy_id = self.ops()[0]["destination"]["id"]
-        self.assertEqual(move.drop(result.operation, self.homes).stage, "dropped")
-        self.assertFalse(delete_ops.live(self.team.policy, copy_id))
+        dropped = move.drop(result.operation, self.homes)
+        self.assertEqual(dropped.stage, "dropped")
+        self.assertIn("does not hold the source's value; it remains", dropped.message)
+        self.assertTrue(delete_ops.live(self.team.policy, copy_id))
 
-    def test_a_source_changed_before_the_retire_goes_back_to_copied(self):
-        source = self.personal.add(mv.NAME, mv.VALUES)
-        self.personal.fail_push = 1
-        result = move.to_team(self.homes, mv.NAME)
-        self.assertEqual(result.stage, "retire-committed")
-        self.personal.checkpoint.objects[source]["revision"] = 2  # written meanwhile
-        writes = self.personal.writes
-        again = move.resume(result.operation, self.homes)
-        self.assertEqual(again.stage, "copied")
-        self.assertIn("changed in its old home", again.message)
-        self.assertEqual(self.personal.writes, writes)  # nothing retired
-        self.assertTrue(delete_ops.live(self.personal.policy, source))
-        self.assertEqual(self.ops()[0]["source"]["revision"], 2)
-        self.assertEqual(move.resume(result.operation, self.homes).stage, "finished")  # verified again
-        self.assertFalse(delete_ops.live(self.personal.policy, source))
-
-    def test_a_changed_source_withdraws_the_open_delete_request(self):
-        self.team.admin = False
-        source = self.team.add(mv.NAME, mv.VALUES)
-        rid = "00000000000000aa"
-        with mock.patch.object(request, "make", return_value=f"requests/{rid}.request.json"), \
-                mock.patch.object(request, "_existing", side_effect=lambda store, r: [r]), \
-                mock.patch.object(request, "decline") as decline:
-            first = move.to_personal(self.homes, mv.NAME)
-            self.assertEqual(first.stage, "retire-committed")
-            self.team.checkpoint.objects[source]["revision"] = 2
-            self.assertEqual(move.resume(first.operation, self.homes).stage, "copied")
-        decline.assert_called_once_with(self.team, rid)
-        self.assertIsNone(self.ops()[0]["request"])
-
-    def test_a_relay_source_whose_row_moved_is_not_deleted(self):
+    def test_a_relay_source_whose_row_moved_is_finished_and_never_deleted(self):
         self.relay.rows[mv.CRED] = {"name": mv.CRED, "cid": mv.CID, "incarnation": 1, "revision": 1,
                                     "state": "serving"}
 
@@ -552,32 +526,32 @@ class MoveFixes(mv.MoveCase):
             return True
         self.homes.test = test
         result = move.to_personal(self.homes, mv.CRED, source="relay", values=mv.VALUES, kinds=mv.KINDS)
-        self.assertEqual(result.stage, "copied")
+        self.assertEqual(result.stage, "finished")
         self.assertIn(mv.CRED, self.relay.rows)
         self.assertNotIn("delete", [action for action, _a in self.relay.calls])
 
 
 class MoveFixesRound2(mv.MoveCase):
-    def test_a_relay_copy_of_a_changed_source_stops_with_a_code_and_never_retires(self):
+    def test_copy_relay_refuses_a_row_when_the_vault_source_revision_changed(self):
+        """MOVE7 finding 1: the row stays at revision 1 however the source changes, so the source's own
+        revision is compared; resume stops with "drop the move and start it again"."""
         source = self.personal.add(mv.NAME, mv.VALUES)
-        self.personal.fail_push = 1
+        self.relay.test_passes = False
         result = move.to_relay(self.homes, mv.NAME, mv.CRED, private=False)
-        self.assertEqual(result.stage, "retire-committed")
-        self.personal.checkpoint.objects[source]["revision"] = 2  # written meanwhile
-        for _attempt in range(2):  # the resume after it refuses the old row too
-            with self.assertRaises(move.SourceChanged) as caught:
+        self.assertEqual(result.stage, "copied")
+        self.personal.checkpoint.objects[source]["revision"] = 2  # rotated after the put
+        for _attempt in range(2):
+            with self.assertRaises(SecretStoreError) as caught:
                 move.resume(result.operation, self.homes)
-            self.assertEqual(caught.exception.code, "source-changed")
-            self.assertIn("Drop the move and start it again", str(caught.exception))
-            self.assertNotIn("Resume to verify", str(caught.exception))
+            self.assertIn("drop the move and start it again", str(caught.exception))
             (op,) = self.ops()
             self.assertEqual((op["stage"], op["source"]["revision"]), ("copied", 1))
-            self.assertTrue(delete_ops.live(self.personal.policy, source))
+        self.assertNotIn("test", [action for action, _a in self.relay.calls])
+        from admin_page import codes
+        self.assertEqual(codes.of_exception(caught.exception), "source-changed")
         self.assertEqual(move.drop(result.operation, self.homes).stage, "dropped")
         self.assertNotIn(mv.CRED, self.relay.rows)
         self.assertTrue(delete_ops.live(self.personal.policy, source))
-        from admin_page import codes
-        self.assertEqual(codes.of_exception(caught.exception), "source-changed")
 
     def test_the_destination_id_is_recorded_straight_after_the_put(self):
         self.personal.add(mv.NAME, mv.VALUES)
@@ -592,6 +566,7 @@ class MoveFixesRound2(mv.MoveCase):
         (op,) = self.ops()
         copy_id = self.team.names[mv.NAME]
         self.assertEqual((op["stage"], op["destination"]["id"]), ("copied", copy_id))
+        del self.team.get_typed  # the next process reads the store again
         self.assertEqual(move.drop(op["operation"], self.homes).stage, "dropped")
         self.assertFalse(delete_ops.live(self.team.policy, copy_id))
 
@@ -631,6 +606,7 @@ class MoveFixesRound3(mv.MoveCase):
         self.team.corrupt = True
         result = move.to_team(self.homes, mv.NAME)  # an administrator's copy that did not verify
         copy_id = self.ops()[0]["destination"]["id"]
+        self.team.values[copy_id] = (dict(mv.VALUES), "static")  # its value is the source's after all
         self.team.admin = False  # a member drops it: the retire is a delete request
         with mock.patch.object(request, "make", return_value="requests/00000000000000ee.request.json"):
             dropped = move.drop(result.operation, self.homes)

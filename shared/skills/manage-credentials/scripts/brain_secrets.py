@@ -294,6 +294,7 @@ def _stage_3_parsers(sub) -> None:
     begin.add_argument("--group")
     begin.add_argument("--secret", action="append", default=[], metavar="FIELD")
     msub.add_parser("resume").add_argument("--operation", required=True)
+    msub.add_parser("drop").add_argument("--operation", required=True)
 
 
 REQUEST_ACTIONS = ("account", "co-manager", "delete", "share", "transfer", "unshare")
@@ -337,10 +338,30 @@ def _describe(store, entry: str, group) -> list[str]:
     return lines
 
 
+def _move_warning(store, entry: str, group) -> str | None:
+    """The other-copy warning (design credential-move-fix.md): a move on this computer whose other copy of
+    this entry does not serve now; the relay is asked only when that other copy is at the relay."""
+    from secret_store import move_warning
+
+    def admin(action: str, params: dict) -> dict:
+        from team_relay.client import for_this_computer
+        return for_this_computer(admin=True)[0].admin(action, params)
+    home = "team" if getattr(store, "team", False) else "personal"
+    return move_warning.prompt(move_warning.local_homes(admin), home, entry, group)
+
+
 def _delete(store, entry: str, field, group, confirm) -> bool:
     """Plan R11, rule 3: with field exactly the sign-in of entry under field (an administrator's step),
-    else the whole entry. The entry name is typed again first; False when it does not match."""
-    if field is not None:
+    else the whole entry. The entry name is typed again first; False when it does not match. When a move
+    on this computer has this entry as a copy and its other copy does not serve, DELETE ANYWAY is typed
+    instead."""
+    warning = _move_warning(store, entry, group) if field is None else None
+    if warning is not None:
+        from secret_store.move_warning import CONFIRM
+        if (confirm or input)(warning).strip() != CONFIRM:
+            print("Nothing was deleted.")
+            return False
+    elif field is not None:
         prompt = f"Type the entry name {entry} to delete its sign-in {field}; the entry's other fields stay: "
     else:
         from secret_store import oauth_ops
@@ -348,7 +369,7 @@ def _delete(store, entry: str, field, group, confirm) -> bool:
         prompt = (f"Type the entry name {entry} to delete it with its plain fields and every sign-in under it "
                   f"({', '.join(fields)}): " if fields and entry in store._index(group)
                   else f"Type the entry name {entry} to delete it: ")
-    if (confirm or input)(prompt).strip() != entry:
+    if warning is None and (confirm or input)(prompt).strip() != entry:
         print("The name did not match; nothing was deleted.")
         return False
     if field is None:

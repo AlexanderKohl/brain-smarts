@@ -107,12 +107,14 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
                      "step 7's retire is a store write and may write the package; tests/test_handover_states.py and "
                      "test_handover_crashes.py run every step and crash boundary with a stand-in relay"),
         "move": (_POLICY_WRITE + ("relay-seal",), ("window",), None, "needs a second home (the team store, or the "
-                 "deployed relay at 0.8.0 or later): start and resume; values read from the source vault and "
-                 "written to the destination or sealed to the relay, the source retired; a move off the relay "
+                 "deployed relay at 0.8.0 or later): start, resume and drop; values read from the source vault and "
+                 "written to the destination or sealed to the relay, the source never retired (2.0.0); a drop "
+                 "removes only this move's own copy; a move off the relay "
                  "types the values afresh in the masked window (a display); tests/test_move.py and "
                  "test_stage3_move_unit.py run it with stand-in homes"),
         **{step: (_NONE, _NONE, None, f"a step of handover and move, recorded under them: {why}")
            for step, why in (("resume", "continue an operation from its record"),
+                             ("drop", "end a move before its switch, removing only its own copy"),
                              ("start", "a new operation"))},
         "personal": (_NONE, _NONE, None, "not an operation: a --to and --from choice of move, naming a home; "
                      "relay and team, the other two, are listed above"),

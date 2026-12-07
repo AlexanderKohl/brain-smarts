@@ -187,6 +187,16 @@ def _request_make(store, args, relay: RelaySide) -> int:
     return 0
 
 
+def _local_moves() -> list:
+    """This computer's move records, for the preview line of a delete request a move wrote; none when they
+    cannot be read."""
+    from secret_store import SecretStoreError, move_warning
+    try:
+        return move_warning.local_homes().ready().operations.all()
+    except SecretStoreError:
+        return []
+
+
 def _preview_lines(shown: dict) -> list[str]:
     """The approval preview (R3) as lines: names, logins, ids and addresses only, never a value."""
     lines = [f"Request {shown['id']}: {shown['action']} of {shown['name'] or shown['cid']} ({shown['home']}) "
@@ -212,6 +222,10 @@ def _preview_lines(shown: dict) -> list[str]:
         d = shown["delete"]
         lines.append(f"Retires credential {d['retire']} for good: objects "
                      f"{_fmt([o['id'] for o in d['objects']])}; indexes {_fmt(d['indexes'])}")
+        if d.get("move"):
+            m = d["move"]
+            lines.append(f"This delete request was written by move {m['operation']}; its new copy is "
+                         f"{m['home']}/{m['name']}.")
     return lines
 
 
@@ -256,7 +270,7 @@ def _request(store, args, relay: RelaySide, ask, confirm) -> int:
         print(f"Request {args.id} is removed.")
         return 0
     snap = _snapshot(store, relay)
-    shown = preview.diff(requests.read_request(store, args.id), snap)
+    shown = preview.diff(requests.read_request(store, args.id), snap, _local_moves())
     print("\n".join(_preview_lines(shown)))
     if args.step == "show":
         return 0
@@ -672,7 +686,8 @@ def _typed_test(confirm):
 
 
 def move_step(args, ask, confirm, side=None) -> int:
-    """move start | resume (design V and V1): copy, verify, switch, retire."""
+    """move start | resume | drop (design V and V1; credential-move-fix.md): copy, verify, switch and stop;
+    the old copy stays until you delete it. resume and drop take the operation id."""
     from secret_store import SecretStoreError
     from secret_store import move
     side = side or Stage3Side()
@@ -680,11 +695,13 @@ def move_step(args, ask, confirm, side=None) -> int:
     homes.test = _typed_test(confirm)
     if args.step == "resume":
         return _said(move.resume(args.operation, homes))
+    if args.step == "drop":
+        return _said(move.drop(args.operation, homes), ("dropped",))
     source = args.source or MOVE_FROM[args.to]
     if args.private and args.to != "relay":
         raise SecretStoreError("--private is for a move to the relay")
-    if (confirm or input)(f"Type {args.name} to move it from {WHERE[source]} to {WHERE[args.to]}; its old copy is "
-                          "retired once the new one is verified: ").strip() != args.name:
+    if (confirm or input)(f"Type {args.name} to move it from {WHERE[source]} to {WHERE[args.to]}; the old copy stays "
+                          "until you delete it: ").strip() != args.name:
         print("Nothing was moved.")
         return 1
     if args.to == "relay":

@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 1.4.0
+  version: 2.0.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-07T13:36:32+10:00
+  updated: 2026-12-08T06:11:42+10:00
 ---
 
 # Credential Management
@@ -812,21 +812,30 @@ relay first: on an older relay, or while the relay reports `migration-incomplete
 the relay and every handover is switched off, and the page and the commands say why. Moves between your
 vault and the team vault do not touch the relay.
 
-**The rule of every move: copy, check, switch, retire.** The old copy is never removed before the new
-home has been tested. If the computer or the page stops half way, nothing is lost: the move stays open
-and shows where it stopped, and you carry on from that step (`move resume`). A move counts as finished
-only when the old copy is gone from GitHub too, not just on your computer.
+**The rule of every move (2.0.0): copy, check, switch, stop.** A move copies the credential to its new
+home, checks that the new copy works, switches to it and stops. It never removes the old copy: that stays
+where it was until you delete it yourself with an ordinary delete (`brain_secrets.py delete --entry NAME`,
+or `relay-delete --credential NAME` for the relay), once you are sure the new copy is right. The finished
+move says which command removes the old copy, and says so too when the old copy changed after it was
+copied. If the computer or the page stops half way, nothing is lost: the move stays open and shows where
+it stopped, and you carry on from that step (`move resume`) or drop it (`move drop`), which removes only
+the new copy this move made, and only before the switch. A move that a 1.4.0 computer left half done
+finishes without removing anything, and withdraws the delete request it had written for an administrator.
+
+**Deleting a copy after a move.** When you delete either copy on the computer that ran the move, and the
+other copy does not work at that moment (not verified yet, deleted, or not serving at the relay), the
+delete warns you that the credential would be left nowhere and asks you to type `DELETE ANYWAY`. On the
+page the relay's delete asks the same. Another computer has no record of the move and does not warn.
 
 **Moving one credential (`move start`, `move resume`).** In plain words:
 
 - **Your vault to the team vault.** The team copy is made from yours and checked; an administrator
-  approves it (a request, unless you are one); only then is yours removed.
+  approves it (a request, unless you are one). Yours stays until you delete it.
 - **Your vault or the team vault to the relay.** The value is sealed on this computer and sent to the
-  relay, which tests it. Once it is serving, the old copy is removed. A team copy is removed by an
-  administrator.
+  relay, which tests it and then serves it. The old copy stays until you delete it.
 - **The relay to a vault.** The relay never gives a value back. You type or sign in again in the new
-  home, the page tests it there, and then the relay's copy is deleted. A sign-in the whole team shares
-  cannot leave the relay.
+  home and the page tests it there. The relay's copy stays until you delete it (`relay-delete`). A
+  sign-in the whole team shares cannot leave the relay.
 - **The team vault to your own vault.** This is a relocation, not privacy: others may already hold the
   old value. The page says so and offers to change it at the provider before it shows the credential as
   yours alone.
@@ -835,6 +844,7 @@ only when the old copy is gone from GitHub too, not just on your computer.
 cd <brain-root>   # the folder holding CONTRACT.md (brain_root in /memory/OWNER.md)
 python shared/skills/manage-credentials/scripts/brain_secrets.py move start --name NAME --to personal|team|relay [--from HOME] [--credential RELAY-RECORD] [--private] [--group G] [--secret FIELD ...]
 python shared/skills/manage-credentials/scripts/brain_secrets.py move resume --operation ID
+python shared/skills/manage-credentials/scripts/brain_secrets.py move drop --operation ID
 ```
 
 **Handing a sign-in over (`handover start`, `resume`, `recover`).** A sign-in that rotates (HighLevel

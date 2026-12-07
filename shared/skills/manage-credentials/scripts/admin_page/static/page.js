@@ -266,6 +266,7 @@
     setStatus("Working...");
     const before = epochs();
     const answer = await api("POST", "/api/act", {action: id, fields: fields || {}});
+    S.refused = answer.status !== 200 ? answer.data.code : null;  // the code a caller may answer (other-copy-not-serving)
     if (answer.status !== 200) { setStatus("Refused: " + codeText(answer.data.code || "unregistered"), "bad"); return null; }
     const r = answer.data;
     if (r.result === "started" && r.job) { S.job = r.job; renderJob(); pollJob(); return r; }
@@ -327,11 +328,13 @@
     return " " + S.explain.history.status[PUBLICATION[step]];
   }
 
-  function actButton(id, label, fields, opts) {
+  // refused, when given, runs after an act the page refused (S.refused holds its code).
+  function actButton(id, label, fields, opts, refused) {
     if (!canAct(id)) return null;
     const o = opts || {};
+    const run = async () => { const r = await act(id, fields); if (r === null && refused) refused(); return r; };
     return h("button", {class: "act" + (o.danger ? " danger" : "") + (o.primary ? " primary" : ""), type: "button", disabled: o.disabled,
-      onclick: () => (o.confirm ? confirmBox(o.confirm.title || label, o.confirm.lines || [], label, () => act(id, fields), o.confirm.typed) : act(id, fields))}, label);
+      onclick: () => (o.confirm ? confirmBox(o.confirm.title || label, o.confirm.lines || [], label, run, o.confirm.typed) : run())}, label);
   }
 
   // A confirmation in the dialog: the lines say what will change; typed, when given, must be typed exactly.

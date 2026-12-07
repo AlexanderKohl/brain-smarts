@@ -164,11 +164,12 @@
     "not-rotating": "This provider keeps its refresh token, so a move would leave two live copies. Sign in again at the relay, test it, then sign out here.",
     "operation-conflict": "This operation was sent before with another payload. Recover the handover.",
     "progressed": "The step ran. The Move screen shows where it stands; the terminal that started the page says what happened.",
+    "other-copy-not-serving": "A move on this computer made another copy of this credential, and that copy does not work right now. Deleting this one would leave the credential nowhere. To delete it anyway, confirm with DELETE ANYWAY.",
     "stage3-relay-old": "The relay is older than 0.8.0. Moves to or from the relay and the sign-in handover wait until it is updated.",
     "no-operation": "There is no open move or handover with that id on this computer. Read the page again.",
     "no-handover": "The relay has no handover for this provider. Only HighLevel sign-ins are handed over.",
     "no-cid": "The relay record has no credential id: the team still shares through groups. Finish the migration first.",
-    "source-changed": "The credential changed in its old home after it was copied to the relay, so the relay holds an older value. Nothing was retired. Drop the move and start it again.",
+    "source-changed": "The credential changed in its old home after it was copied to the relay, so the relay holds an older value. Nothing was removed. Drop the move and start it again.",
     "suspension-incomplete": "Part of the suspension or its clearing failed; the parts listed were done. Run it again.",
     "switch-off": "The relay switched the person off for their private credentials.",
     "switch-on": "The relay switched the person on again for their private credentials.",
@@ -231,7 +232,7 @@
     "signin_by_admin": "A shared sign-in is still created by an administrator in Stage 2: it needs its refresher and grant, which a request cannot carry."
   },
   "stage3": {
-    "intro": "Every move is copy, verify, switch, retire: the source is never retired before the new copy is verified, and a move stays open until the old copy is gone from GitHub. Each row offers only its next step.",
+    "intro": "Every move is copy, verify, switch and stop: the new copy is checked before anything switches to it, and the old copy stays where it was until you delete it yourself with an ordinary delete. Each row offers only its next step.",
     "keeps_token": "This provider keeps its refresh token, so a move would leave two live copies. Sign in again at the relay, test it, then sign out here.",
     "keeps_steps": [
       "Sign in again at the relay (relay-connect).",
@@ -252,9 +253,9 @@
     "move_stages": {
       "copied": "Copy and verify",
       "verified": "Switch to the new home",
-      "switched": "Retire the old copy",
-      "retire-committed": "Push the retire",
-      "retire-on-GitHub": "Check the old copy is gone",
+      "switched": "Finish (the old copy stays)",
+      "retire-committed": "Finish (started by an earlier version)",
+      "retire-on-GitHub": "Finish (started by an earlier version)",
       "finished": "Finished",
       "dropped": "Dropped"
     },

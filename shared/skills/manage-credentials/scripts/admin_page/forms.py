@@ -428,7 +428,8 @@ def _actions() -> list[Action]:
         Action("migration-finish", "Finish the migration", admin),
         # the conditional relay mutations (R5, R7): the page sends back what relay-status showed
         Action("relay-serve", "Serve at the relay", member, CONDITION),
-        Action("relay-delete", "Delete at the relay", member, CONDITION + (_a("grants", "grant", required=False, many=True),)),
+        Action("relay-delete", "Delete at the relay", member, CONDITION + (_a("grants", "grant", required=False, many=True),
+                                                                            _a("confirmation", "text", required=False))),
         Action("relay-revoke-grant", "Revoke a person's own sign-in", admin, CONDITION + (WHO_,)),
         # Stage 3 (design credential-admin-stage-3.md V, V1, H, P; packet 3D): moves and the sign-in
         # handover, each step through secret_store/move.py or team_relay/handover.py, whose own checks
