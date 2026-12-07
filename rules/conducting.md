@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-06T08:43:34+10:00
+updated: 2026-12-07T20:17:39+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -29,6 +29,7 @@ Read the whole file before: before delegating work to another agent or running m
 | `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
 | `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
 | `SMART-RULE-0051` | A model earns unreviewed work on a known-answer check | this file; `/shared/skills/delegate-work/` | before a model does a kind of work whose results are not each reviewed; trying a new model or worker route; a review finds a mistake a check set should have caught |
+| `SMART-RULE-0052` | A merged branch is deleted by whoever merged it | this file | merging a branch and pushing the merge; changing a project repository's push hook |
 
 ## SMART-RULE-0024 – Delegated parallel work
 
@@ -206,3 +207,19 @@ Read the whole file before: before delegating work to another agent or running m
   finds a mistake of its kind that the set did not catch, and its version changes with it.
 - Routes whose every result the conductor validates under `SMART-RULE-0024` need no check to go
   on as they are.
+
+## SMART-RULE-0052 – A merged branch is deleted by whoever merged it
+
+- When a branch has been merged and the push that carries the merge has landed on the remote, the
+  agent or person who merged it deletes the branch, on the remote and locally, in the same unit of
+  work. Never before that push has landed: until then the branch may be the only copy of the work.
+- Long-lived branches are never deleted this way: `main`, a project's working branch and release
+  branches as its rules or joining manifest name them, and any branch the project's rules list as
+  kept.
+- The author's branch is deleted too when someone else merged it. Its commits are on the branch it
+  was merged into, so a new branch from there loses nothing.
+- A project repository whose pushes run through a hook does the same in the hook: at each checked
+  push to its working branch, it deletes the remote branches whose tips the remote working branch
+  already contains, whoever made them, except the long-lived ones, and prints what it deleted. So
+  the rule holds for every person and tool that pushes, not only the brain's own sessions.
+- The weekly cleanup still lists merged branches that remain, as a check that the rule is working.
