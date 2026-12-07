@@ -275,7 +275,7 @@ class Launcher(Installed):
             proved.extend(paths)
             return []
         gc = SimpleNamespace(resolve_tools=lambda: {"git": "git", "gh": "gh", "ssh": "ssh"}, Refused=Exception,
-                             write=lambda *a, **k: {}, gh_environment=lambda *a: {},
+                             follow=lambda name, path: (path, []), write=lambda *a, **k: {}, gh_environment=lambda *a: {},
                              check_clone=lambda clone, git, env, bare=False: checked.append((clone, bare)))
         with mock.patch.dict(os.environ, {launch.FROM_CHECKOUT: "1"}), \
                 mock.patch.object(launch, "interpreter_paths", return_value=[]), \

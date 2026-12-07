@@ -39,12 +39,15 @@ window.AdminPageScreens = function (core) {
     const title = h("h2", {}, "Shared with you, waiting");
     if (data.shares_read === false) return [title, h("p", {class: "bad"}, "The logins shared with you could not be read; the rest of the page is as read.")];
     if (!shares.length && !unchecked.length) return null;
+    // share-accept refuses every share while any share file fails its check, so no Accept is offered then.
+    const blocked = unchecked.length > 0;
     return [title,
       shares.length ? h("table", {}, h("tr", {}, ["Entry", "From", ""].map((t) => h("th", {}, t))),
         shares.map((s) => h("tr", {}, h("td", {}, h("strong", {}, s.entry)), h("td", {}, s.from),
-          h("td", {}, s.taken ? [h("span", {class: "muted small"}, "Your personal store already has " + s.entry + "; give it another name (--as). "),
+          h("td", {}, blocked ? h("span", {class: "muted small"}, "Blocked by the share file below") : s.taken ? [h("span", {class: "muted small"}, "Your personal store already has " + s.entry + "; give it another name (--as). "),
             action("share-accept", {file: s.path}, "Accept under another name")] : action("share-accept", {file: s.path}, "Accept"))))) : null,
       unchecked.length ? [h("h3", {}, "Shares that could not be checked"),
+        h("p", {class: "bad"}, "A share file that cannot be checked blocks taking any share until it is removed: " + unchecked.map((u) => u.path).join(", ") + "."),
         h("ul", {}, unchecked.map((u) => h("li", {}, u.path + ": " + u.problem)))] : null];
   }
 

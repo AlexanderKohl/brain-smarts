@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -59,8 +60,7 @@ class Linked(Folder):
         self.assertEqual(tools["gh"], str(target))
         self.assertEqual(tools["git"], str(bin_folder / "git"))
         self.assertEqual(gitconfig.link_folders(tools, str(bin_folder)), [str(bin_folder)])
-        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
-            paths = [str(path) for path in launch.tool_paths(tools, None)]
+        paths = [str(path) for path in launch.tool_paths(tools, None, gitconfig.link_folders(tools, str(bin_folder)))]
         for required in (str(target), str(target.parent), str(bin_folder)):
             self.assertIn(required, paths)
         self.assertNotIn(str(bin_folder / "gh"), paths)
@@ -98,8 +98,7 @@ class Linked(Folder):
         tools = gitconfig.resolve_tools(str(links / "bin"))
         self.assertEqual(tools, {name: str(real / name) for name in gitconfig.TOOLS})
         self.assertEqual(gitconfig.link_folders(tools, str(links / "bin")), [str(links)])
-        with mock.patch.dict(os.environ, {"PATH": str(links / "bin")}):
-            paths = [str(path) for path in launch.tool_paths(tools, None)]
+        paths = [str(path) for path in launch.tool_paths(tools, None, gitconfig.link_folders(tools, str(links / "bin")))]
         self.assertIn(str(links), paths)
         self.assertNotIn(str(links / "bin"), paths)
         self.assertEqual(proof.prove(paths), [])
@@ -122,8 +121,7 @@ class Linked(Folder):
         bin_folder, _ = self.homebrew()
         tools = gitconfig.resolve_tools(str(bin_folder))
         bin_folder.chmod(0o775)
-        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
-            problems = proof.prove(launch.tool_paths(tools, None))
+        problems = proof.prove(launch.tool_paths(tools, None, gitconfig.link_folders(tools, str(bin_folder))))
         self.assertEqual([line.path for line in problems], [bin_folder])
         self.assertEqual(problems[0].kind, proof.LIST)
 
@@ -131,8 +129,7 @@ class Linked(Folder):
         bin_folder, target = self.homebrew()
         target.chmod(0o757)
         tools = gitconfig.resolve_tools(str(bin_folder))
-        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
-            problems = proof.prove(launch.tool_paths(tools, None))
+        problems = proof.prove(launch.tool_paths(tools, None, gitconfig.link_folders(tools, str(bin_folder))))
         self.assertEqual([line.path for line in problems], [target])
 
     def test_with_no_link_the_tools_are_as_before(self):
@@ -145,15 +142,84 @@ class Linked(Folder):
         self.assertEqual(launch.tool_paths(tools, None),
                          [path for name in gitconfig.TOOLS for path in (bin_folder / name, bin_folder)])
 
-    def test_tools_given_that_are_not_the_resolution_add_no_link_folder(self):
+    def test_a_tool_given_that_is_not_the_resolution_is_refused_naming_it(self):
+        # Before (review round 1, finding 1): such a tool was skipped and its link folders were never proved.
         bin_folder, _ = self.homebrew()
-        given = {name: str(self.root / "elsewhere" / name) for name in gitconfig.TOOLS}
-        self.assertEqual(gitconfig.link_folders(given, str(bin_folder)), [])
+        given = {**gitconfig.resolve_tools(str(bin_folder)), "gh": str(self.root / "elsewhere" / "gh")}
+        with self.assertRaises(gitconfig.Refused) as caught:
+            gitconfig.link_folders(given, str(bin_folder))
+        self.assertTrue(str(caught.exception).startswith("gh: "))
 
     def test_on_windows_the_found_path_is_kept(self):
         bin_folder, _ = self.homebrew()
         with mock.patch.object(gitconfig.os, "name", "nt"):
             self.assertEqual(gitconfig._follow("gh", str(bin_folder / "gh")), (str(bin_folder / "gh"), []))
+
+
+@POSIX_ONLY
+class Prepare(Folder):
+    """prepare() itself (review round 1: finding 1 and git's exec path), with the code proof, the store
+    places, the written configuration and the admission stubbed; PATH is the throwaway bin."""
+
+    def prepare(self, exec_path):
+        proved = []
+        with mock.patch.object(launch, "interpreter_paths", return_value=[]), \
+                mock.patch.object(launch, "skill_paths", return_value=[]), \
+                mock.patch.object(launch, "_layout", return_value=None), \
+                mock.patch.object(launch, "store_places", return_value=([], self.root / "no-checkpoint")), \
+                mock.patch.object(launch.proof, "prove", side_effect=lambda paths: proved.extend(map(str, paths)) or []), \
+                mock.patch.object(launch, "_exec_path", return_value=str(exec_path)), \
+                mock.patch.object(launch.gitconfig, "write", side_effect=lambda *a, **k: {}), \
+                mock.patch.dict(sys.modules, {"child_process": SimpleNamespace(admit=lambda *a: None)}):
+            launched = launch.prepare(brain_root=self.root, runtime=self.root / "runtime")
+        return launched, proved
+
+    def test_one_resolution_gives_the_tools_and_the_links_folder(self):
+        # Before: a second walk of PATH failed silently and the link's folder went unproved.
+        bin_folder, target = self.homebrew()
+        real, calls = launch.gitconfig._resolved, []
+
+        def once(search_path):
+            calls.append(search_path)
+            if len(calls) > 1:
+                raise launch.gitconfig.Refused("gh: changed between two walks of PATH")
+            return real(search_path)
+        exec_folder = self.root / "exec"
+        exec_folder.mkdir()
+        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}), \
+                mock.patch.object(launch.gitconfig, "_resolved", side_effect=once):
+            launched, proved = self.prepare(exec_folder)
+        self.assertEqual(len(calls), 1)
+        self.assertIn(str(bin_folder), proved)
+        self.assertIn(str(bin_folder), map(str, launched.proved))
+        self.assertEqual(launched.tools["gh"], str(target))
+
+    def test_a_failed_resolution_refuses_the_launch_naming_the_tool(self):
+        with mock.patch.object(launch.gitconfig, "_resolved",
+                               side_effect=launch.gitconfig.Refused("gh: a link that cannot be followed")):
+            with self.assertRaises(launch.LaunchRefused) as caught:
+                self.prepare(self.root)
+        self.assertIn("gh: a link that cannot be followed", str(caught.exception))
+
+    def test_an_exec_path_through_a_link_runs_from_its_target_and_its_links_folder_is_proved(self):
+        # Before: the exec path was proved as given, a link on the way, so a Homebrew git could not start.
+        bin_folder, _ = self.homebrew()
+        core = self.root / "Cellar" / "git" / "2.0" / "libexec" / "git-core"
+        core.mkdir(parents=True)
+        opt = self.root / "opt"
+        opt.mkdir()
+        (opt / "git").symlink_to(Path("..") / "Cellar" / "git" / "2.0")
+        for folder in (core, core.parent, core.parent.parent, core.parent.parent.parent, opt):
+            folder.chmod(0o755)
+        through = opt / "git" / "libexec" / "git-core"
+        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
+            launched, proved = self.prepare(through)
+        self.assertIn(str(core), proved)
+        self.assertIn(str(opt), proved)
+        self.assertNotIn(str(through), proved)
+        self.assertEqual(launched.git_environment["GIT_EXEC_PATH"], str(core))
+        self.assertEqual(proof.prove([core, opt]), [])
+        self.assertNotEqual(proof.prove([through]), [])
 
 
 class Unchanged(Folder):

@@ -202,16 +202,14 @@ def clone_paths(clones: Iterable[Path]) -> list[Path]:
     return paths
 
 
-def tool_paths(tools: dict[str, str], exec_path: str | None) -> list[Path]:
-    """Each tool's file and folder, the real folder holding each link met on the way to it (POSIX; never the
-    link itself), and git's exec path when known."""
+def tool_paths(tools: dict[str, str], exec_path: str | None, holders: Iterable[str] = ()) -> list[Path]:
+    """Each tool's file and folder, the real folders holding each link met on the way to the tools and to git's
+    exec path (holders, from the same resolution that gave them: gitconfig.resolve and gitconfig.follow;
+    POSIX; never the link itself), and git's exec path when known."""
     paths = []
     for path in tools.values():
         paths += [Path(path), Path(path).parent]
-    try:
-        paths += [Path(folder) for folder in gitconfig.link_folders(tools)]
-    except gitconfig.Refused:
-        pass  # a tool no longer found as it was resolved: the tools passed are proved as they are
+    paths += [Path(folder) for folder in holders]
     if exec_path:
         paths.append(Path(exec_path))
     return paths
@@ -265,26 +263,38 @@ def prepare(environ: dict[str, str] | None = None, brain_root: Path | None = Non
         checkpoint_exists = checkpoint.is_dir()
     except OSError as exc:
         raise LaunchRefused([f"{runtime}: it cannot be created ({exc.strerror}). Repair: check its folder"]) from None
-    try:
-        tools = dict(tools) if tools is not None else gitconfig.resolve_tools()
+    try:  # one resolution gives the tools and the folders holding the links met; any failure refuses
+        if tools is None:
+            tools, holders = gitconfig.resolve()
+        else:
+            tools, holders = dict(tools), []
+            for name, path in tools.items():
+                holders += [folder for folder in gitconfig.follow(name, path)[1] if folder not in holders]
     except gitconfig.Refused as exc:
         raise LaunchRefused([str(exc)]) from None
     # 2. The tools, their folders, the runtime, checkpoint and clone folders. Git is started only once
     # its own file and folder are proved, to ask for its exec path, which is proved in turn.
     places = [runtime] + ([checkpoint] if checkpoint_exists else []) + clone_paths(clones)
     places += [mirror, mirror / "config"] if mirror is not None else []
-    problems = proof.prove(_unique(tool_paths(tools, None) + places))
+    problems = proof.prove(_unique(tool_paths(tools, None, holders) + places))
     if problems:
         raise LaunchRefused(problems)
-    exec_path = _exec_path(tools["git"], tools)
-    if exec_path is None:
+    found = _exec_path(tools["git"], tools)
+    if found is None:
         raise LaunchRefused([f"{tools['git']}: it does not name its exec path. Repair: reinstall Git"])
-    problems = proof.prove([Path(exec_path)])
+    try:  # resolved as the tools are (a Homebrew exec path goes through a link): its real path runs, proved
+        exec_path, exec_holders = gitconfig.follow("git exec path", found)
+    except gitconfig.Refused as exc:
+        raise LaunchRefused([str(exc)]) from None
+    holders += [folder for folder in exec_holders if folder not in holders]
+    problems = proof.prove([Path(exec_path), *(Path(folder) for folder in exec_holders)])
     if problems:
         raise LaunchRefused(problems)
     # 3. The admitted configuration, the clones' own configuration, then the admission.
     try:
         env = gitconfig.write(runtime, tools, source=environ)
+        if exec_path != found:  # git runs its helpers from the proved real folder, not through the link
+            env["GIT_EXEC_PATH"] = exec_path
         for clone in clones:
             if (clone / ".git").is_dir():
                 gitconfig.check_clone(clone, tools["git"], env)
@@ -298,7 +308,7 @@ def prepare(environ: dict[str, str] | None = None, brain_root: Path | None = Non
     import child_process  # proved above with the scripts folder
 
     child_process.admit(tools, {"git": env, "gh": gitconfig.gh_environment(tools, environ), "ssh": env})
-    proved = _unique(interpreter_paths() + skill_paths(root) + tool_paths(tools, exec_path) + places)
+    proved = _unique(interpreter_paths() + skill_paths(root) + tool_paths(tools, exec_path, holders) + places)
     return Launched(brain_root=root, runtime=runtime, tools=tools, git_environment=env,
                     clones=[clone for clone in clones if (clone / ".git").is_dir()], proved=proved)
 

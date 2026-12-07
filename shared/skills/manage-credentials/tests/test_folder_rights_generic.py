@@ -1,5 +1,6 @@
 """folder_rights.ps1 -Apply keeps the read part of an entry that holds generic rights (GENERIC_READ,
 _WRITE, _EXECUTE), as an entry copied from the drive does, instead of failing on the cast."""
+import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import os
 import shutil
 import subprocess

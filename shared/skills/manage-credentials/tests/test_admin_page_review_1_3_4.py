@@ -4,6 +4,8 @@ that exists is a choice from the inventory; Kind is shown as Type; the command l
 
 from __future__ import annotations
 
+import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
+import ast
 import json
 import re
 import sys
@@ -81,11 +83,19 @@ class CommandLine(unittest.TestCase):
                          r"cd D:\work\brain; python shared\skills\manage-credentials\scripts\brain_secrets.py relay-delete --credential hl")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class NoCopyShareOnThePage(unittest.TestCase):
     def test_a_personal_entry_offers_no_share_with_a_member(self):
         screens = (Path(__file__).resolve().parents[1] / "scripts" / "admin_page" / "static" / "screens.js").read_text("utf-8")
         self.assertNotIn('"Share with a member"', screens)
+
+
+class MainLast(unittest.TestCase):
+    def test_every_class_is_defined_before_unittest_main(self):
+        # Review round 1: NoCopyShareOnThePage stood after unittest.main(), so a direct run never ran it.
+        body = ast.parse(Path(__file__).read_text("utf-8")).body
+        self.assertIsInstance(body[-1], ast.If)
+        self.assertEqual(ast.unparse(body[-1].test), "__name__ == '__main__'")
+
+
+if __name__ == "__main__":
+    unittest.main()

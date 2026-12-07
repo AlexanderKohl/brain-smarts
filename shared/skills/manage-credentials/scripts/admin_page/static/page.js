@@ -609,7 +609,7 @@
       h("h2", {}, "Computers waiting"),
       waiting.length ? h("p", {}, waiting.length + " waiting. ", h("button", {class: "act", type: "button", onclick: () => show("people")}, "Open People")) : h("p", {class: "muted"}, "None."),
       h("h2", {}, "Shared with you, waiting"),
-      (data.shares || []).length ? h("p", {}, data.shares.length + " waiting. ", h("button", {class: "act", type: "button", onclick: () => show("credentials")}, "Open Credentials")) : h("p", {class: "muted"}, "None."),
+      data.shares_read === false ? h("p", {class: "bad"}, "The logins shared with you could not be read.") : (data.shares || []).length ? h("p", {}, data.shares.length + " waiting. ", h("button", {class: "act", type: "button", onclick: () => show("credentials")}, "Open Credentials")) : h("p", {class: "muted"}, "None."),
       schema2() ? [h("h2", {}, "Requests waiting"), h("p", {}, String((data.requests || []).filter((r) => r.state === "waiting").length) + " ",
         h("button", {class: "act", type: "button", onclick: () => show("requests")}, "Open Requests"))] : null,
       data.migration && data.migration.state === "migration-incomplete" ? h("p", {class: "bad"}, codeText("migration-incomplete") + " ", "Finish it on the command line with migrate-templates.") : null,

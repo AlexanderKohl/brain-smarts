@@ -59,6 +59,16 @@ class Page(unittest.TestCase):
         self.assertIn('action("share-accept", {file: s.path}, "Accept under another name")', SCREENS)
         self.assertIn("sharesWaiting(),", SCREENS)
 
+    def test_no_accept_while_a_share_file_cannot_be_checked(self):
+        # Review round 1, finding 2: share-accept refuses every share while one file fails its check.
+        self.assertIn("const blocked = unchecked.length > 0;", SCREENS)
+        self.assertIn('h("td", {}, blocked ? h("span", {class: "muted small"}, "Blocked by the share file below") : s.taken ?', SCREENS)
+        self.assertIn('"A share file that cannot be checked blocks taking any share until it is removed: " + unchecked.map((u) => u.path).join(", ")', SCREENS)
+
+    def test_the_overview_says_a_failed_read(self):
+        # Review round 1, finding 3: a failed read was shown as no waiting shares.
+        self.assertIn('data.shares_read === false ? h("p", {class: "bad"}, "The logins shared with you could not be read.")', PAGE)
+
     def test_the_overview_counts_waiting_shares(self):
         self.assertIn('"Shared with you, waiting"', PAGE)
         self.assertIn("data.shares.length", PAGE)

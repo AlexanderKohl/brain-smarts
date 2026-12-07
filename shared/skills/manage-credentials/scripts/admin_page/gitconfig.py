@@ -81,18 +81,38 @@ def resolve_tools(search_path: str | None = None) -> dict[str, str]:
     tool found through a link (Homebrew's bin/gh, or a folder on PATH that is a link) is its resolved real
     file, so the file the proof checks is the file that runs; a dangling link or a loop is Refused. On
     Windows the found path is kept, and the proof refuses a link or junction there as before."""
-    return {name: real for name, (real, _holders) in _resolved(search_path).items()}
+    return resolve(search_path)[0]
+
+
+def resolve(search_path: str | None = None) -> tuple[dict[str, str], list[str]]:
+    """One walk of PATH: the tools as resolve_tools gives them and the real folders holding each link met on
+    the way to them (POSIX; [] on Windows), so the folders proved are those of the very resolution that
+    admitted the tools. Refused as resolve_tools."""
+    tools: dict[str, str] = {}
+    folders: list[str] = []
+    for name, (real, holders) in _resolved(search_path).items():
+        tools[name] = real
+        folders += [folder for folder in holders if folder not in folders]
+    return tools, folders
+
+
+def follow(name: str, path: str) -> tuple[str, list[str]]:
+    """path's real path and the real folder holding each link met on the way to it (POSIX; path itself and []
+    on Windows); Refused naming name for a dangling link or a loop. For git's exec path and for tools given."""
+    return _follow(name, os.path.abspath(path))
 
 
 def link_folders(tools: Mapping[str, str] | None = None, search_path: str | None = None) -> list[str]:
     """The real folders that hold each link met on the way to git, gh and ssh (POSIX; [] on Windows): who can
     change such a folder decides which file the link names at the next start, so each is proved as a required
-    path. With tools, only the tools whose resolution is the given path count."""
-    folders: list[str] = []
-    for name, (real, holders) in _resolved(search_path).items():
-        if tools is not None and os.path.normcase(os.path.abspath(tools.get(name, ""))) != os.path.normcase(real):
-            continue
-        folders += [folder for folder in holders if folder not in folders]
+    path. With tools, Refused naming the first tool whose given path is not its resolution: the folders of
+    another resolution prove nothing about it (fail closed)."""
+    resolved, folders = resolve(search_path)
+    for name, path in (tools or {}).items():
+        real = resolved.get(name, "")
+        if os.path.normcase(os.path.abspath(path)) != os.path.normcase(real):
+            raise Refused(f"{name}: {path} is not what PATH finds now ({real or 'nothing'}). Repair: start the "
+                          "page again")
     return folders
 
 

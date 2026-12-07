@@ -37,12 +37,12 @@ CHILD = textwrap.dedent(r'''
         proof.prove = lambda required: []
         launch.store_places = lambda root: ([folder / "clone"], folder / "checkpoint")
         if case == "no-tool":
-            gitconfig.resolve_tools = lambda search_path=None: (_ for _ in ()).throw(
+            gitconfig.resolve = lambda search_path=None: (_ for _ in ()).throw(
                 gitconfig.Refused("gh cannot be found on PATH. Repair: install it, or put its folder on PATH"))
         else:
             gh, ssh = folder / "gh.exe", folder / "ssh.exe"
             gh.write_text("x"); ssh.write_text("x")
-            launch.gitconfig.resolve_tools = lambda search_path=None: {"git": sys.argv[4], "gh": str(gh), "ssh": str(ssh)}
+            launch.gitconfig.resolve = lambda search_path=None: ({"git": sys.argv[4], "gh": str(gh), "ssh": str(ssh)}, [])
             launch.gitconfig.global_identity = lambda *a, **k: ("Test Person", "test.person@example.com")
     served = []
     code = launch.main([], serve=lambda argv, launched: served.append(1) or 0)

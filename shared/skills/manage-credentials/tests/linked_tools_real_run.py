@@ -39,8 +39,8 @@ def main() -> int:
         print(f"python {sys.version.split()[0]} on {sys.platform}; throwaway folder {root}")
         print(f"link: {bin_folder / 'gh'} -> {os.readlink(bin_folder / 'gh')}")
 
-        tools = gitconfig.resolve_tools()
-        paths = launch.tool_paths(tools, None)
+        tools, holders = gitconfig.resolve()
+        paths = launch.tool_paths(tools, None, holders)
         problems = proof.prove(paths)
         ran = subprocess.run([tools["gh"]], capture_output=True, text=True, check=True).stdout.strip()
         print(f"1. resolved gh: {tools['gh']}")
@@ -53,7 +53,7 @@ def main() -> int:
         print(f"   {'PASS' if results[-1] else 'FAIL'}: linked gh accepted, runs from its target")
 
         bin_folder.chmod(0o775)
-        problems = proof.prove(launch.tool_paths(gitconfig.resolve_tools(), None))
+        problems = proof.prove(launch.tool_paths(gitconfig.resolve()[0], None, gitconfig.link_folders()))
         bin_folder.chmod(0o755)
         print(f"2. link folder group-writable, proof lines: {list(problems)}")
         results.append(len(problems) == 1 and problems[0].path == bin_folder)
