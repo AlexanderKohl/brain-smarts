@@ -48,6 +48,53 @@
   const isAdmin = () => identity().administrator === true;
   const codeText = (code) => (S.explain && S.explain.codes[code]) || code;
 
+  // FORM_LINE: start. The form dialog's parts that touch no page, so tests/test_admin_page_form_dialog.py runs this
+  // block under Node: the line Run will run, filled in as it is typed, and the templates a form offers.
+  const FORM_LINE = (function () {
+    const NEW_TEMPLATE = "NEW_TEMPLATE";  // stands in the line for a template Run creates first
+    // A token as the server's line quotes it (launch.plain_pattern): as it is when plain, else in ' with ' doubled.
+    const quote = (token, plain) => (new RegExp("^(?:" + plain + ")$").test(token) ? token : "'" + token.replace(/'/g, "''") + "'");
+    function lastToken(line, token) {  // the last " token" followed by a space or the end, or -1
+      for (let at = line.lastIndexOf(" " + token); at >= 0; at = at > 0 ? line.lastIndexOf(" " + token, at - 1) : -1) {
+        const end = at + 1 + token.length;
+        if (end === line.length || line[end] === " ") return at;
+      }
+      return -1;
+    }
+    // Each field's placeholder (NAME or --flag NAME) becomes its values, a list's flag once per value; an empty
+    // optional field and an unticked switch leave the line, as Run leaves them out; an empty required one stays.
+    function fill(line, fields, values, plain) {
+      let out = line;
+      for (const field of fields) {
+        if (field.rule === "record") continue;
+        const value = values[field.name];
+        const token = field.rule === "flag" ? field.flag : (field.flag ? field.flag + " " : "") + field.name.toUpperCase();
+        const at = lastToken(out, token);
+        if (at < 0) continue;
+        const given = Array.isArray(value) ? value : value === undefined || value === "" || value === false ? [] : [value];
+        let words;
+        if (field.rule === "flag") words = value === true ? token : "";
+        else if (!given.length) words = field.required ? token : "";
+        else words = given.map((v) => (field.flag ? field.flag + " " : "") + quote(String(v), plain)).join(" ");
+        out = out.slice(0, at) + (words ? " " + words : "") + out.slice(at + 1 + token.length);
+      }
+      return out;
+    }
+    // The live templates only, by name (SMART-RULE-0027); a retired or unknown one is never offered.
+    function templateChoices(templates) {
+      return (Array.isArray(templates) ? templates : []).filter((t) => t && t.retired === false && typeof t.id === "string")
+        .map((t) => ({value: t.id, label: typeof t.name === "string" ? t.name : t.id}))
+        .sort((a, b) => a.label.localeCompare(b.label, undefined, {sensitivity: "base"}) || (a.value < b.value ? -1 : 1));
+    }
+    // The template Run just created: the one live template of that name not offered before, else null.
+    function createdId(before, templates, name) {
+      const found = templateChoices(templates).filter((o) => o.label === name && !before.includes(o.value));
+      return found.length === 1 ? found[0].value : null;
+    }
+    return {NEW_TEMPLATE, createdId, fill, quote, templateChoices};
+  })();
+  // FORM_LINE: end
+
   // Every request but a job poll shows the page as busy: a spinner by the status, a moving bar under the
   // header, and the buttons in the screens paused, so a step that takes a while is seen to be working.
   let busy = 0;
@@ -92,9 +139,10 @@
     node.className = "status " + (kind || "");
   }
 
+  // text is the line, or a function giving the line as it is when Copy is pressed (a form's live line).
   function copyButton(text) {
     return h("button", {class: "act", type: "button", onclick: async (event) => {
-      try { await navigator.clipboard.writeText(text); event.target.textContent = "Copied"; }
+      try { await navigator.clipboard.writeText(typeof text === "function" ? text() : text); event.target.textContent = "Copied"; }
       catch (error) { event.target.textContent = "Select and copy"; }
     }}, "Copy");
   }
@@ -349,7 +397,24 @@
       : "Field names (values are typed in the window on this computer)";
     if (field.name === "empty_json") return "Empty JSON fields (names)";
     if (field.name === "record") return "Relay record (pasted JSON, no secret values)";
+    if (field.name === "login") return "GitHub user" + (field.flag ? " (" + field.flag + ")" : "");
     return field.name.replace(/_/g, " ") + (field.flag ? " (" + field.flag + ")" : "");
+  }
+
+  // Under templates a person's first --group values are template ids (secret_store/team.py _check_groups).
+  const TEMPLATE_FORMS = ["invite", "team-admit"];
+
+  // The Template field: a tick per live template, by name, then New template… with a name box. Several may be
+  // ticked; the ids are sent, and NEW_TEMPLATE stands for the one Run creates first.
+  function templateField(given) {
+    const chosen = Array.isArray(given) ? given : given ? [given] : [];
+    const ticks = FORM_LINE.templateChoices(inv().templates).map((o) => ({o, box: h("input", {type: "checkbox", checked: chosen.includes(o.value)})}));
+    const fresh = h("input", {type: "checkbox"});
+    const name = h("input", {type: "text", autocomplete: "off", spellcheck: "false", hidden: true, "aria-label": "Name of the new template"});
+    fresh.addEventListener("change", () => { name.hidden = !fresh.checked; if (fresh.checked) name.focus(); });
+    const node = h("div", {}, ticks.map(({o, box}) => h("label", {}, box, " " + o.label)), h("label", {}, fresh, " New template…"), name);
+    const picked = () => ticks.filter((x) => x.box.checked).map((x) => x.o.value);
+    return {node, read: () => (fresh.checked ? [...picked(), FORM_LINE.NEW_TEMPLATE] : picked()), newName: () => name.value.trim()};
   }
 
   function openForm(id, prefill, extra) {
@@ -357,14 +422,21 @@
     const inputs = {};
     const box = h("div", {class: "box"});
     const message = h("p", {class: "bad"});
+    const line = h("code", {text: f.command_line});
     box.appendChild(h("h2", {}, f.title));
     box.appendChild(h("p", {class: "muted small"}, "Runs today's command, with the same checks as on the command line:"));
-    box.appendChild(commandLine(f.command_line));
+    box.appendChild(h("div", {class: "cmd"}, line, copyButton(() => line.textContent)));
     if (f.hooks.includes("ask")) box.appendChild(h("p", {class: "note"}, "The values are typed into a masked window this computer opens. Nothing typed there reaches this page."));
     if (f.hooks.includes("display")) box.appendChild(h("p", {class: "note"}, "Words are shown in a window on this computer; compare them with the other computer, then answer here."));
     for (const field of f.fields) {
       let input;
       const given = prefill[field.name];
+      if (field.name === "group" && TEMPLATE_FORMS.includes(id) && schema2()) {
+        const picker = templateField(given);
+        box.append(h("label", {}, "Template" + (field.flag ? " (" + field.flag + ")" : "")), picker.node);
+        inputs[field.name] = {field, read: picker.read, newName: picker.newName, made: null};
+        continue;
+      }
       if (field.rule === "flag") {
         input = h("input", {type: "checkbox", checked: given === true});
         box.appendChild(h("label", {}, input, " " + fieldLabel(field, f)));
@@ -378,8 +450,26 @@
         box.append(h("label", {}, fieldLabel(field, f) + (field.required ? "" : " (optional)")), input);
         if (field.list) box.appendChild(h("div", {class: "help"}, "Separate several with commas."));
       }
-      inputs[field.name] = {field, input};
+      inputs[field.name] = {field, read: () => {
+        if (field.rule === "flag") return input.checked ? true : undefined;
+        const text = input.value.trim();
+        if (!text) return undefined;
+        return field.list ? text.split(/[\s,]+/).filter(Boolean) : text;
+      }};
     }
+    // The values as Run sends them; the line shows them as they are typed, so it is always what Run runs.
+    const values = () => {
+      const out = {};
+      for (const [name, entry] of Object.entries(inputs)) {
+        const value = entry.read();
+        if (value !== undefined && !(Array.isArray(value) && !value.length)) out[name] = value;
+      }
+      return out;
+    };
+    const refresh = () => { line.textContent = FORM_LINE.fill(f.command_line, f.fields, values(), f.plain); };
+    box.addEventListener("input", refresh);
+    box.addEventListener("change", refresh);
+    refresh();
     if (f.one_of.length) box.appendChild(h("p", {class: "help"}, "Give at least one of: " + f.one_of.join(", ").replace(/_/g, " ") + "."));
     if (extra.note) box.appendChild(h("p", {class: "note"}, extra.note));
     const run = h("button", {class: "act primary", type: "button"}, "Run");
@@ -387,14 +477,15 @@
     box.appendChild(message);
     box.appendChild(h("div", {class: "actions"}, run, cancel));
     run.addEventListener("click", async () => {
-      const fields = {};
-      for (const [name, {field, input}] of Object.entries(inputs)) {
-        if (field.rule === "flag") { if (input.checked) fields[name] = true; continue; }
-        const text = input.value.trim();
-        if (!text) continue;
-        fields[name] = field.list ? text.split(/[\s,]+/).filter(Boolean) : text;
-      }
+      const fields = values();
       run.disabled = true;
+      message.textContent = "";
+      for (const [name, entry] of Object.entries(inputs)) {
+        if (!entry.newName || !(fields[name] || []).includes(FORM_LINE.NEW_TEMPLATE)) continue;
+        const made = await newTemplate(entry);
+        if (made.problem) { message.textContent = made.problem; run.disabled = false; return; }
+        fields[name] = fields[name].map((v) => (v === FORM_LINE.NEW_TEMPLATE ? made.id : v));
+      }
       const started = await startJob(id, fields, extra.after);
       run.disabled = false;
       if (started.ok) closeDialog();
@@ -403,6 +494,21 @@
     fill($("dialog"), box).hidden = false;
     const first = box.querySelector("input:not([readonly]), textarea");
     if (first) first.focus();
+  }
+
+  // New template… on Run: create it through template-create, read the inventory again and take its id. A
+  // refusal is shown and the form does not run; a template made by an earlier Run of this dialog is reused.
+  async function newTemplate(entry) {
+    const name = entry.newName();
+    if (!name) return {problem: "Name the new template, or untick New template…"};
+    if (entry.made && entry.made.name === name) return {id: entry.made.id};
+    const before = FORM_LINE.templateChoices(inv().templates).map((o) => o.value);
+    if (!(await act("template-create", {name}))) return {problem: $("status").textContent};
+    let id = FORM_LINE.createdId(before, inv().templates, name);
+    if (!id) { await load(); id = FORM_LINE.createdId(before, inv().templates, name); }
+    if (!id) return {problem: "The template " + name + " was created, but the page cannot tell which it is; choose it from the list."};
+    entry.made = {name, id};
+    return {id};
   }
 
   function closeDialog() { fill($("dialog")).hidden = true; }

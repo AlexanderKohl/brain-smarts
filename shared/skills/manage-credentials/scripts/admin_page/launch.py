@@ -311,6 +311,22 @@ def command_line(argv: list[str], root: Any) -> str:
     return checkout_line(argv, str(root))
 
 
+# The tokens each line leaves unquoted, so the page can quote a value typed into a form the way the line it
+# shows is quoted: portable_vault.installed_command's characters for an installed root, forms._PLAIN for a
+# checkout. tests/test_admin_page_form_dialog.py holds INSTALLED_PLAIN to installed_command's own quoting.
+INSTALLED_PLAIN = "[A-Za-z0-9_.:=/@-]+"
+
+
+def plain_pattern(root: Any) -> str:
+    """The pattern of an unquoted token on command_line(argv, root); every other token is in single quotes
+    with ' doubled, the empty one included."""
+    if root is not None and (Path(str(root)) / "current.json").is_file():
+        return INSTALLED_PLAIN
+    from .forms import _PLAIN
+
+    return _PLAIN.pattern
+
+
 def update_offer(root: Path, git_env: dict[str, str], offer: Callable[..., Any] | None = None) -> dict | None:
     """The page's offer (decision 3a): what source.offer finds on the mirror's origin/main (version, commit,
     author, date, the number of changed files and the first UPDATE_FILES_SHOWN), or None. Nothing installs."""

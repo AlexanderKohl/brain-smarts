@@ -235,7 +235,8 @@ class App:
         self.proof: dict | None = None      # the launch proof passed: the page runs only then
         self._spooled: list[Path] = []
         self._lock = threading.Lock()
-        self.forms = {fid: {**form.describe(), "command_line": _template(form, self.brain_root)}
+        plain = launch.plain_pattern(self.brain_root)  # the page fills typed values into the line, quoted alike
+        self.forms = {fid: {**form.describe(), "command_line": _template(form, self.brain_root), "plain": plain}
                       for fid, form in forms.REGISTRY.items()}
         self.not_offered = [{"command": name, "why": item["why"], "comes_with": item["comes_with"],
                              "command_line": launch.command_line(item["template"].split(), self.brain_root)}
