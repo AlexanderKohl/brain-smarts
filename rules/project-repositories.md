@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-06T08:43:34+10:00
+updated: 2026-12-07T20:17:39+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -48,3 +48,23 @@ References from a project repository's `brain/` files to its own files use paths
 ### 16.3 Validation and commits
 
 The repository preflight validator validates the mechanics repository and, when present, `/library/` and `/memory/`. A project repository runs its own checks; its `brain/` folder follows section 15 where it applies. Commits and pushes in a project repository follow the inherited Git rules and are reported separately from the brain's own repositories. A brain that shares a project repository with another pulls before it builds and before it pushes, and derives shared state from the repository's records rather than carrying its own copy.
+
+| ID | Rule | Canonical home | Applies when |
+|---|---|---|---|
+| `SMART-RULE-0052` | A merged branch is deleted by whoever merged it | this file | merging a branch and pushing the merge; changing a project repository's push hook |
+
+## SMART-RULE-0052 – A merged branch is deleted by whoever merged it
+
+- When a branch has been merged and the push that carries the merge has landed on the remote, the
+  agent or person who merged it deletes the branch, on the remote and locally, in the same unit of
+  work. Never before that push has landed: until then the branch may be the only copy of the work.
+- Long-lived branches are never deleted this way: `main`, a project's working branch and release
+  branches as its rules or joining manifest name them, and any branch the project's rules list as
+  kept.
+- The author's branch is deleted too when someone else merged it. Its commits are on the branch it
+  was merged into, so a new branch from there loses nothing.
+- A project repository whose pushes run through a hook does the same in the hook: at each checked
+  push to its working branch, it deletes the remote branches whose tips the remote working branch
+  already contains, whoever made them, except the long-lived ones, and prints what it deleted. So
+  the rule holds for every person and tool that pushes, not only the brain's own sessions.
+- The weekly cleanup still lists merged branches that remain, as a check that the rule is working.

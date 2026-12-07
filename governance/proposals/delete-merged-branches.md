@@ -4,10 +4,14 @@ title: A merged branch is deleted by whoever merged it
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: proposed
+status: implemented
 created: 2026-12-07T20:12:58+10:00
-updated: 2026-12-07T20:12:58+10:00
+updated: 2026-12-07T20:17:39+10:00
 owner: brain-owner
+rule_id: SMART-RULE-0052
+accepted_by: brain-owner
+accepted_at: 2026-12-07T20:17:39+10:00
+implemented_at: 2026-12-07T20:17:39+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
@@ -16,7 +20,7 @@ target_files:
 
 # A merged branch is deleted by whoever merged it
 
-Read `/CONTRACT.md` first.
+Read `/CONTRACT.md` first. Accepted by the owner on 7 December 2026 as `SMART-RULE-0052`.
 
 ## Plain-language summary
 
