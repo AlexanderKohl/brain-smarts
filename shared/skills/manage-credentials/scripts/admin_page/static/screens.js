@@ -30,6 +30,24 @@ window.AdminPageScreens = function (core) {
         h("td", {}, c.refresher || "none (static)"), h("td", {}, healthPill(c.health)), h("td", {class: "muted"}, c.last_refresh))));
   }
 
+  // Logins shared with this person, waiting (design credential-page-linked-tools.md): above the table, one
+  // Accept each, which runs share-accept --file <path>; a name the personal store holds asks for another
+  // (--as), never overwriting. Files failing their check are set apart under their own heading.
+  function sharesWaiting() {
+    const data = inv();
+    const shares = data.shares || [], unchecked = data.shares_unchecked || [];
+    const title = h("h2", {}, "Shared with you, waiting");
+    if (data.shares_read === false) return [title, h("p", {class: "bad"}, "The logins shared with you could not be read; the rest of the page is as read.")];
+    if (!shares.length && !unchecked.length) return null;
+    return [title,
+      shares.length ? h("table", {}, h("tr", {}, ["Entry", "From", ""].map((t) => h("th", {}, t))),
+        shares.map((s) => h("tr", {}, h("td", {}, h("strong", {}, s.entry)), h("td", {}, s.from),
+          h("td", {}, s.taken ? [h("span", {class: "muted small"}, "Your personal store already has " + s.entry + "; give it another name (--as). "),
+            action("share-accept", {file: s.path}, "Accept under another name")] : action("share-accept", {file: s.path}, "Accept"))))) : null,
+      unchecked.length ? [h("h3", {}, "Shares that could not be checked"),
+        h("ul", {}, unchecked.map((u) => h("li", {}, u.path + ": " + u.problem)))] : null];
+  }
+
   function renderCredentials() {
     const f = S.filters;
     const creds = (inv().credentials || []).filter((c) => (!f.home || c.home === f.home) && (!f.kind || c.kind === f.kind) &&
@@ -45,6 +63,7 @@ window.AdminPageScreens = function (core) {
     fill($("screen-credentials"),
       h("h1", {}, "Credentials"),
       h("p", {class: "muted"}, "One list across the three homes. Click a row for its detail. Field names only; values are never shown."),
+      sharesWaiting(),
       h("div", {class: "filters"}, select("home", HOMES, "Every home"), select("kind", KINDS, "Every type"), select("health", health, "Any health"), search),
       creds.length ? credentialTable(creds) : h("p", {class: "muted"}, "No credential matches."),
       h("p", {class: "muted small"}, S.explain.last_refresh));
@@ -532,7 +551,10 @@ window.AdminPageScreens = function (core) {
       perPerson.length ? h("table", {}, perPerson.map((c) => h("tr", {}, h("td", {}, c.name), h("td", {}, action("relay-signin", {credential: c.name}, "Connect my account"),
         action("relay-signout", {credential: c.name}, "Disconnect"))))) : h("p", {class: "muted"}, "No per-person sign-ins at the relay."),
       h("h2", {}, "Shared logins"),
-      h("div", {class: "actions"}, action("share-accept-list", {}, "List logins shared with me"), action("share-accept", {}, "Take a shared login")),
+      // The list is read by the inventory and shown on Credentials: a job never brings a command's printed output
+      // to the page (schemas/job.json), so running share-accept-list here showed only "finished".
+      h("div", {class: "actions"}, form("share-accept-list") ? h("button", {class: "act", type: "button",
+        onclick: async () => { await load(); show("credentials"); }}, "List logins shared with me") : null, action("share-accept", {}, "Take a shared login")),
       h("h2", {}, "Store status"),
       Object.keys(HOMES).map(homeState));
   }

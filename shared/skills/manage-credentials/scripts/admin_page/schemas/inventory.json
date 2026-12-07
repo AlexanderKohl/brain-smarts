@@ -5,7 +5,7 @@
   "description": "What inventory.load(team, personal, clone, client, invited) returns and GET /api/state sends (design 1.2, S1). Loaded on demand under one lock, document.verify applied to the relay document shown. Names, kinds, homes, field names, people, computers, states and times only; never a value. A home that cannot be loaded carries a registered code and the others load (1.7). Times are seconds since the epoch.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["loaded", "identity", "homes", "credentials", "people", "waiting", "groups", "relay", "computer", "skill_version", "schema", "templates", "requests", "migration"],
+  "required": ["loaded", "identity", "homes", "credentials", "people", "waiting", "groups", "relay", "computer", "skill_version", "schema", "templates", "requests", "migration", "shares", "shares_unchecked", "shares_read"],
   "properties": {
     "loaded": {"type": "number"},
     "identity": {"$ref": "#/$defs/identity"},
@@ -34,6 +34,14 @@
     "templates": {"type": "array", "items": {"$ref": "#/$defs/template"}, "description": "live templates by name, then retired ones by name"},
     "requests": {"type": "array", "items": {"$ref": "#/$defs/assignment_request"}, "description": "assignment requests this person may see, oldest first (R2, R3)"},
     "migration": {"anyOf": [{"$ref": "#/$defs/migration"}, {"type": "null"}]},
+    "shares": {"type": "array", "description": "logins shared with this computer's person, waiting; names only, by entry then path",
+      "items": {"type": "object", "additionalProperties": false, "required": ["path", "entry", "from", "taken"],
+        "properties": {"path": {"type": "string", "pattern": "^requests/[0-9a-f]{16}\\.share\\.json$"}, "entry": {"type": "string", "maxLength": 200},
+                       "from": {"type": "string", "maxLength": 200}, "taken": {"type": "boolean"}}}},
+    "shares_unchecked": {"type": "array", "description": "share files that failed their check, by path",
+      "items": {"type": "object", "additionalProperties": false, "required": ["path", "problem"],
+        "properties": {"path": {"type": "string", "pattern": "^requests/[0-9a-f]{16}\\.share\\.json$"}, "problem": {"type": "string", "maxLength": 200}}}},
+    "shares_read": {"type": "boolean", "description": "false when the share files could not be read"},
     "stage3": {"$ref": "#/$defs/stage3", "description": "Stage 3 (packet 3D): what the Move screen shows; always sent by inventory.load"}
   },
   "$defs": {

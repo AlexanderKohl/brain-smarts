@@ -599,6 +599,35 @@ def _on_github(published: Callable | None, team: Any, team_home: dict, clone: An
             home["on_github"] = value if type(value) is bool else None
 
 
+_SHARE_PATH = re.compile(r"requests/[0-9a-f]{16}\.share\.json")
+
+
+def _shares(team: Any, personal: Any, source: Callable | None) -> tuple[list[dict], list[dict], bool]:
+    """Logins shared with the person on this computer, waiting (design credential-page-linked-tools.md):
+    path, entry, sharer and whether the personal store already holds the name; never the sealed object.
+    Files failing their check are set apart with the reason. (.., .., False) when the share files could
+    not be read. Shares are ordered by entry, then path; unchecked ones by path (SMART-RULE-0027)."""
+    if team is None:
+        return [], [], True
+    try:
+        if source is None:
+            from secret_store import share
+            source = share.waiting
+        found, failed = source(team)
+        held = set(personal.list_entries()) if personal is not None else set()
+    except Exception:  # noqa: BLE001 - the section says so; the rest of the page as read
+        return [], [], False
+    rows = []
+    for path, doc in found:
+        entry, sender = doc.get("entry"), doc.get("from")
+        if type(path) is str and _SHARE_PATH.fullmatch(path) and type(entry) is str and type(sender) is str:
+            rows.append({"path": path, "entry": entry[:200], "from": sender[:200], "taken": entry in held})
+    rows.sort(key=lambda r: (_fold(r["entry"]), r["path"]))
+    unchecked = sorted(({"path": p, "problem": str(why)[:200]} for p, why in failed
+                        if type(p) is str and _SHARE_PATH.fullmatch(p)), key=lambda r: r["path"])
+    return rows, unchecked, True
+
+
 def _invited(invited: Any) -> list[str]:
     try:
         value = invited() if callable(invited) else invited
@@ -611,14 +640,15 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
          read: Callable | None = None, verify: Callable | None = None, pending: Callable | None = None,
          writes: Callable | None = None, brain_root: Any = None, version: Callable | None = None,
          now: Callable[[], float] = time.time, requests: Callable | None = None,
-         migration: Callable | None = None, published: Callable | None = None) -> dict:
+         migration: Callable | None = None, published: Callable | None = None,
+         shares: Callable | None = None) -> dict:
     """The inventory, shaped as schemas/inventory.json, loaded on demand under LOCK. The keyword
     arguments replace today's sources (document.pull, document.read, document.verify, enrol.pending,
     PendingWrites.all, the brain root and skill_version.version; Stage 2: requests(team, doc, clone) ->
     (request.list, preview of an id) and migration(team, doc, status) -> migrate_templates.state;
     1.2.0: published(team store, clone) -> whether each home's newest commit is on GitHub, as
-    activity.on_github, which a test that gives the others and not this one goes without: unknown) and
-    are given only by tests."""
+    activity.on_github, which a test that gives the others and not this one goes without: unknown;
+    shares(team) -> share.waiting) and are given only by tests."""
     needed = None in (pull, read, verify, pending, writes, version) or brain_root is None
     defaults = _defaults() if needed else {}
     pull, read, verify = pull or defaults.get("pull"), read or defaults.get("read"), verify or defaults.get("verify")
@@ -662,6 +692,7 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
         credentials.sort(key=lambda c: (_fold(c["name"]), HOMES.index(c["home"]), _fold(c["group"] or "")))
 
         waiting = _waiting(opened, pending, loaded_at)
+        shared, unchecked, shares_read = _shares(team_store, personal_store, shares)
         people = _people(team_store, doc, status, waiting, _invited(invited)) if team_store is not None else []
         groups = _groups(team_store, readable, doc) if team_store is not None else []
 
@@ -693,7 +724,8 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
                 "homes": {"personal": personal_home, "team": team_home, "relay": relay_home},
                 "credentials": credentials, "people": people, "waiting": waiting, "groups": groups,
                 "relay": relay, "computer": computer, "skill_version": skill,
-                "schema": schema, "templates": templates, "requests": found_requests, "migration": migrating}
+                "schema": schema, "templates": templates, "requests": found_requests, "migration": migrating,
+                "shares": shared, "shares_unchecked": unchecked, "shares_read": shares_read}
 
 
 # The relay readers, split out (credential skill 1.2.0); imported last, so both import orders work.

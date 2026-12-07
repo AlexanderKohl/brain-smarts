@@ -123,5 +123,14 @@ class NoValue(fx.Base):
         self.check_everything_seen()
 
 
+class SharesHoldNoValue(fx.Base):
+    def test_a_waiting_share_carries_names_only(self):
+        doc = {"entry": "Bank", "from": "member-b", "object": {"sealed": fx.SENTINEL}, "signature": fx.SENTINEL}
+        data = self.load(shares=lambda team: ([("requests/" + "a" * 16 + ".share.json", doc)],
+                                              [("requests/" + "b" * 16 + ".share.json", "a share file is malformed")]))
+        self.assertNotIn(fx.SENTINEL, json.dumps(data))
+        self.assertEqual(set(data["shares"][0]), {"path", "entry", "from", "taken"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -79,5 +79,21 @@ class ShareTests(TeamCase):
             share.incoming(self.bob_team())  # Bob's key, but Bob's key in the policy is a different id
 
 
+    def test_waiting_lists_a_share_and_sets_a_bad_file_apart(self):
+        path = share.share(self.member("ta", "alice", "laptop"), self.alice_personal(), "Ads login", "bob")
+        bob = self.bob_team().open()
+        bad = "requests/0123456789abcdef.share.json"
+        (bob.clone / bad).write_bytes(b"{}")
+        found, unchecked = share.waiting(self.bob_team())
+        self.assertEqual([(p, d["entry"], d["from"]) for p, d in found], [(path, "Ads login", "alice")])
+        self.assertEqual(unchecked, [(bad, "a share file is malformed")])
+        with self.assertRaisesRegex(SecretStoreError, "malformed"):
+            share.accept(self.bob_team(), self.bob_personal(), path)  # accept still refuses, as before
+
+    def test_waiting_never_shows_a_share_for_another_person(self):
+        share.share(self.member("ta", "alice", "laptop"), self.alice_personal(), "Ads login", "bob")
+        self.assertEqual(share.waiting(self.member("ta", "alice", "laptop")), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()

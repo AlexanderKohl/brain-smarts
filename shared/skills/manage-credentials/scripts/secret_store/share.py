@@ -77,19 +77,37 @@ def _check(doc: Any, policy: Any) -> dict:
     return doc
 
 
-def incoming(team: Any) -> list[tuple[str, dict]]:
-    """Share files addressed to this computer's person, each checked; sorted by path."""
+def waiting(team: Any) -> tuple[list[tuple[str, dict]], list[tuple[str, str]]]:
+    """For the admin page (design credential-page-linked-tools.md): the checked share files addressed to
+    this computer's person, and apart every file that fails its check with the reason, so one bad file
+    never hides the others; both sorted by path. incoming refuses while any file fails, as before."""
     team.open()
     me = team._identity()
-    found = []
+    found, unchecked = [], []
     folder = Path(team.clone) / "requests"
     for path in sorted(folder.glob("*.share.json")) if folder.is_dir() else []:
         rel = f"requests/{path.name}"
         if not _PATH.fullmatch(rel):
             continue
-        doc = _check(canonical.loads(path.read_bytes()), team.policy)
+        try:
+            doc = _check(canonical.loads(path.read_bytes()), team.policy)
+        except SecretStoreError as error:
+            unchecked.append((rel, str(error)[:200]))
+            continue
+        except Exception:  # noqa: BLE001 - unreadable or not canonical: listed, never stops the others
+            unchecked.append((rel, "a share file could not be read"))
+            continue
         if doc["to"] == me.person:
             found.append((rel, doc))
+    return found, unchecked
+
+
+def incoming(team: Any) -> list[tuple[str, dict]]:
+    """Share files addressed to this computer's person, each checked; sorted by path. Refuses while any
+    share file fails its check, as before (waiting lists such a file apart instead)."""
+    found, unchecked = waiting(team)
+    if unchecked:
+        raise SecretStoreError(unchecked[0][1])
     return found
 
 
