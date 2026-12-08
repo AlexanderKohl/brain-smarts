@@ -188,7 +188,7 @@ class State(unittest.TestCase):
         self.assertEqual(out["relay_operations"][1]["code"], "unregistered")
         self.assertEqual([(r["name"], r["held"], r["private"], r["mine"]) for r in out["relay_records"]],
                          [("highlevel", True, False, False), ("mine", False, True, True)])
-        self.assertEqual(out["rotating"], ["highlevel"])
+        self.assertEqual(out["rotating"], ["highlevel", "xero"])
         self.assertEqual(out["keeps_token"], ["google-ads", "google-workspace"])
         text = json.dumps(out)
         for hidden in (SENTINEL, "HOSTILE", "e" * 64, "d" * 64, "g-1", "c-00000000000000aa"):
