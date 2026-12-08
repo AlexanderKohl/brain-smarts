@@ -282,6 +282,11 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
         "poll_refresh": (("agent-pipe",) + _STORE_READ, ("package", "hpke-seal"), "agent-store", "the published record "
                          "after a pull; a computer's first open builds its recovery package"),
         "clear_signin": (("agent-pipe",) + _STORE_WRITE, _NONE, "agent-store", "a revision without the tokens"),
+        # the whole entry (design credential-xero-relay-per-person.md, 4): names only, and one whole-entry delete
+        "entry_fields": (("agent-pipe",) + _STORE_READ + ("vault-load",), _NONE, "agent-store, agent-vault",
+                         "one entry's field names, never a value; the vault when the store is off"),
+        "delete_entry": (("agent-pipe",) + _POLICY_WRITE + ("vault-load", "vault-write"), _NONE, "agent-store, agent-vault",
+                         "the whole entry in one write, or a member's delete request; the vault when the store is off"),
         "sync_store": (("agent-pipe", "keychain-read"), _PULL, "agent-store", "a pull; new commits open every object "
                        "this computer reads"),
         "shutdown": (("agent-pipe",), _NONE, "agent-store", "refused as unsupported, then the connection closes"),

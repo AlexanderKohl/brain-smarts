@@ -41,6 +41,8 @@ SURFACE = {
     ("secret_store/move.py", "_drop", "admin-delete"),
     # move.handover_retire -> delete_ops.retire
     ("secret_store/move.py", "handover_retire.retire", "retire"),
+    # the agent's delete_entry for a team member (design credential-xero-relay-per-person.md, 4) -> delete_ops.retire
+    ("secret_store/broker_backend.py", "StoreBackend._delete_request", "retire"),
     # delete_ops: the one tombstone writer under build_delete, build_signin_delete and build_retire
     ("secret_store/delete_ops.py", "_tombstone_commit", "_tombstone_commit_2"),
     ("secret_store/delete_ops.py", "build_delete", "_tombstone_commit"),

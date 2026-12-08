@@ -12,10 +12,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from handover_fixtures import CID, CREDENTIAL, ENTRY, FIELD, OLD, HandoverCase  # noqa: E402
+from handover_fixtures import CID, CREDENTIAL, ENTRY, FIELD, OLD, HandoverCase, Side, retire_patch  # noqa: E402
 
 from secret_store import SecretStoreError, oauth_ops  # noqa: E402
-from team_relay import envelope, handover, payload, revoke  # noqa: E402
+from team_relay import commands, envelope, handover, payload, revoke  # noqa: E402
 
 REQUIRED = ("client_id", "client_secret", "refresh_token", "company_id")
 
@@ -93,12 +93,49 @@ class Payload(HandoverCase):
                 payload.check_put("highlevel", empty)
 
     def test_a_provider_without_a_handover_is_refused_before_fencing(self):
-        for provider, text in ((None, "no handover"), ("xero", "no handover"), ("google-ads", payload.KEEPS_TOKEN),
-                               ("google-workspace", payload.KEEPS_TOKEN)):
+        for provider, text in ((None, "no handover"), ("zoho", "no handover"), ("xero", payload.PER_PERSON),
+                               ("google-ads", payload.KEEPS_TOKEN), ("google-workspace", payload.KEEPS_TOKEN)):
             with self.subTest(provider=provider):
                 with self.assertRaises(SecretStoreError) as caught:
                     handover.run(CREDENTIAL, ENTRY, FIELD, self.hooks(provider))
                 self.assertIn(text, str(caught.exception))
+        self.assert_nothing_fenced()
+        self.assertEqual(self.relay.calls, [])
+
+    def test_the_xero_rule_takes_the_client_only_rotates_and_is_never_moved(self):
+        """Design credential-xero-relay-per-person.md 3.5: the relay app's client is put; no refresh token is
+        ever put for a per-person sign-in; rotates keeps relay-put's operation rule; movable is False."""
+        rule = payload.PUT_RULES["xero"]
+        self.assertEqual(rule["fields"], frozenset({"client_id", "client_secret"}))
+        self.assertEqual(rule["required"], frozenset({"client_id", "client_secret"}))
+        self.assertIs(rule["rotates"], True)
+        self.assertIs(rule["movable"], False)
+        for provider in ("google-ads", "google-workspace", "highlevel"):
+            self.assertIsNot(payload.PUT_RULES[provider].get("movable", True), False)  # unchanged
+        with self.assertRaises(SecretStoreError) as caught:
+            payload.check_provider("xero")
+        self.assertEqual(str(caught.exception), payload.PER_PERSON)
+        self.assertIn("relay-signin", payload.PER_PERSON)
+
+    def test_relay_move_of_xero_is_refused_per_person_before_the_builders_are_read(self):
+        """F6: relay-move --credential xero stops in check_provider, before anything is asked, fenced, put or
+        built, so BUILDERS (which names HighLevel alone) is never read and no KeyError is reached."""
+        class Unread(dict):
+            def __getitem__(self, key):
+                raise AssertionError(f"BUILDERS[{key!r}] was read")
+
+            def get(self, key, default=None):
+                raise AssertionError(f"BUILDERS.get({key!r}) was read")
+
+        def confirm(_prompt):
+            raise AssertionError("the person was asked to confirm a move that is refused")
+        with retire_patch(self), mock.patch.object(payload, "BUILDERS", Unread()):
+            with self.assertRaises(SecretStoreError) as caught:
+                commands.relay_move(CREDENTIAL, ENTRY, FIELD, confirm=confirm, side=Side(self, provider="xero"))
+            self.assertEqual(str(caught.exception), payload.PER_PERSON)
+            with self.assertRaises(SecretStoreError) as caught:
+                handover.run(CREDENTIAL, ENTRY, FIELD, self.hooks("xero"))
+            self.assertEqual(str(caught.exception), payload.PER_PERSON)
         self.assert_nothing_fenced()
         self.assertEqual(self.relay.calls, [])
 

@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -20,7 +21,7 @@ import keyring  # noqa: E402
 import vault_broker_client  # noqa: E402
 import vault_credentials  # noqa: E402
 from portable_vault import CredentialError, PortableVault  # noqa: E402
-from secret_store import SecretStoreError, enrol, keys, oauth_ops  # noqa: E402
+from secret_store import SecretStoreError, delete_ops, enrol, keys, oauth_ops, request  # noqa: E402
 from secret_store.broker_backend import StoreBackend, backend_if_enabled, store_enabled  # noqa: E402
 from secret_store.store import SecretStore  # noqa: E402
 from vault_agent import VaultAgent  # noqa: E402
@@ -264,6 +265,119 @@ class AgentClients(StoreFixture):
         thread.start()
         self.addCleanup(thread.join)
         return thread
+
+
+class WholeEntry(AgentClients):
+    """entry_fields and delete_entry on the store back end (design credential-xero-relay-per-person.md, 4 and
+    7): the entry's static and sign-in field names, never a value; the static object and every sign-in under
+    it deleted in one _write; refused while a refresh of any field of the entry is pending."""
+
+    def setUp(self):
+        super().setUp()
+        self.sign_in(self.ba, "xero-demo", self.token())
+        self.sign_in(self.ba, "xero-demo", self.token(), field="second_json")
+        self.ba.set_text("xero-demo", "client_id", "fictional-client-id")
+        self.ba.set_text("plain", "api_key", KEY)
+
+    def writes(self):
+        return mock.patch.object(self.a, "_write", wraps=self.a._write)
+
+    def test_entry_fields_names_the_static_and_signin_fields_and_never_a_value(self):
+        names = self.ba.entry_fields("xero-demo")
+        self.assertEqual(names, ["client_id", FIELD, "second_json"])
+        self.assertEqual(set(names), set(self.a.get_record("xero-demo")) | set(oauth_ops.signin_fields(self.a, "xero-demo")))
+        for value in ("fictional-client-id", AT1, RT1):
+            self.assertNotIn(value, json.dumps(names))
+        self.assertEqual(self.ba.entry_fields("no-such-entry"), [])
+        self.assertEqual(self.bb.entry_fields("xero-demo"), names)  # the other computer reads names too
+
+    def test_delete_entry_removes_the_static_object_and_every_signin_in_one_write(self):
+        with self.writes() as write:
+            self.assertEqual(self.ba.delete_entry("xero-demo"), {"status": "deleted"})
+        self.assertEqual(write.call_count, 1)
+        self.assertEqual(self.ba.entry_fields("xero-demo"), [])
+        self.assertIsNone(oauth_ops.find(self.a, "xero-demo", FIELD))
+        self.assertIsNone(oauth_ops.find(self.a, "xero-demo", "second_json"))
+        self.assertEqual(self.ba.get_fields("plain", ["api_key"]), {"api_key": KEY})  # another entry stays
+        with self.writes() as write:
+            self.assertEqual(self.ba.delete_entry("xero-demo"), {"status": "absent"})
+        self.assertEqual(write.call_count, 0)
+
+    def test_delete_entry_is_refused_while_a_refresh_of_any_field_of_the_entry_is_pending(self):
+        begun = self.ba.begin_refresh("xero-demo", "second_json")
+        with self.writes() as write:
+            with self.assertRaisesRegex(SecretStoreError, "under way"):
+                self.ba.delete_entry("xero-demo")
+        self.assertEqual(write.call_count, 0)
+        self.assertEqual(self.ba.entry_fields("xero-demo"), ["client_id", FIELD, "second_json"])
+        self.ba.abort_refresh("xero-demo", "second_json", begun["operation"])
+        self.assertEqual(self.ba.delete_entry("xero-demo"), {"status": "deleted"})
+
+    def test_the_wrapper_reaches_the_store_through_the_agent(self):
+        """PortableVaultJsonStore.entry_fields, client_id and delete_entry, as retire-local calls them, over the
+        Vault Agent's handle to this store back end (build plan interface 1)."""
+        wrapper = self.client(self.ba, "A")
+        self.assertEqual(wrapper.entry_fields(), ["client_id", FIELD, "second_json"])
+        self.assertEqual(wrapper.client_id(), "fictional-client-id")
+        self.assertEqual(wrapper.delete_entry(), {"status": "deleted"})
+        self.assertEqual(wrapper.entry_fields(), [])
+        self.assertIsNone(wrapper.client_id())
+        self.assertEqual(wrapper.delete_entry(), {"status": "absent"})
+
+
+class MemberDelete(unittest.TestCase):
+    """delete_entry on a team store whose administrator this computer is not (design credential-xero-relay-per-
+    person.md, 8 step 7; paper check 7 answer 3): the member's delete request of delete_ops.retire for the whole
+    credential, never an administrator's tombstone; an entry that is not exactly one whole credential requests
+    nothing. A stand-in team store (policy, index and the retire hooks); request.make is recorded."""
+
+    def team_store(self, cids):
+        """Entry xero-oauth: a static object s1 and a sign-in o1 (oauth) with its grant g1; cids maps id -> cid."""
+        policy = SimpleNamespace(
+            schema=2, doc={"assignments": {oid: {} for oid in cids}, "retired": {}, "refreshers": {"g1": {"oauth": "o1"}}},
+            oauth_refresher={"o1": "g1"}, by_cid={},
+            assignment=lambda oid: ("team", {"s1": "static", "o1": "oauth", "g1": "grant"}[oid]),
+            credential_of=lambda oid: cids.get(oid))
+        for oid, cid in cids.items():
+            policy.by_cid.setdefault(cid, []).append(oid)
+        index = {"xero-oauth": "s1", "xero-oauth#oauth_token_json": "o1", "xero-oauth#oauth_token_json#grant": "g1"}
+        store = SimpleNamespace(team=True, policy=policy, open=lambda: store, _index=lambda group=None: dict(index),
+                                delete_entry=mock.Mock(side_effect=AssertionError("an administrator's tombstone")))
+        return store
+
+    def backend(self, store):
+        backend = StoreBackend(store=store, sync_seconds=0)
+        backend._ready = lambda: store
+        backend._route = lambda entry: (store, "team")
+        return backend
+
+    def delete(self, store, admin=False):
+        made = []
+        with mock.patch.object(delete_ops, "_is_admin", return_value=admin),                 mock.patch.object(request, "make", side_effect=lambda st, action, payload, **k: made.append(
+                    (action, payload, k)) or "requests/00000000000000dd.request.json"):
+            return self.backend(store).delete_entry("xero-oauth"), made
+
+    def test_a_member_files_one_delete_request_for_the_whole_credential(self):
+        store = self.team_store({"s1": "c-1", "o1": "c-1", "g1": "c-1"})
+        outcome, made = self.delete(store)
+        self.assertEqual(outcome, {"status": "requested", "request_id": "00000000000000dd"})
+        self.assertEqual(made, [("delete", {}, {"cid": "c-1", "home": "team"})])
+        store.delete_entry.assert_not_called()
+
+    def test_an_entry_that_is_not_one_whole_credential_requests_nothing(self):
+        for cids in ({"s1": "c-1", "o1": "c-2", "g1": "c-2"},  # two credentials
+                     {"s1": "c-1", "o1": "c-1", "g1": "c-1", "x9": "c-1"}):  # a credential wider than the entry
+            with self.subTest(cids=cids):
+                with self.assertRaisesRegex(SecretStoreError, "not one whole credential, so one delete request "
+                                                              "cannot name it; nothing was requested"):
+                    self.delete(self.team_store(cids))
+
+    def test_an_administrator_deletes_the_whole_entry_at_once(self):
+        store = self.team_store({"s1": "c-1", "o1": "c-1", "g1": "c-1"})
+        store.delete_entry = mock.Mock()
+        outcome, made = self.delete(store, admin=True)
+        self.assertEqual((outcome, made), ({"status": "deleted"}, []))
+        store.delete_entry.assert_called_once_with("xero-oauth", "team")
 
 
 class AgentRefresh(AgentClients):

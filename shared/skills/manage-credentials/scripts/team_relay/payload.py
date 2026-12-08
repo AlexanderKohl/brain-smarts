@@ -7,7 +7,8 @@ Before anything is fenced the payload's keys are checked by the rule of the rela
 (PUT_RULES below is the copy of that rule: the fields a put may set, the fields a handover must hold, and
 whether every refresh rotates the refresh token). A missing or disallowed field stops the handover,
 naming the field. A provider that keeps its refresh token is never handed over (V): a move would leave two
-live copies. Messages name fields, never values."""
+live copies. A per-person sign-in (movable False: Xero, design credential-xero-relay-per-person.md 3.5) is
+never handed over either: each person signs in at the relay. Messages name fields, never values."""
 
 from __future__ import annotations
 
@@ -21,8 +22,9 @@ from secret_store.errors import SecretStoreError
 from . import revoke
 
 DEFAULT_REDIRECT = "http://localhost:8766/oauth/callback"
-# The relay's providers (relay/highlevel.py, relay/providers.py, relay/google_workspace.py, relay 0.8.0):
-# fields a put may set, fields a handover put must hold (provider.required), and provider.rotates.
+# The relay's providers (relay/highlevel.py, relay/providers.py, relay/google_workspace.py, relay 0.8.0; relay/xero.py):
+# fields a put may set, fields a handover put must hold (provider.required), provider.rotates, and movable
+# (absent: True), False for a per-person sign-in, whose grant is the person's own at the relay.
 PUT_RULES: dict[str, dict] = {
     "google-ads": {"fields": frozenset({"client_id", "client_secret", "developer_token"}),
                    "required": frozenset({"client_id", "client_secret", "refresh_token"}), "rotates": False},
@@ -32,17 +34,24 @@ PUT_RULES: dict[str, dict] = {
                                        "redirect_uri"}),
                   "required": frozenset({"client_id", "client_secret", "refresh_token", "company_id"}),
                   "rotates": True},
+    # per person: the relay app's client alone is put; each person's refresh token comes from relay-signin
+    "xero": {"fields": frozenset({"client_id", "client_secret"}),
+             "required": frozenset({"client_id", "client_secret"}), "rotates": True, "movable": False},
 }
 KEEPS_TOKEN = ("This provider keeps its refresh token, so a move would leave two live copies. Sign in again at "
                "the relay, test it, then sign out here.")
+PER_PERSON = "a per-person sign-in is never moved; each person runs relay-signin"
 TOKEN_FIELDS = frozenset({"refresh_token"})  # what a recovery never restages (H3, R)
 
 
 def check_provider(provider: Any) -> dict:
-    """Step 0: the rule of a provider whose relay refresh requires rotation; any other is refused."""
+    """Step 0: the rule of a provider whose relay refresh requires rotation and which may be moved; any other is
+    refused, a per-person one with PER_PERSON before anything reads BUILDERS (F6)."""
     rule = PUT_RULES.get(provider) if isinstance(provider, str) else None
     if rule is None:
         raise SecretStoreError(f"the relay has no handover for provider {provider!r}; only HighLevel is handed over")
+    if rule.get("movable", True) is not True:
+        raise SecretStoreError(PER_PERSON)
     if not rule["rotates"]:
         raise SecretStoreError(KEEPS_TOKEN)
     return rule

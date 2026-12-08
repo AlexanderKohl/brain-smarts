@@ -22,7 +22,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from . import oauth_ops, provider_profiles
+from . import delete_ops, oauth_ops, provider_profiles
 from .errors import SecretStoreError
 from .journal import Journal
 from .store import SecretStore
@@ -324,6 +324,48 @@ class StoreBackend:
             with self._journal.lock(signin.journal_key):
                 oauth_ops.clear_tokens(st, signin, oauth_ops.new_operation())
             return {"cleared": True}
+
+    # -- the whole entry (design credential-xero-relay-per-person.md, 4): retire-local's two operations --------
+    def entry_fields(self, entry: str) -> list[str]:
+        """The entry's field names, sorted, never a value: its static record's keys and its sign-ins' fields;
+        [] when no store holds the entry."""
+        with self._lock:
+            self._ready()
+            st, group = self._route(entry)
+            return sorted(set(self._static(st, entry, group)) | set(oauth_ops.signin_fields(st, entry, group)))
+
+    def delete_entry(self, entry: str) -> dict[str, str]:
+        """The whole entry: its static object and every sign-in under it in one write (SecretStore.delete_entry),
+        or, on a team store whose administrator this computer is not, the member's delete request of
+        delete_ops.retire (an administrator's tombstone is refused to a member). Refused while a refresh of any
+        field of the entry is pending, as clear is; "absent" when no store holds the entry."""
+        with self._lock:
+            self._ready()
+            if any(key.startswith(entry + "#") for key in self._pending):
+                raise SecretStoreError(f"a refresh of {entry} is under way; delete it once that ends")
+            st, group = self._route(entry)
+            index = st._index(group)
+            if entry not in index and not any(name.startswith(entry + "#") for name in index):
+                return {"status": "absent"}
+            if getattr(st, "team", False) and not delete_ops._is_admin(st):
+                return self._delete_request(st, index, entry)
+            st.delete_entry(entry, group)
+            return {"status": "deleted"}
+
+    @staticmethod
+    def _delete_request(st: Any, index: dict, entry: str) -> dict[str, str]:
+        """A member's delete request for the whole entry: one request names one credential, so the entry's
+        objects must be exactly one whole credential (schema 2), else nothing is requested."""
+        ids = delete_ops.targets(st.policy, index, entry)
+        if getattr(st.policy, "schema", 1) == delete_ops.SCHEMA_2:
+            cids = {st.policy.credential_of(oid) for oid in ids}
+            if len(cids) != 1 or set(st.policy.by_cid.get(next(iter(cids)), [])) != ids:
+                raise SecretStoreError(f"{entry} is not one whole credential, so one delete request cannot name it; "
+                                       "nothing was requested")
+        outcome = delete_ops.retire(st, sorted(ids)[0])
+        if outcome.state == "requested":
+            return {"status": "requested", "request_id": str(outcome.request)}
+        return {"status": "absent"}  # its tombstone is already on GitHub: another computer deleted it
 
     def sync(self) -> dict[str, bool]:
         """Pull every store now (PortableVaultJsonStore.sync); a failed pull is reported."""

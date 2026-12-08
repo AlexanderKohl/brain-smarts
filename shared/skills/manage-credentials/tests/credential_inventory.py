@@ -266,7 +266,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
     # tempfile.mkstemp, NamedTemporaryFile, shutil.copyfile, copy, copy2, copytree, move
     "file-write": frozenset({
         ("migrate_to_store.py", "_backup"), ("migrate_to_store.py", "_migrate"), ("migration_lock.py", "MigrationLock._create"),
-        ("portable_vault.py", "PortableVault._write_unlocked"), ("portable_vault.py", "write_migration_marker"),
+        ("portable_vault.py", "PortableVault._write_unlocked"), ("migration_marker.py", "write_migration_marker"),
         ("secret_store/checkpoint.py", "save"), ("secret_store/enrol.py", "_save_pending"),
         ("secret_store/fileio.py", "locked"), ("secret_store/fileio.py", "write_durable"),
         ("secret_store/recovery_package.py", "_write_atomic"), ("secret_store/recovery_package.py", "restore"),
@@ -455,7 +455,11 @@ DIRECT_CALLERS: dict[str, dict[tuple[str, str], str]] = {
         ("vault_broker_client.py", "store_refresh.end"): "abort_refresh or release_refresh",
         ("vault_credentials.py", "_put_entry_window"): "set_text and set_json", ("vault_credentials.py", "_try_broker_fields"):
         "status and get_fields", ("vault_credentials.py", "main"): "set_text (put)", ("vaultctl.py", "_mapped_environment"):
-        "get_fields", ("vaultctl.py", "main"): "unlock, lock, get_access_token, set_text"},
+        "get_fields", ("vaultctl.py", "main"): "unlock, lock, get_access_token, set_text",
+        # the whole entry (design credential-xero-relay-per-person.md, 4), mixed into BrokerOAuthStore
+        ("vault_entry.py", "BrokerEntryOps.entry_fields"): "entry_fields: names only",
+        ("vault_entry.py", "BrokerEntryOps.delete_entry"): "delete_entry: the whole entry, or a member's request",
+        ("vault_entry.py", "BrokerEntryOps.client_id"): "get_fields of client_id alone"},
     "agent-pipe": {("vault_agent.py", "VaultAgent._accept_loop"): "one thread per admitted connection"},
     "agent-auth-make": {("vault_agent.py", "build_agent"): "the one way serve and the tray build the agent",
                         ("vault_tray.py", "VaultTrayApp._start_broker"): "reads LOCK_WAIT_SECONDS only"},
@@ -543,6 +547,9 @@ CREDENTIAL: dict[str, str] = {  # module -> what passes through it in the clear
     "portable_vault.py": "the whole old vault (decrypt, encrypt); sign-in records through the agent (BrokerOAuthStore); "
                          "the session passphrase (PortableVaultJsonStore)",
     "secret_window.py": "typed secrets and passphrases; the recovery words shown",
+    "vault_entry.py": "no value of its own: one entry's field names and its delete outcome, and the one field "
+                      "client_id (not a secret), through the agent or the old vault; listed here because its delete "
+                      "reaches the old vault's load and write and its requests the agent (the stricter class)",
     "setup_store.py": "no value of its own: it writes the store's configuration and starts the steps; listed here "
                       "because it drives init (the recovery words in their window), the migration and the team "
                       "enrolment (the stricter class)",
@@ -660,6 +667,7 @@ NO_CREDENTIAL: dict[str, str] = {  # module -> why none does
                        "only; the agent's in-flight count and begun refreshes looked at, never read",
     "child_process.py": "starts git and gh without a console window; reads nothing that passes through",
     "migration_lock.py": "a lock file with a process id, a time and a command name",
+    "migration_marker.py": "the migration marker beside the old vault: entry and field names",
     "secret_store/__init__.py": "re-exports the error class",
     "secret_store/checkpoint.py": "object ids, revisions and hashes, signed with the key object",
     "secret_store/errors.py": "the error classes",
@@ -691,6 +699,7 @@ NO_CREDENTIAL: dict[str, str] = {  # module -> why none does
 # A whole-module import ("from . import canonical") is allowed only with the attributes it uses.
 EXEMPT_IMPORTS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("migration_lock.py", "portable_vault.py"): (("CredentialError",), "the error class"),
+    ("migration_marker.py", "portable_vault.py"): (("CredentialError",), "the error class, imported when one is raised"),
     ("migration_lock.py", "vault_agent_runtime.py"): (("_pid_is_running",), "a process-id check; reads no state file"),
     ("secret_store/checkpoint.py", "secret_store/canonical.py"): (("dumps", "loads"), "the signed checkpoint document"),
     ("secret_store/checkpoint.py", "secret_store/keys.py"): (("key_id",), "the hash of a public key"),

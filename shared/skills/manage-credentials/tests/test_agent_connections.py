@@ -108,5 +108,61 @@ class AgentConnectionsTest(unittest.TestCase):
         self.assertTrue((self.folder / "agent-state.json").is_file())
 
 
+
+class WholeEntryOperations(unittest.TestCase):
+    """entry_fields and delete_entry through VaultAgent.handle (design credential-xero-relay-per-person.md, 4):
+    answered by the unlocked vault, or handed to the store back end when one is set; names only, never values."""
+    PASS = "fictional passphrase for tests only 42 xyz"
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.vault = vault_agent.PortableVault(self.folder / "fictional.vault")
+        self.vault.initialize(self.PASS)
+        self.vault.set_fields("xero-demo", {"client_id": ("fictional-client-id", "text"),
+                                            "client_secret": ("fictional-client-secret", "text"),
+                                            "oauth_token_json": ({"access_token": "fictional-access"}, "json")},
+                              self.PASS)
+        self.vault.set("plain", "api_key", "fictional-api-key", "text", self.PASS)
+
+    def handle(self, agent, op, **payload):
+        return agent.handle({"v": vault_agent.AGENT_PROTOCOL_VERSION, "token": agent._auth_token, "op": op,
+                             "id": "t", **payload})
+
+    def test_the_vault_answers_both_operations(self):
+        agent = vault_agent.VaultAgent(self.vault.path)
+        self.assertFalse(self.handle(agent, "entry_fields", entry="xero-demo")["ok"])  # locked: nothing answered
+        agent.unlock(self.PASS)
+        answer = self.handle(agent, "entry_fields", entry="xero-demo")
+        self.assertEqual(answer["result"], ["client_id", "client_secret", "oauth_token_json"])
+        self.assertNotIn("fictional", str(answer))
+        self.assertEqual(self.handle(agent, "entry_fields", entry="no-such-entry")["result"], [])
+        self.assertEqual(self.handle(agent, "delete_entry", entry="xero-demo")["result"], {"status": "deleted"})
+        self.assertEqual(self.vault.entry_names(self.PASS), ["plain"])
+        self.assertEqual(self.handle(agent, "delete_entry", entry="xero-demo")["result"], {"status": "absent"})
+        self.assertEqual(self.vault.get("plain", "api_key", self.PASS), "fictional-api-key")
+
+    def test_with_a_store_both_operations_go_to_the_store_back_end(self):
+        class Backend:
+            def __init__(self):
+                self.calls = []
+
+            def entry_fields(self, entry):
+                self.calls.append(("entry_fields", entry))
+                return ["client_id", "oauth_token_json"]
+
+            def delete_entry(self, entry):
+                self.calls.append(("delete_entry", entry))
+                return {"status": "requested", "request_id": "r-fictional-1"}
+        backend = Backend()
+        agent = vault_agent.VaultAgent(self.vault.path, store=backend)
+        with mock.patch.object(vault_agent.PortableVault, "load", side_effect=AssertionError("the vault was read")):
+            self.assertEqual(self.handle(agent, "entry_fields", entry="xero-demo")["result"],
+                             ["client_id", "oauth_token_json"])
+            self.assertEqual(self.handle(agent, "delete_entry", entry="xero-demo")["result"],
+                             {"status": "requested", "request_id": "r-fictional-1"})
+        self.assertEqual(backend.calls, [("entry_fields", "xero-demo"), ("delete_entry", "xero-demo")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ from vault_agent_runtime import (
 )
 from secret_store.errors import SecretStoreError
 from vault_agent_pipe import PipeListener, _TimedChallenge
+from vault_entry import delete_or_absent
 from vault_agent_singleton import LOCK_BUSY_ERRNOS, AgentAlreadyRunning, SingletonMixin  # noqa: F401 - re-exported
 
 
@@ -201,6 +202,22 @@ class VaultAgent(SingletonMixin):
         passphrase = self._require_passphrase()
         return self.vault.get_fields(entry, fields, passphrase)
 
+    def entry_fields(self, entry: str) -> list[str]:
+        """The entry's field names, sorted, never a value; [] when it does not exist (design
+        credential-xero-relay-per-person.md, 4): the store back end when set, else the unlocked vault."""
+        if self._store is not None:
+            return self._store.entry_fields(entry)
+        return self.vault.entry_fields(entry, self._require_passphrase())
+
+    def delete_entry(self, entry: str) -> dict[str, Any]:
+        """The whole entry, never field by field: {"status": "deleted"} or "absent"; through the store back end
+        also "requested" with its request_id (a member's delete request on a team store)."""
+        if self._store is not None:
+            return self._store.delete_entry(entry)
+        passphrase = self._require_passphrase()
+        with self._entry_lock(entry):
+            return delete_or_absent(self.vault, entry, passphrase)
+
     def get_json(self, entry: str, field: str) -> dict[str, Any]:
         if self._store is not None:
             return self._store.get_json(entry, field)
@@ -266,6 +283,10 @@ class VaultAgent(SingletonMixin):
                 if not isinstance(fields, list) or not all(isinstance(item, str) for item in fields):
                     raise CredentialError("fields must be a list of strings.")
                 result = self.get_fields(str(request.get("entry") or ""), fields)
+            elif operation == "entry_fields":
+                result = self.entry_fields(str(request.get("entry") or ""))
+            elif operation == "delete_entry":
+                result = self.delete_entry(str(request.get("entry") or ""))
             elif operation == "get_json":
                 result = self.get_json(
                     str(request.get("entry") or ""),

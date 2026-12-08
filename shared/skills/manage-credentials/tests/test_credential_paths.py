@@ -96,6 +96,13 @@ REVIEWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1, "checks the passphrase without keeping a wrong one; in store mode only for migration and rollback"),
     ("vault_agent.py", "VaultAgent.unlock", "migration="): (
         1, "store mode only: the passphrase is held for the migration and rollback operations"),
+    ("vault_entry.py", "BrokerEntryOps.client_id", "broker_request"): (
+        1, "get_fields of the one field client_id, after entry_fields named it; never another field"),
+    ("vault_entry.py", "BrokerEntryOps.delete_entry", "broker_request"): (
+        1, "delete_entry: the whole entry in one write, or a member's delete request; refused while a refresh "
+           "of the entry is pending"),
+    ("vault_entry.py", "BrokerEntryOps.entry_fields", "broker_request"): (
+        1, "entry_fields: the entry's field names, never a value"),
     ("vault_broker_client.py", "_wait_for_refresher", "broker_request"): (
         1, "poll_refresh: waits for the refresher to publish, never calls the provider"),
     ("vault_broker_client.py", "broker_status", "broker_request"): (

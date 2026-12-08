@@ -280,6 +280,8 @@ class Scenarios:
             op(request, "release_refresh", entry="xero-agent", field=FIELD, operation=begun["operation"])
             op(fresh("B"), "poll_refresh", entry="xero-agent", field=FIELD)
             op(fresh(), "clear_signin", entry="xero-agent", field=FIELD)
+            op(fresh(), "entry_fields", entry="xero-agent")
+            op(fresh(), "delete_entry", entry="xero-agent")
             op(fresh(), "sync_store")
             op(fresh(), "lock")
             op(fresh(), "unlock", passphrase=PASS)
@@ -300,6 +302,9 @@ class Scenarios:
             op(request, "get_access_token", entry="xero-demo", field=FIELD)
             op(request, "set_json", entry="xero-demo", field="settings", value={"region": "au"})
             op(request, "set_text", entry="plain", field="other", value=KEY)
+            vault.set("retired-demo", "client_id", KEY, "text", PASS)
+            op(request, "entry_fields", entry="retired-demo")
+            op(request, "delete_entry", entry="retired-demo")
             copy = vault.path.with_name("copy.vault")
             shutil.copyfile(vault.path, copy)
             with migration_lock.MigrationLock(vault.path, "migrate"):

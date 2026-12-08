@@ -16,6 +16,12 @@ from typing import Any, Iterator
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+# The migration marker, split out of this module (SMART-RULE-0041): re-exported, so every caller keeps its names.
+from migration_marker import (  # noqa: F401
+    MIGRATED_MESSAGE, migrated_signins, migration_marker_path, refuse_migrated, write_migration_marker)
+# The whole-entry operations of the two stores below (build plan interface 1), kept beside their checks.
+from vault_entry import BrokerEntryOps, JsonStoreEntryOps
+
 
 VAULT_FORMAT = "portable-ai-brain-credential-vault"
 VAULT_VERSION = 1
@@ -159,49 +165,6 @@ def refuse_when_store_on() -> None:
         raise CredentialError(STORE_ON_MESSAGE)
 
 
-MIGRATED_MESSAGE = ("{entry}#{field} was moved to the secrets store and the old vault's copy is retired; switch "
-                    "the store on, or run migrate_to_store.py rollback")
-
-
-def migration_marker_path(vault_path: Path | str) -> Path:
-    """The persistent migration marker beside the vault: the sign-ins migrate_to_store.py moved."""
-    path = Path(vault_path)
-    return path.with_name(path.name + ".migrated.json")
-
-
-def migrated_signins(vault_path: Path | str) -> dict[str, list[str]]:
-    """Entry -> sign-in fields the marker names; {} without a marker. An unreadable marker fails
-    closed: it raises, so no legacy path uses the old vault's sign-ins."""
-    path = migration_marker_path(vault_path)
-    if not path.exists():
-        return {}
-    try:
-        entries = json.loads(path.read_text("utf-8"))["entries"]
-        return {str(e): [str(f) for f in fields] for e, fields in entries.items() if isinstance(fields, list)}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        raise CredentialError(f"the migration marker {path} cannot be read; the old vault's sign-ins are refused") \
-            from None
-
-
-def write_migration_marker(vault_path: Path | str, entries: dict[str, list[str]]) -> None:
-    """Replace the marker atomically; with no entries left it is removed."""
-    path = migration_marker_path(vault_path)
-    entries = {e: sorted(set(f)) for e, f in entries.items() if f}
-    if not entries:
-        path.unlink(missing_ok=True)
-        return
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps({"entries": entries}, indent=2, sort_keys=True) + "\n", "utf-8")
-    os.replace(temporary, path)
-
-
-def refuse_migrated(vault_path: Path | str, entry: str, field: str) -> None:
-    """Round-8 review: a legacy OAuth load, save or refresh of a migrated sign-in is refused,
-    whether or not the store is switched on."""
-    if field in migrated_signins(vault_path).get(entry, []):
-        raise CredentialError(MIGRATED_MESSAGE.format(entry=entry, field=field))
-
-
 def require_store_agent(status: Any) -> bool:
     """Fail closed (round-7 review): with the store on, the running agent's status must report
     backend "store"; a vault-only agent started earlier is refused, never read. Returns whether
@@ -338,6 +301,12 @@ class PortableVault:
     def entry_names(self, passphrase: str) -> list[str]:
         """The names of the entries held, without any field name or value."""
         return list(self.load(passphrase)["entries"])
+
+    def entry_fields(self, entry: str, passphrase: str) -> list[str]:
+        """The names of one entry's fields, sorted, without any value; [] when the entry does not exist."""
+        entry = _validate_name(entry, "Entry name")
+        found = self.load(passphrase)["entries"].get(entry)
+        return sorted((found.get("fields") or {}) if isinstance(found, dict) else {})
 
     def save(self, payload: dict[str, Any], passphrase: str) -> None:
         with _file_lock(self.lock_path):
@@ -576,7 +545,7 @@ def _apply_windows_user_acl(path: Path) -> None:
         pass
 
 
-class BrokerOAuthStore:
+class BrokerOAuthStore(BrokerEntryOps):
     """OAuth JSON field access through the unlocked Vault Agent (no passphrase in-process)."""
 
     def __init__(
@@ -659,7 +628,7 @@ class BrokerOAuthStore:
         return store_refresh(self, local_lock, **options)
 
 
-class PortableVaultJsonStore:
+class PortableVaultJsonStore(JsonStoreEntryOps):
     """Dictionary storage in one portable-vault field.
 
     Prefers the Vault Agent broker. Direct passphrase access is emergency-only when
