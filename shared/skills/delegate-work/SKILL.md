@@ -9,8 +9,10 @@ scope: shared
 script_paths:
   - /shared/skills/delegate-work/scripts/delegation.py
   - /shared/skills/delegate-work/scripts/results.py
+  - /shared/skills/delegate-work/scripts/full_run.py
+  - /shared/skills/delegate-work/scripts/machine_check.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-06T08:05:42+10:00
+updated: 2026-12-09T18:24:25+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -112,6 +114,8 @@ python shared/skills/delegate-work/scripts/delegation.py new-run \
 #    --max-workers N (1 to 8); RUN.md then records plan: <repository-root path>
 #    a measured trial run: add --trial-workers N --trial-reason TEXT (never with --plan);
 #    RUN.md then records trial: {workers, reason}
+#    every new-run measures this machine (see "The machine check" below) and refuses more workers
+#    than it can carry; --owner-override REASON proceeds and records the reason
 
 # 2. one packet per worker; defaults are isolated, read-only, no external access;
 #    refused from 90 % of the window or after a compaction
@@ -120,6 +124,8 @@ python shared/skills/delegate-work/scripts/delegation.py new-packet \
   --objective "Check every /shared/skills/*/SKILL.md for the CONTRACT section 10.2 headings." \
   --context /CONTRACT.md --context /shared/skills/README.md \
   --acceptance "one row per skill naming each missing section" --context-tokens 133000
+#    a packet that changes code (--check-level small, ordinary or whole-build) also takes
+#    --test-command "<the project's affected-tests command, worker mode and base included>"
 
 # 3. hand each packet to the host's subagent facility (see hosts/)
 python shared/skills/delegate-work/scripts/delegation.py dispatch-prompt \
@@ -137,11 +143,45 @@ python shared/skills/delegate-work/scripts/delegation.py close-run \
 # after a compaction, once the handover checkpoint is committed (the hook prints the id)
 python shared/skills/delegate-work/scripts/delegation.py checkpoint-done --session <session_id>
 
+# the conductor's full suite, one run per machine (a worker never starts one)
+python shared/skills/delegate-work/scripts/full_run.py run --repo <project-repo> [--name LABEL]   [--timeout 3600] [--poll 2] -- <full-suite command...>
+python shared/skills/delegate-work/scripts/full_run.py latest --repo <project-repo>
+
 # tests
 python -m unittest discover -s shared/skills/delegate-work/scripts/tests
 ```
 
 The script uses only the Python standard library.
+
+## The machine check
+
+`new-run` (through `scripts/machine_check.py`) measures free memory and logical processors (Windows: `GlobalMemoryStatusEx`; POSIX:
+`MemAvailable` in `/proc/meminfo`, else `os.sysconf`), reads `agent_session_cost_mb` from the
+`machines` row of `/memory/OWNER.md` whose `hostname` matches this computer (case-insensitive,
+domain ignored), and applies `SMART-RULE-0037`'s formula. A run whose `max_workers` (the
+default, `--max-workers`, `--plan` or `--trial-workers`) exceeds the result is refused with the
+figures: free MB, MB kept back, MB per session, the number by memory, logical processors, the
+number by processors, and the number allowed. RUN.md records them as `machine:` (`hostname`,
+`free_mb`, `margin_mb`, `session_cost_mb`, `logical_processors`, `by_memory`, `by_processors`,
+`allowed`, `tight`). A computer with no recorded cost, or memory that cannot be measured, is
+refused more than one worker. `--owner-override REASON` proceeds and records `owner_override`.
+
+## The full-run lock
+
+`full_run.py run` takes a lock file in a per-user folder under the system temp folder (or
+`--state-dir`), keyed by the repository's absolute path. The lock records `run_id`, `pid`,
+`started`, `commit` (`git rev-parse HEAD`) and `tree` (a hash of HEAD, `git status --porcelain`
+and `git diff HEAD`). The command (one argument runs through the shell; several run as an
+argument list) writes its output to a file in that folder. The result, printed as JSON and kept
+as `latest.json` and `results/<run_id>.json`, holds `repo`, `name`, `command`, `pid`, `commit`,
+`tree`, `started`, `finished`, `exit_code`, `summary` (the last 200 lines) and `output_file`.
+
+A caller that finds the lock held waits (`--poll`, `--timeout`) and prints that run's result
+with `shared_with_caller: true`, `caller_tree` and `same_tree`. A lock whose process is gone is
+taken over with a warning. Exit codes: the command's own when this caller ran it or the shared
+run covered the same tree; `125` for a shared result of a different tree (never a pass for the
+caller's change); `124` when the wait timed out. `full_run.py latest` prints the last result,
+with `same_tree` against the caller's tree, and runs nothing (exit `1` when there is none).
 
 ## Packet fields
 
@@ -150,6 +190,7 @@ The script uses only the Python standard library.
 | `context_mode` | `isolated` (default), `fork` | Fresh context from the packet, or inherit the conductor's context. Fork needs `--fork-reason`. |
 | `writes` | `none` (default), `worktree`, `paths` | No repository writes; writes only in an isolated worktree or branch; writes only to the listed `write_paths`. |
 | `check_level` | `none`, `small`, `ordinary`, `whole-build` | The checks the worker runs (`SMART-RULE-0024`; the owner layer defines the levels). `--check-level` is required unless `writes` is `none`, when it is `none`. At every level the worker tests with the project's affected-tests command only; the full suite is the conductor's (`SMART-RULE-0049`). The result keeps `check_level` as the packet names it and reports a bigger change in `level_raise`; `validate-result` fails a changed level and shows `level_raise` as a warning for the conductor to decide. |
+| `test_command` | text | The worker's exact affected-tests command, worker mode and comparison base included (`--test-command`). Required when `check_level` is `small`, `ordinary` or `whole-build`; written into the packet's Check level section and its worker instructions. Absent at `none`. |
 | `external` | `none` (default), `read`, `write` | No credentials or external systems; read-only with provenance; side effects only against `external_target`, which must be an owner-confirmed target under CONTRACT section 10.5. |
 | `model` | `inherit` (default) or a name | Honoured only where the host allows a model choice. The result records what actually ran. `--model-reason` is required on every packet, `inherit` included (7 Nov 2026). |
 | `max_tool_calls`, `max_output_words` | integers | Soft budgets the worker is told to respect. |
@@ -339,8 +380,11 @@ fix is one more theory, and the symptom can survive all of them.
 - `new-packet` refuses a packet beyond the run's `max_workers` (a fifth, unless the run names a
   plan or a trial), a fork without a reason, a `paths` write mode without
   paths, a `paths` packet naming a file (or a folder around a file) another packet of the run
-  already names, an external write without a confirmed target, and a context reference that
-  does not exist.
+  already names, an external write without a confirmed target, a context reference that
+  does not exist, and a packet at check level `small`, `ordinary` or `whole-build` without
+  `--test-command`.
+- `new-run` refuses more workers than the machine check allows, naming the figures, and more
+  than one worker on a computer with no recorded session cost (see *The machine check*).
 - `validate-result` fails on a pending status, a missing section, a missing `host` or `model`,
   changed paths under a `writes: none` packet, changed paths without validation results, a
   changed path that does not exist or lies outside its `write_paths` under a `writes: paths` packet, an artifact written as a path that does not exist (a branch,

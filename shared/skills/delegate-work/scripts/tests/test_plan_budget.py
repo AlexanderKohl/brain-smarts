@@ -18,7 +18,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import delegation  # noqa: E402
-from test_delegation import NOW, run_cli  # noqa: E402
+from test_delegation import NOW, roomy_machine, run_cli  # noqa: E402
 
 PLAN_REF = "/temp/plans/fictional-build-plan.md"
 
@@ -26,6 +26,7 @@ PLAN_REF = "/temp/plans/fictional-build-plan.md"
 class PlanBudgetTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="brain-plan-budget-"))
+        roomy_machine(self)
         (self.root / "CONTRACT.md").write_text("---\nid: x\n---\n# contract\n", encoding="utf-8")
         templates = self.root / "shared" / "skills" / "delegate-work" / "templates"
         templates.mkdir(parents=True)

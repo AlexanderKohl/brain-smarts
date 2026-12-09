@@ -21,8 +21,21 @@ SKILL = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import delegation  # noqa: E402
+import machine_check  # noqa: E402
 
 NOW = "2026-09-15T08:00:00+10:00"
+TEST_COMMAND = "python scripts/affected_tests.py --worker --base origin/main"
+
+
+def roomy_machine(case: unittest.TestCase) -> None:
+    """Give new-run's machine check (SMART-RULE-0037) a measured fixture with room for eight
+    workers, so these tests never depend on this computer's memory or on an owner profile."""
+    for name, value in (("measure_machine", {"free_mb": 64000, "logical_processors": 32,
+                                             "hostname": "example-host"}),
+                        ("recorded_session_cost", 500)):
+        patcher = mock.patch.object(machine_check, name, return_value=value)
+        patcher.start()
+        case.addCleanup(patcher.stop)
 
 
 def run_cli(*argv: str) -> tuple[int, str]:
@@ -40,6 +53,7 @@ def run_cli(*argv: str) -> tuple[int, str]:
 class DelegationTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="brain-delegation-"))
+        roomy_machine(self)
         (self.root / "CONTRACT.md").write_text("---\nid: x\n---\n# contract\n", encoding="utf-8")
         templates = self.root / "shared" / "skills" / "delegate-work" / "templates"
         templates.mkdir(parents=True)
@@ -69,6 +83,10 @@ class DelegationTestCase(unittest.TestCase):
         # A writing packet needs a check level; a test about the level passes its own.
         if "--writes" in extra and extra[extra.index("--writes") + 1] != "none" and "--check-level" not in extra:
             reason = (*reason, "--check-level", "none")
+        # A code packet needs the worker's test command; a test about that command passes its own.
+        if ("--check-level" in extra and extra[extra.index("--check-level") + 1] in ("small", "ordinary", "whole-build")
+                and "--test-command" not in extra):
+            reason = (*reason, "--test-command", TEST_COMMAND)
         return run_cli(*self.common, "new-packet", "--context-tokens", "1000", "--run", run,
                        "--title", "Audit skills", "--objective", "Check every SKILL.md.", *reason, *extra)
 
@@ -303,6 +321,34 @@ class DelegationTestCase(unittest.TestCase):
         self.assertIn("affected-tests", body)
         self.assertIn("never the full suite", body)
         self.assertIn("the full suite is the conductor's", body)
+
+    def test_code_packet_without_a_test_command_is_refused_at_every_code_level(self) -> None:
+        run = self.new_run()
+        for level in ("small", "ordinary", "whole-build"):
+            code, out = self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", level,
+                                        "--test-command", " ")
+            self.assertNotEqual(code, 0, level)
+            self.assertIn(f"--test-command is required at check level {level}", out)
+        self.assertEqual(list((self.root / "temp/delegation/runs" / run).glob("W??.md")), [])
+
+    def test_test_command_is_written_into_the_check_level_section_and_instructions(self) -> None:
+        run = self.new_run()
+        code, out = self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "ordinary",
+                                    "--test-command", "npm run test:affected -- --worker --base main")
+        self.assertEqual(code, 0, out)
+        meta, body = delegation.load(self.root / "temp/delegation/runs" / run / "W01.md")
+        self.assertEqual(meta["test_command"], "npm run test:affected -- --worker --base main")
+        checklist = delegation.sections(body)["Check level"]
+        self.assertIn("```text\nnpm run test:affected -- --worker --base main\n```", checklist)
+        self.assertIn("Run exactly `npm run test:affected -- --worker --base main`",
+                      delegation.sections(body)["Worker instructions"])
+
+    def test_packet_that_changes_no_code_needs_no_test_command(self) -> None:
+        run = self.new_run()
+        code, out = self.new_packet(run, "--writes", "paths", "--path", "/RULES.md", "--check-level", "none")
+        self.assertEqual(code, 0, out)
+        meta, _ = delegation.load(self.root / "temp/delegation/runs" / run / "W01.md")
+        self.assertNotIn("test_command", meta)
 
     def test_result_that_changes_its_level_fails_and_level_raise_warns(self) -> None:
         run = self.new_run()

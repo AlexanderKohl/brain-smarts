@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""One full test run per machine and repository, its result shared with every caller.
+
+Commands
+  run     --repo PATH [--name LABEL] [--timeout SECONDS] [--poll SECONDS] -- COMMAND...
+          Take the machine-wide lock for the repository, run COMMAND in it, and write the result.
+          A caller that finds the lock held waits for that run and prints its result instead of
+          running, saying whether that run's tree equals the caller's own tree.
+  latest  --repo PATH
+          Print the last result without running anything.
+
+Common option: --state-dir PATH (otherwise a per-user folder under the system temp folder).
+
+The lock is a file in a per-user state folder keyed by the repository's absolute path. It records
+the process id, the start time, the commit (git rev-parse HEAD) and a hash of the working tree
+(HEAD, git status --porcelain and git diff). A lock whose process is gone is taken over with a
+warning. COMMAND given as one argument runs through the shell; given as several, it runs as an
+argument list. Its output goes to a file in the state folder; the result keeps the last 200 lines.
+
+Every result is printed as JSON on stdout. Exit codes: the command's own exit code when this
+caller ran it, or when it received the result of a run of the same tree; 125 when it received the
+result of a run of a different tree (never a pass for the caller's tree); 124 when it waited
+longer than --timeout; 1 for `latest` with no result yet. Standard library only, Windows and POSIX.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from collections import deque
+from datetime import datetime, timedelta
+from pathlib import Path
+
+SUMMARY_LINES = 200
+EXIT_TIMEOUT = 124
+EXIT_OTHER_TREE = 125
+DEFAULT_TIMEOUT = 3600.0
+DEFAULT_POLL = 2.0
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def now_stamp() -> str:
+    local = datetime.now().astimezone()
+    offset = local.utcoffset() or timedelta(0)
+    sign = "+" if offset >= timedelta(0) else "-"
+    total = abs(int(offset.total_seconds()))
+    return (local.strftime("%Y-%m-%dT%H:%M:%S.") + f"{local.microsecond // 1000:03d}"
+            + f"{sign}{total // 3600:02d}:{(total % 3600) // 60:02d}")
+
+
+def default_state_dir() -> Path:
+    try:
+        user = getpass.getuser()
+    except Exception:  # no login name on this platform: still one folder per account
+        user = str(os.getuid()) if hasattr(os, "getuid") else "user"
+    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in user)
+    return Path(tempfile.gettempdir()) / f"brain-full-run-{safe}"
+
+
+def repo_key(repo: Path) -> str:
+    return hashlib.sha256(os.path.normcase(str(repo)).encode("utf-8")).hexdigest()[:16]
+
+
+def git(repo: Path, *args: str) -> bytes:
+    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+    if done.returncode:
+        raise SystemExit(f"error: git {' '.join(args)} failed in {repo}: "
+                         + done.stderr.decode("utf-8", "replace").strip())
+    return done.stdout
+
+
+def tree_state(repo: Path) -> tuple[str, str]:
+    """The commit and a hash of the working tree: HEAD, git status --porcelain and git diff."""
+    head = git(repo, "rev-parse", "HEAD")
+    status = git(repo, "status", "--porcelain")
+    diff = git(repo, "diff", "HEAD")
+    digest = hashlib.sha256()
+    for part in (head, status, diff):
+        digest.update(part)
+        digest.update(b"\0")
+    return head.decode().strip(), digest.hexdigest()
+
+
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: the process exists
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path: Path, data: dict) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def warn(message: str) -> None:
+    print(f"full_run: {message}", file=sys.stderr, flush=True)
+
+
+class Paths:
+    def __init__(self, state_dir: Path, repo: Path):
+        self.folder = state_dir / repo_key(repo)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.lock = self.folder / "lock.json"
+        self.latest = self.folder / "latest.json"
+        self.results = self.folder / "results"
+        self.outputs = self.folder / "outputs"
+        self.results.mkdir(exist_ok=True)
+        self.outputs.mkdir(exist_ok=True)
+
+    def result(self, run_id: str) -> Path:
+        return self.results / f"{run_id}.json"
+
+
+def try_acquire(paths: Paths, record: dict) -> bool:
+    """Create the lock file atomically; False when another caller holds it."""
+    try:
+        fd = os.open(str(paths.lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(record, handle, indent=2)
+    return True
+
+
+def take_over(paths: Paths, stale: dict) -> None:
+    """Move a lock whose process is gone aside, so exactly one caller takes it over."""
+    aside = paths.folder / f"stale-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
+    try:
+        os.rename(paths.lock, aside)
+    except OSError:
+        return  # another caller moved it first, or it was released
+    moved = read_json(aside) or {}
+    if moved.get("run_id") != stale.get("run_id"):  # a fresh lock slipped in: put it back
+        try:
+            os.rename(aside, paths.lock)
+        except OSError:
+            pass
+        return
+    warn(f"took over a stale lock: process {stale.get('pid')} that started {stale.get('started')} "
+         "is gone and left no result")
+    try:
+        aside.unlink()
+    except OSError:
+        pass
+
+
+def shared(result: dict, my_tree: str) -> tuple[dict, int]:
+    same = result.get("tree") == my_tree
+    out = dict(result, shared_with_caller=True, caller_tree=my_tree, same_tree=same)
+    verdict = "equals your tree" if same else "differs from your tree: it is no verdict on your change"
+    warn(f"another caller's run (process {result.get('pid')}, started {result.get('started')}, "
+         f"commit {str(result.get('commit'))[:12]}) finished with exit code {result.get('exit_code')}; "
+         f"its tree {verdict}")
+    return out, (int(result.get("exit_code", 1)) if same else EXIT_OTHER_TREE)
+
+
+def execute(paths: Paths, record: dict, command: list[str]) -> tuple[dict, int]:
+    output = paths.outputs / f"{record['run_id']}.log"
+    shell = len(command) == 1
+    try:
+        with open(output, "wb") as sink:
+            done = subprocess.run(command[0] if shell else command, shell=shell, cwd=record["repo"],
+                                  stdout=sink, stderr=subprocess.STDOUT)
+        code = done.returncode
+    except OSError as exc:
+        output.write_text(f"could not start the command: {exc}\n", encoding="utf-8")
+        code = 127
+    with open(output, "r", encoding="utf-8", errors="replace") as handle:
+        tail = [line.rstrip("\r\n") for line in deque(handle, maxlen=SUMMARY_LINES)]
+    result = dict(record, finished=now_stamp(), exit_code=code, summary=tail, output_file=str(output))
+    write_json(paths.result(record["run_id"]), result)
+    write_json(paths.latest, result)
+    return result, code
+
+
+# ---------------------------------------------------------------- commands
+
+
+def cmd_run(args) -> int:
+    command = list(args.command)
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        raise SystemExit("error: give the command after --")
+    repo = Path(args.repo).resolve()
+    paths = Paths(Path(args.state_dir) if args.state_dir else default_state_dir(), repo)
+    commit, tree = tree_state(repo)
+    deadline = time.monotonic() + args.timeout
+    awaited: dict | None = None
+    announced = False
+    while True:
+        record = {"run_id": f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{uuid.uuid4().hex[:6]}",
+                  "repo": str(repo), "name": args.name, "command": command, "pid": os.getpid(),
+                  "started": now_stamp(), "commit": commit, "tree": tree}
+        if try_acquire(paths, record):
+            try:
+                result, code = execute(paths, record, command)
+            finally:
+                try:
+                    paths.lock.unlink()
+                except OSError:
+                    pass
+            print(json.dumps(dict(result, shared_with_caller=False), indent=2))
+            return code
+        holder = read_json(paths.lock)
+        if holder is None:  # released between our attempt and our read, or half written
+            time.sleep(0.05)
+            continue
+        if awaited and holder.get("run_id") != awaited.get("run_id"):
+            finished = read_json(paths.result(awaited["run_id"]))
+            if finished:
+                out, code = shared(finished, tree)
+                print(json.dumps(out, indent=2))
+                return code
+        if not pid_alive(int(holder.get("pid") or 0)):
+            take_over(paths, holder)
+            awaited = None
+            continue
+        if awaited is None or holder.get("run_id") != awaited.get("run_id"):
+            awaited = holder
+            announced = False
+        if not announced:
+            warn(f"a full run holds the lock (process {holder.get('pid')}, started {holder.get('started')}); "
+                 f"waiting for its result instead of starting another")
+            announced = True
+        if time.monotonic() >= deadline:
+            warn(f"gave up after {args.timeout:g} s; the run of process {holder.get('pid')} is still going")
+            print(json.dumps({"repo": str(repo), "waiting_for": holder, "timed_out": True,
+                              "caller_tree": tree}, indent=2))
+            return EXIT_TIMEOUT
+        time.sleep(args.poll)
+        if not paths.lock.exists():
+            finished = read_json(paths.result(awaited["run_id"]))
+            if finished:
+                out, code = shared(finished, tree)
+                print(json.dumps(out, indent=2))
+                return code
+
+
+def cmd_latest(args) -> int:
+    repo = Path(args.repo).resolve()
+    paths = Paths(Path(args.state_dir) if args.state_dir else default_state_dir(), repo)
+    result = read_json(paths.latest)
+    if result is None:
+        print(f"no full run recorded yet for {repo}", file=sys.stderr)
+        return 1
+    holder = read_json(paths.lock)
+    if holder:
+        warn(f"a run is in progress now (process {holder.get('pid')}, started {holder.get('started')})")
+    try:
+        _, tree = tree_state(repo)
+        result = dict(result, caller_tree=tree, same_tree=result.get("tree") == tree)
+    except SystemExit:
+        pass
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="action", required=True)
+    p = sub.add_parser("run", help="run the full suite under the machine lock, or receive the running one's result")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--name", help="a label for the run, recorded in the result")
+    p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds to wait for a running one")
+    p.add_argument("--poll", type=float, default=DEFAULT_POLL, help="seconds between looks at the lock")
+    p.add_argument("--state-dir", help="where locks and results live (tests)")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    p.set_defaults(func=cmd_run)
+    p = sub.add_parser("latest", help="print the last result without running")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--state-dir", help="where locks and results live (tests)")
+    p.set_defaults(func=cmd_latest)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        getattr(stream, "reconfigure", lambda **_: None)(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

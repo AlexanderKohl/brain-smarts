@@ -22,7 +22,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import context_guard  # noqa: E402
 import delegation  # noqa: E402
-from test_delegation import run_cli  # noqa: E402
+from test_delegation import roomy_machine, run_cli  # noqa: E402
 
 NOW = "2026-09-15T08:00:00+10:00"
 
@@ -34,6 +34,7 @@ def stamp(hours_before_now: float) -> str:
 class ContextGuardTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="brain-context-guard-"))
+        roomy_machine(self)
         (self.root / "CONTRACT.md").write_text("---\nid: x\n---\n# contract\n", encoding="utf-8")
         templates = self.root / "shared" / "skills" / "delegate-work" / "templates"
         templates.mkdir(parents=True)

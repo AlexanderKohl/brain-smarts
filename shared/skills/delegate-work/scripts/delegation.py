@@ -9,10 +9,12 @@ Commands
   new-run          --title T --why-parallel TEXT [--parent ID] [--max-workers N]
                    [--plan PATH]  (an approved build plan: --max-workers may then be 1 to 8)
                    [--trial-workers 5-8 --trial-reason TEXT]  (MEMORY-RULE-0005 trial run; not with --plan)
+                   (measures this machine and refuses more workers than SMART-RULE-0037 allows)
   new-packet       --run RUN --title T --objective TEXT [--context PATH ...]
                    [--context-mode isolated|fork] [--fork-reason TEXT]
                    [--writes none|worktree|paths] [--path PATH ...]
                    [--check-level none|small|ordinary|whole-build]  (required unless --writes none)
+                   [--test-command TEXT]  (required at small, ordinary and whole-build)
                    [--external none|read|write] [--target TEXT]
                    [--model NAME] [--effort LEVEL] --model-reason TEXT [--max-tool-calls N] [--max-output-words N]
                    [--acceptance TEXT ...] [--exclude TEXT ...]
@@ -39,6 +41,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import context_guard
+import machine_check
 
 SKILL_PATH = "/shared/skills/delegate-work"
 RUNS_SUBDIR = Path("temp") / "delegation" / "runs"
@@ -369,6 +372,7 @@ def cmd_new_run(args) -> int:
     path = root / RUNS_SUBDIR / run_id
     if path.exists():
         raise SystemExit(f"error: run {run_id} already exists")
+    machine = machine_check.machine_check(root, max_workers, override)
     path.mkdir(parents=True)
     fields = {
         "id": run_id,
@@ -385,6 +389,7 @@ def cmd_new_run(args) -> int:
         "host": None,
         "parallel": None,
         "context_tokens_at_open": context_tokens,
+        "machine": machine,
         **({"owner_override": override} if override else {}),
         # What was already changed before any worker started, so check-writes does not blame
         # a worker for it.
@@ -454,7 +459,9 @@ def worker_instructions(fields: dict, result_ref: str) -> str:
         lines.append(
             f"10. Check level: `{level}` (`SMART-RULE-0024`). Test with the project's affected-tests "
             "command only (`SMART-RULE-0049`), never the full suite; the full suite is the conductor's. "
-            "Keep `check_level` in your result as it is. If your change turns out bigger than this "
+            + (f"Run exactly `{fields['test_command']}` (the Check level section); where it reports that the "
+               "full suite is needed, report that and do not run it. " if fields.get("test_command") else "")
+            + "Keep `check_level` in your result as it is. If your change turns out bigger than this "
             "level – more lines than it allows, or a new path for a secret, a permission or an outside "
             "write – finish it, check it at this level, and write the reason in `level_raise`; the "
             "conductor decides.")
@@ -488,6 +495,11 @@ def cmd_new_packet(args) -> int:
         raise SystemExit(f"error: check level must be one of {sorted(CHECK_LEVELS)}")
     if args.writes == "none" and args.check_level != "none":
         raise SystemExit("error: a packet that writes nothing changes no code, so its check level is none")
+    args.test_command = (args.test_command or "").strip() or None
+    if args.check_level != "none" and not args.test_command:
+        raise SystemExit(f"error: --test-command is required at check level {args.check_level}: the worker's "
+                         "exact affected-tests command, worker mode and comparison base included, written into "
+                         "the packet by this script (SMART-RULE-0049)")
     if args.writes == "paths":
         # Workers of one run share the conductor's copy, so no two may name the same file
         # (SMART-RULE-0038). A folder overlaps every file inside it.
@@ -530,6 +542,7 @@ def cmd_new_packet(args) -> int:
         "writes": args.writes,
         "write_paths": args.path or [],
         "check_level": args.check_level,
+        **({"test_command": args.test_command} if args.test_command else {}),
         "external": args.external,
         "external_target": args.target,
         "model": args.model or "inherit",
@@ -556,7 +569,9 @@ def cmd_new_packet(args) -> int:
         "{{FACTS}}": facts_md,
         "{{WORKER_INSTRUCTIONS}}": worker_instructions(fields, result_ref),
         "{{RESULT_PATH}}": result_ref,
-        "{{CHECK_LEVEL}}": CHECK_LEVEL_TEXT[args.check_level],
+        "{{CHECK_LEVEL}}": CHECK_LEVEL_TEXT[args.check_level]
+        + (f"\n\nYour test command, exactly as written:\n\n```text\n{args.test_command}\n```"
+           if args.test_command else ""),
     }
     for token, value in replacements.items():
         body = body.replace(token, value)
@@ -704,6 +719,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--path", action="append")
     p.add_argument("--check-level", default=None,
                    help="none|small|ordinary|whole-build; required unless --writes none (SMART-RULE-0024)")
+    p.add_argument("--test-command", help="the worker's exact affected-tests command, worker mode and "
+                                          "comparison base included; required at small, ordinary and "
+                                          "whole-build (SMART-RULE-0049)")
     p.add_argument("--external", default="none")
     p.add_argument("--target")
     p.add_argument("--model", default=None, help="the worker's model (inherit when left out)")
