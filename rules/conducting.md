@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-07T20:17:39+10:00
+updated: 2026-12-09T08:47:22+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -102,7 +102,7 @@ Read the whole file before: before delegating work to another agent or running m
 ## SMART-RULE-0037 – Size parallel work to the machine and the merge
 
 - The number of agent sessions or workers run at once is worked out for each batch, never fixed: the lower of what the machine can carry and what the conductor can merge back.
-- **What the machine can carry:** measure free memory before any worker starts (the baseline), keep back 20 % of it for the owner's own work (at least 300 MB), and divide the rest by the measured memory one session actually costs, taken as the drop in free memory per running session including its child processes. Allow at most one session per two logical processors, and always at least one, with a warning when even one is tight. Before starting each further session, start it only when free memory stays above the kept-back margin plus one session's cost and the system memory load is below 90 %; otherwise wait for a running one to finish. Record the measured cost with the machine's hardware in `/memory/OWNER.md` and re-measure it after each batch.
+- **What the machine can carry:** measure free memory before any worker starts (the baseline), keep back 20 % of it for the owner's own work (at least 300 MB), and divide the rest by the measured memory one session actually costs, taken as the drop in free memory per running session including its child processes. Allow at most one session per two logical processors, and always at least one, with a warning when even one is tight. Before starting each further session, start it only when free memory stays above the kept-back margin plus one session's cost and the system memory load is below 90 %; otherwise wait for a running one to finish. Record the measured cost with the machine's hardware in `/memory/OWNER.md` and re-measure it after each batch. The delegation script does this when a run opens: it measures free memory and the logical processors, reads the session cost recorded for the computer in use, and refuses a run, or a packet past the number, that the machine cannot carry, naming the figures. A test run is a load of its own and is not covered by a session's recorded cost; the full-run lock of `SMART-RULE-0049` keeps full runs to one per machine.
 - **What the conductor can merge back:**
   - Workers that only return results (read-only research, isolated test runs) add nothing to merge, so only the machine limits them.
   - Workers that change files count against the conductor's integration budget in `SMART-RULE-0024`, which is raised only by a measured trial.

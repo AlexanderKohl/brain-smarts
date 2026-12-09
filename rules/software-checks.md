@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-07T20:17:39+10:00
+updated: 2026-12-09T08:47:22+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -59,17 +59,25 @@ Read the whole file before: deciding which tests to run, as a worker or a conduc
 - **Who runs which tests, and when.** This bullet is the one place this decision is written; other
   rules point here.
   - A worker, or any agent making a change, runs only the project's affected-tests command (next
-    bullet but one), at every check level. It never runs the full suite.
+    bullet but one) in its worker mode, at every check level. In worker mode the command never
+    runs the full suite: where it would fall back to it, it runs the tests it could map, names why
+    the full suite is needed, and exits with its own exit code, and the worker reports that to its
+    conductor. The worker's exact command, worker mode and comparison base included, is written
+    into its packet by the delegation script, never typed by the conductor.
   - The conductor runs the full suite once on the merged batch before each push, on a quiet
-    machine with no other test run in progress, and never starts two full runs at once. When the
-    project's CI runs the full suite on the push itself, the conductor reads CI's result instead.
-    A change the owner layer counts as a whole build is committed only after a full run that
-    includes it has passed.
+    machine with no other test run in progress. Every full run goes through the machine's
+    full-run lock (`/shared/skills/delegate-work/scripts/full_run.py`): one full run per machine
+    at a time. A full run asked for while one is in progress waits for it and receives its result
+    instead of starting another; the result names the commit and tree it covered, so each caller
+    judges whether its change was covered and how the result affects it, and asks for a new run
+    only when its change was not covered. When the project's CI runs the full suite on the push
+    itself, the conductor reads CI's result instead. A change the owner layer counts as a whole
+    build is committed only after a full run that includes it has passed.
   - A failure in the full run is read before anything is rerun. When the batch's full suite fails,
     the conductor reruns each merged branch's affected tests to find the branch that broke it,
     takes that branch out of the batch and pushes the rest.
   - Before a release to production, the full suite runs on the release tree, with whatever review
     the owner layer asks for at release. A failure there is fixed before the release.
 - **A failed test is rerun once, alone, and stays named.** A check that runs before integration (a pre-push hook or CI) runs each failed test once more, on its own, after every other step has finished, so nothing else competes with it for the machine. A test that passes then counts as passed and is named in the check's output; one that fails again fails the check. Only the failed tests rerun, never the whole suite, and never more than once. A step with more failures than a small limit the project sets (5 unless it chooses another) is not rerun: that many failures is a fault. Each rerun is recorded outside the repository's tracked files, and the check warns when the same test has needed a rerun in 3 of its last 20 runs; such a test is reported to the owner and fixed, never left to the rerun.
-- **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
+- **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. It compares the whole working tree, committed and uncommitted, with the comparison base; a base equal to the branch's latest commit compares the uncommitted changes and is never by itself a reason for the full suite. It has a worker mode, as the bullet above says. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
 - **Rolling push.** A conductor that merges several workers' branches pushes as soon as a merge is ready and no push is running. While a push's check runs, nothing is merged into the branch being pushed. Branches that finish during a push are merged when it returns and go out together in the next push. No push waits for a batch to be complete, and none is held back to save a check or a deployment.
