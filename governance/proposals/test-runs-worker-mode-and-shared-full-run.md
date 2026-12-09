@@ -4,16 +4,17 @@ title: Workers' test command can never start the full suite; one full run per ma
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: accepted
+status: implemented
 accepted_by: brain-owner
-accepted_at: 2026-12-09T08:47:22+10:00
+accepted_at: 2026-12-09T18:47:22+10:00
+implemented_at: 2026-12-09T18:50:05+10:00
 owner: brain-owner
 rule_id: SMART-RULE-0049
 amends:
   - SMART-RULE-0049
   - SMART-RULE-0037
-created: 2026-12-09T08:22:56+10:00
-updated: 2026-12-09T08:47:22+10:00
+created: 2026-12-09T18:22:56+10:00
+updated: 2026-12-09T18:50:05+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
