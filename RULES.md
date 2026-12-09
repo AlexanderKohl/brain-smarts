@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-12-07T20:17:39+10:00
+updated: 2026-12-09T08:47:22+10:00
 owner: brain-owner
 ---
 
@@ -603,7 +603,7 @@ Contract sections and when to read them, in section order:
 ## SMART-RULE-0037 – Size parallel work to the machine and the merge
 
 - The number of agent sessions or workers run at once is worked out for each batch, never fixed: the lower of what the machine can carry and what the conductor can merge back.
-- **What the machine can carry:** measure free memory before any worker starts (the baseline), keep back 20 % of it for the owner's own work (at least 300 MB), and divide the rest by the measured memory one session actually costs, taken as the drop in free memory per running session including its child processes. Allow at most one session per two logical processors, and always at least one, with a warning when even one is tight. Before starting each further session, start it only when free memory stays above the kept-back margin plus one session's cost and the system memory load is below 90 %; otherwise wait for a running one to finish. Record the measured cost with the machine's hardware in `/memory/OWNER.md` and re-measure it after each batch.
+- **What the machine can carry:** measure free memory before any worker starts (the baseline), keep back 20 % of it for the owner's own work (at least 300 MB), and divide the rest by the measured memory one session actually costs, taken as the drop in free memory per running session including its child processes. Allow at most one session per two logical processors, and always at least one, with a warning when even one is tight. Before starting each further session, start it only when free memory stays above the kept-back margin plus one session's cost and the system memory load is below 90 %; otherwise wait for a running one to finish. Record the measured cost with the machine's hardware in `/memory/OWNER.md` and re-measure it after each batch. The delegation script does this when a run opens: it measures free memory and the logical processors, reads the session cost recorded for the computer in use, and refuses a run, or a packet past the number, that the machine cannot carry, naming the figures. A test run is a load of its own and is not covered by a session's recorded cost; the full-run lock of `SMART-RULE-0049` keeps full runs to one per machine.
 - **What the conductor can merge back:**
   - Workers that only return results (read-only research, isolated test runs) add nothing to merge, so only the machine limits them.
   - Workers that change files count against the conductor's integration budget in `SMART-RULE-0024`, which is raised only by a measured trial.
@@ -830,19 +830,27 @@ Contract sections and when to read them, in section order:
 - **Who runs which tests, and when.** This bullet is the one place this decision is written; other
   rules point here.
   - A worker, or any agent making a change, runs only the project's affected-tests command (next
-    bullet but one), at every check level. It never runs the full suite.
+    bullet but one) in its worker mode, at every check level. In worker mode the command never
+    runs the full suite: where it would fall back to it, it runs the tests it could map, names why
+    the full suite is needed, and exits with its own exit code, and the worker reports that to its
+    conductor. The worker's exact command, worker mode and comparison base included, is written
+    into its packet by the delegation script, never typed by the conductor.
   - The conductor runs the full suite once on the merged batch before each push, on a quiet
-    machine with no other test run in progress, and never starts two full runs at once. When the
-    project's CI runs the full suite on the push itself, the conductor reads CI's result instead.
-    A change the owner layer counts as a whole build is committed only after a full run that
-    includes it has passed.
+    machine with no other test run in progress. Every full run goes through the machine's
+    full-run lock (`/shared/skills/delegate-work/scripts/full_run.py`): one full run per machine
+    at a time. A full run asked for while one is in progress waits for it and receives its result
+    instead of starting another; the result names the commit and tree it covered, so each caller
+    judges whether its change was covered and how the result affects it, and asks for a new run
+    only when its change was not covered. When the project's CI runs the full suite on the push
+    itself, the conductor reads CI's result instead. A change the owner layer counts as a whole
+    build is committed only after a full run that includes it has passed.
   - A failure in the full run is read before anything is rerun. When the batch's full suite fails,
     the conductor reruns each merged branch's affected tests to find the branch that broke it,
     takes that branch out of the batch and pushes the rest.
   - Before a release to production, the full suite runs on the release tree, with whatever review
     the owner layer asks for at release. A failure there is fixed before the release.
 - **A failed test is rerun once, alone, and stays named.** A check that runs before integration (a pre-push hook or CI) runs each failed test once more, on its own, after every other step has finished, so nothing else competes with it for the machine. A test that passes then counts as passed and is named in the check's output; one that fails again fails the check. Only the failed tests rerun, never the whole suite, and never more than once. A step with more failures than a small limit the project sets (5 unless it chooses another) is not rerun: that many failures is a fault. Each rerun is recorded outside the repository's tracked files, and the check warns when the same test has needed a rerun in 3 of its last 20 runs; such a test is reported to the owner and fixed, never left to the rerun.
-- **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
+- **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. It compares the whole working tree, committed and uncommitted, with the comparison base; a base equal to the branch's latest commit compares the uncommitted changes and is never by itself a reason for the full suite. It has a worker mode, as the bullet above says. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
 - **Rolling push.** A conductor that merges several workers' branches pushes as soon as a merge is ready and no push is running. While a push's check runs, nothing is merged into the branch being pushed. Branches that finish during a push are merged when it returns and go out together in the next push. No push waits for a batch to be complete, and none is held back to save a check or a deployment.
 
 ## SMART-RULE-0050 – Check a fix on paper before it is built
