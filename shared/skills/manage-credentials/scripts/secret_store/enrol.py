@@ -78,9 +78,17 @@ def _my_sign_id(store) -> str:
     return keys.key_id(store._identity().ed25519.public_key())
 
 
-def _default_display(title: str, words: list[str]) -> bool:
+REPLACED = "a newer request from the same login and computer replaced this one; nothing was enrolled"
+
+
+class Replaced(SecretStoreError):
+    """approve ended the attempt because a newer request of the same login and computer came: no
+    mismatch is counted, and the caller follows the newer request with a fresh window."""
+
+
+def _default_display(title: str, words: list[str], still_open: Callable[[], bool] | None = None) -> bool:
     from secret_window import show_words  # the scripts folder is on sys.path for the CLI
-    return show_words(title, words)
+    return show_words(title, words, still_open=still_open)
 
 
 def transcript_words(req: dict, ans: dict, proof: dict) -> list[str]:
@@ -250,13 +258,17 @@ def _mismatch(store, rid: str, pending: dict, what: str) -> None:
 
 def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
             now: float | None = None, clock: Callable[[], float] | None = None,
-            confirm: Callable[[str], str] | None = None, say: Callable[[str], None] | None = None) -> None:
+            confirm: Callable[[str], str] | None = None, say: Callable[[str], None] | None = None,
+            replaced: Callable[[], bool] | None = None) -> None:
     """Approver: verify the proof, show the words with the login and the computer, take the login
     typed through confirm when a team store's person already exists (vault review H2), then one commit enrolling
     the computer. Words that differ, or a typed login that is wrong or empty, count as one mismatch
     and enrol nothing. An existing person with no confirm to ask through enrols nothing either. The
     expiry is checked again once the window and the prompt close, so a comparison that ran past it
-    enrols nothing. say, when given, receives the same names for the terminal."""
+    enrols nothing. say, when given, receives the same names for the terminal. replaced, when given,
+    says whether a newer request of the same login and computer has come: asked before the window,
+    after it and before the commit, a True ends the attempt with Replaced, enrols nothing and counts
+    no mismatch, so a window never approves a request other than the one it was opened for."""
     clock = clock or (time.time if now is None else (lambda: now))
     now = clock()
     paths = _paths(rid)
@@ -286,12 +298,27 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if prompt is not None and confirm is None:
         raise SecretStoreError(f"{login} already has computers here, so approving needs the login typed, and "
                                "this caller has no prompt to type it in; nothing was enrolled")
+
+    def check_replaced() -> None:
+        if replaced is not None and replaced():
+            _end(store, rid)
+            raise Replaced(REPLACED)
+
+    check_replaced()
     if say is not None:
         say(title)
-    if (display or _default_display)(title, transcript_words(req, ans, proof)) is not True:
+    words = transcript_words(req, ans, proof)
+    if display is not None:
+        shown = display(title, words)
+    else:
+        shown = _default_display(title, words, (lambda: not replaced()) if replaced is not None else None)
+    check_replaced()  # a window closed by a newer request is not a mismatch
+    if shown is not True:
         _mismatch(store, rid, pending, "the words did not match")
     if prompt is not None and str(confirm(prompt) or "").strip() != login:
+        check_replaced()
         _mismatch(store, rid, pending, f"the login typed was not {login}; nothing was enrolled")
+    check_replaced()
     if clock() > req["expires"]:
         _end(store, rid)
         raise SecretStoreError("the enrolment request expired while the words were compared; start a new one")

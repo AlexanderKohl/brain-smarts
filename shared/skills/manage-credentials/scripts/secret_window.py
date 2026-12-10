@@ -246,19 +246,25 @@ def show_recovery_words(words: list[str]) -> bool:
     return bool(confirmed)
 
 
+STILL_OPEN_POLL_MS = 2000  # how often an open words window asks whether it still stands for its request
 COMPARE_WORDS = ("Compare these four words with the words on the other computer's screen. "
                  "They are shown only here, never in the chat.")
 
 
-def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare: bool = True) -> bool:
+def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare: bool = True,
+               still_open: Callable[[], bool] | None = None) -> bool:
     """Show the enrolment words on this screen only: never printed, logged or returned. The title,
     which names the login and the computer being enrolled (enrol.identity_lines), is also shown as
     the window's first line, since a title bar may cut it short. True
     when the person presses "They match" after comparing them with the other computer's words;
     False on "They differ", Esc or close. With compare False (the new computer, whose person sends
-    the words on by hand) there is one button, "Done", and the result is True."""
+    the words on by hand) there is one button, "Done", and the result is True. still_open, when
+    given, is asked every 2 seconds whether the window still stands for the one request it was
+    opened for; once it says False the window closes and the result is False, whatever was pressed
+    (design credential-one-command-join.md 10, finding 5: a newer request needs a fresh window)."""
     tkinter, root = _tk()
     matched: list[bool] = []
+    closed: list[bool] = []
     try:
         root.title(title)
         root.resizable(False, False)
@@ -284,6 +290,15 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
         else:
             tkinter.Button(buttons, text="Done", width=12, command=match).pack(side="left")
         close = differ if compare else match
+        if still_open is not None:
+            def check() -> None:
+                if still_open():
+                    root.after(STILL_OPEN_POLL_MS, check)
+                else:
+                    closed.append(True)
+                    root.destroy()
+
+            root.after(STILL_OPEN_POLL_MS, check)
         root.bind("<Escape>", close)
         root.protocol("WM_DELETE_WINDOW", close)
         root.attributes("-topmost", True)
@@ -292,4 +307,4 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
         root.mainloop()
     except tkinter.TclError as exc:
         raise CredentialError(NO_WINDOW) from exc
-    return bool(matched)
+    return bool(matched) and not closed

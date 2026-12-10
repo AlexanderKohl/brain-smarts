@@ -570,6 +570,12 @@ def _share(args, team_factory=None, personal_factory=None) -> int:
         return 1
 
 
+CONSOLE_COMMANDS = ("enrol-approve", "invite", "add-computer")  # each may ask a question in the console
+NEXT_PERSONAL = "Next: nothing; the new computer finishes by itself."
+NEXT_TEAM = ("Next: when the team has a relay, run brain_secrets.py relay-admit --waiting LOGIN/COMPUTER here, or "
+             "brain-vault add-computer next time, which does both.")
+
+
 def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=None, display=None, say=print,
          event=None, relay=None, stage3=None) -> int:
     """Run one command. The hooks (design credential-admin-page.md 1.1): ask opens the masked window,
@@ -620,6 +626,11 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
         except (SecretStoreError, CredentialError) as error:
             print(f"Secrets store: {error}", file=sys.stderr)
             return 1
+    if args.command in CONSOLE_COMMANDS and confirm is None and display is None:
+        import console_check  # a caller with its own confirm and display hooks asks nothing in the console
+        if not console_check.console_stdin():  # before any store opens (plan 2)
+            print(console_check.NOT_A_CONSOLE, file=sys.stderr)
+            return 2
     if args.command == "restore":  # no configured store: the target folder is the whole store
         return _restore(args, ask, (SecretStoreError, CredentialError))
     group = getattr(args, "group", None) if args.command in _GROUPED else None
@@ -691,6 +702,7 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
                       f"{'--team ' if args.team else ''}--request {args.request}")
             else:
                 print("The computer is enrolled.")
+                print(NEXT_TEAM if args.team else NEXT_PERSONAL)
         elif args.command == "team-init":
             print("The team secrets store is set up.")
             print("Team trust root fingerprint (compare it on screen when a member joins):")

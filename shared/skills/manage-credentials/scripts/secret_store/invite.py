@@ -37,10 +37,13 @@ OWN_WORDS = ("Your other computer shows four words too, in its own window. They 
              "order; press \"They match\" there. Press Done here.")
 
 
-def _show(intro: str, compare: bool) -> Callable[[str, list[str]], bool]:
+REPLACED_SAY = "A newer request from {login}/{computer} replaced the one being followed; following the new one."
+
+
+def _show(intro: str, compare: bool, still_open: Callable[[], bool] | None = None) -> Callable[[str, list[str]], bool]:
     def show(title: str, words: list[str]) -> bool:
         from secret_window import show_words  # the scripts folder is on sys.path for the commands
-        return show_words(title, words, intro, compare)
+        return show_words(title, words, intro, compare, still_open=still_open)
     return show
 
 
@@ -56,9 +59,11 @@ def _read(store, rid: str, part: str = "") -> Any:
         return None
 
 
-def open_request(store, login: str, now: float) -> tuple[str, str] | None:
+def open_request(store, login: str, now: float, computer: str | None = None,
+                 newer_than: int | None = None) -> tuple[str, str] | None:
     """The newest request from login that is well formed, unexpired and not yet answered: its id and
-    the hash of the request as checked here, which the answer and the approval are then bound to."""
+    the hash of the request as checked here, which the answer and the approval are then bound to.
+    computer, when given, takes only that computer's requests; newer_than only those expiring later."""
     folder = store.clone / "requests"
     found = []
     for path in folder.glob("*.json") if folder.is_dir() else []:
@@ -67,6 +72,10 @@ def open_request(store, login: str, now: float) -> tuple[str, str] | None:
             continue  # an answer or proof file, or a request already answered
         request = _read(store, rid)
         if not isinstance(request, dict) or request.get("login") != login:
+            continue
+        if computer is not None and request.get("computer") != computer:
+            continue  # the request switch follows one computer only (plan finding 3)
+        if newer_than is not None and not (isinstance(request.get("expires"), int) and request["expires"] > newer_than):
             continue
         try:
             enrol.check_request(request, store.policy.repository, now)
@@ -96,8 +105,11 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
     computer that was enrolled. A request that expires or ends on mismatches is let go, and the next
     request from the same login is taken up. confirm is passed to enrol.approve, which asks through it
     for the login typed when the person already has a computer (vault review H2); a cancellation it
-    raises (a BaseException, not a SecretStoreError) is not caught here and ends the invitation."""
-    display = display or _show(CHECK_WORDS, True)
+    raises (a BaseException, not a SecretStoreError) is not caught here and ends the invitation.
+    A newer unanswered request of the same login and the same computer replaces the one followed: the
+    old one is ended and the new one answered; an open words window closes (still_open) and the
+    comparison starts again with fresh words, never counted as a mismatch. Another computer's request
+    is ignored while one is followed (plan finding 3; design 10, finding 5)."""
     store.open()
     check_can_invite(store, groups)
     unadmitted = sorted(store.policy.doc["people"].get(login, {}).get("computers", {}))
@@ -105,38 +117,76 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
         say(f"{login} has an enrolled computer but no group yet; admitting them now.")
         _admit(store, login, groups, say)
         return unadmitted[0]
-    deadline, rid = clock() + wait, None
+    deadline, pulled = clock() + wait, [clock()]
+    followed: dict[str, Any] = {"rid": None, "computer": None, "expires": None}
+
+    def newer(now: float) -> tuple[str, str] | None:
+        """A newer unanswered request of the same login and the same computer as the one followed."""
+        if followed["rid"] is None:
+            return None
+        return open_request(store, login, now, computer=followed["computer"], newer_than=followed["expires"])
+
+    def replaced() -> bool:
+        """For enrol.approve and the open words window: whether the request followed has been replaced.
+        Pulls at most once a poll; a pull that fails leaves the window as it is."""
+        if clock() - pulled[0] >= poll:
+            try:
+                store.open()
+            except SecretStoreError:
+                return False
+            pulled[0] = clock()
+        return newer(clock()) is not None
+
+    display = display or _show(CHECK_WORDS, True, still_open=lambda: not replaced())
+
+    def take(now: float, computer: str | None = None) -> None:
+        chosen = open_request(store, login, now, computer=computer)
+        if chosen is None:
+            return
+        rid, request_hash = chosen
+        enrol.answer(store, rid, now)
+        request = _read(store, rid)
+        if (enrol._load_pending(store, rid) or {}).get("request") != request_hash or request is None:
+            # The request changed between choosing it and answering it (answer pulls again):
+            # the answer may belong to someone else's request, so this attempt is let go.
+            enrol._end(store, rid)
+            say("The request changed while it was being answered; waiting for a new one.")
+            return
+        followed.update(rid=rid, computer=request["computer"], expires=request["expires"])
+        say(f"Enrolment request from {login} answered; waiting for their computer to answer back.")
+
+    def switch(now: float) -> None:
+        """End the request followed and take up the newer one of the same login and computer."""
+        computer = followed["computer"]
+        enrol._end(store, followed["rid"])
+        say(REPLACED_SAY.format(login=login, computer=computer))
+        followed.update(rid=None, computer=None, expires=None)
+        take(now, computer)
+
     while True:
-        now = clock()
+        now, rid = clock(), followed["rid"]
         if rid is None:
-            chosen = open_request(store, login, now)
-            if chosen is not None:
-                rid, chosen = chosen
-                enrol.answer(store, rid, now)
-                if (enrol._load_pending(store, rid) or {}).get("request") != chosen:
-                    # The request changed between choosing it and answering it (answer pulls again):
-                    # the answer may belong to someone else's request, so this attempt is let go.
-                    enrol._end(store, rid)
-                    say("The request changed while it was being answered; waiting for a new one.")
-                    rid = None
-                else:
-                    say(f"Enrolment request from {login} answered; waiting for their computer to answer back.")
+            take(now)
         else:
             request = _read(store, rid)
             if request is None or now > request["expires"]:
                 enrol._end(store, rid)
                 say("That enrolment request expired before it finished; waiting for a new one (it will show new words).")
-                rid = None
+                followed.update(rid=None, computer=None, expires=None)
+            elif newer(now) is not None:
+                switch(now)
             elif _request_path(store, rid, ".proof").exists():
                 say(f"The words window is open for {login}/{request.get('computer')}: compare it with the four "
                     f"words {login} sends you.")
                 try:
-                    enrol.approve(store, rid, display, clock=clock, confirm=confirm, say=say)
+                    enrol.approve(store, rid, display, clock=clock, confirm=confirm, say=say, replaced=replaced)
+                except enrol.Replaced:
+                    switch(clock())
                 except SecretStoreError as error:
                     say(f"Not enrolled: {error}.")
                     if enrol._load_pending(store, rid) is None:  # the attempt has ended
                         say(f"Waiting for a new request from {login}.")
-                        rid = None
+                        followed.update(rid=None, computer=None, expires=None)
                 else:
                     computer = request["computer"]
                     say(f"{login}/{computer} is enrolled.")
@@ -147,6 +197,7 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                                    "run the invitation again")
         sleep(poll)
         store.open()
+        pulled[0] = clock()
 
 
 def _admit(store, login: str, groups: list[str], say: Callable[[str], None]) -> None:
