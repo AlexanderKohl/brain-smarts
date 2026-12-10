@@ -27,7 +27,8 @@
     "shared/skills/manage-credentials/tests/test_r7_z_fixes.py": "2 of 19 tests need Windows: repair rows expect Windows paths (backslashes, C:\\Users above the profile)",
     "shared/skills/manage-credentials/tests/test_r8_aa_fixes.py": "2 of 14 tests need Windows: repair rows expect Windows paths with backslashes",
     "shared/skills/manage-credentials/tests/test_secret_store_repo.py": "1 of 10 tests need Windows: removing a refused clone sets every path to read-write 0600, which on Linux takes the execute bit from its folders, so the clone stays",
-    "shared/skills/manage-credentials/tests/test_secret_store_round9.py": "two OneBuilder tests import vault_tray, which binds ctypes.windll at import, without a skip"
+    "shared/skills/manage-credentials/tests/test_secret_store_round9.py": "two OneBuilder tests import vault_tray, which binds ctypes.windll at import, without a skip",
+    "shared/skills/manage-credentials/tests/test_skill_version.py": "1 of 6 tests need Windows: the ledger's fingerprint is recorded on Windows, where product_files sorts the paths case-insensitively (WindowsPath order); Linux sorts them case-sensitively, so the same bytes are hashed in another order"
   },
   "shard_cost_mb": 558,
   "rerun_limit": 5,
