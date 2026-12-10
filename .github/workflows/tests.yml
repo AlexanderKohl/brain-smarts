@@ -50,6 +50,7 @@ jobs:
         with:
           pattern: shard-*
           path: shard-results
+          merge-multiple: true
       - run: python shared/skills/delegate-work/scripts/test_shards.py summarise shard-results --shards 16 --out summary/summary.json
       - if: always()
         uses: actions/upload-artifact@v4

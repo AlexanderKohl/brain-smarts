@@ -288,6 +288,17 @@ class RunTests(unittest.TestCase):
         self.assertEqual(record["argv"], ["-v", "test_mixed"])
         self.assertTrue(Path(record["cwd"]).is_relative_to(Path(record["container"])))
 
+    def test_the_serial_shard_records_jobs_1_whatever_jobs_was_given(self) -> None:
+        names = [plain("a", "test_one.py"), plain("a", "test_two.py"), plain("b", "test_three.py")]
+        fx = Fixture(self, {n: PASS for n in names}, dict(CONFIG, contained=[], serial=names[:2]))
+        done = fx.run("run", "--shard", "2", "--shards", "2", "--jobs", "2", "--out", str(fx.out))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = fx.result("shard-2-of-2.json")
+        self.assertEqual(([e["file"] for e in result["files"]], result["jobs"]), (sorted(names[:2]), 1))
+        self.assertIn(", 1 at once)", done.stdout)
+        done = fx.run("run", "--shard", "1", "--shards", "2", "--jobs", "2", "--out", str(fx.out))
+        self.assertEqual((done.returncode, fx.result("shard-1-of-2.json")["jobs"]), (0, 2), done.stderr)
+
     def test_t22_the_rerun_pass_runs_each_file_once(self) -> None:
         bad = plain("a", "test_bad.py")
         fx = Fixture(self, {bad: COUNTED_FAIL}, dict(CONFIG, contained=[]))
@@ -398,6 +409,25 @@ class SummariseTests(unittest.TestCase):
         history = [json.loads(line) for line in (self.shards_folder() / "history.jsonl").read_text().splitlines()]
         self.assertEqual(sorted(h["result"] for h in history), ["fail", "ok", "rerun"])
         self.assertTrue(all(h["where"] == "local" and h["commit"] == "c0ffee1234" for h in history))
+
+    def test_a_half_written_last_line_does_not_swallow_the_next_record(self) -> None:
+        folder = self.shards_folder()
+        folder.mkdir(parents=True)
+        half = '{"file": "shared/skills/x/tests/test_old.py", "time": "t", "wh'
+        (folder / "history.jsonl").write_text(half, "utf-8")
+        (folder / "last-runner.json").write_text('{"commit": "old", "where": "run', "utf-8")
+        self.put("shard-1-of-1.json", shard(1, 1, [entry("test_a.py"), entry("test_b.py")], where="local"))
+        done, summary = self.summarise(1)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        history = (folder / "history.jsonl").read_text("utf-8").splitlines()
+        self.assertEqual(history[0], half)
+        self.assertEqual([json.loads(line)["file"][-9:] for line in history[1:]], ["test_a.py", "test_b.py"])
+        self.assertTrue(any("history.jsonl line 1 is not JSON" in w for w in summary["warnings"]))
+        self.put("shard-1-of-1.json", shard(1, 1, [entry("test_a.py")]))
+        done, summary = self.summarise(1)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        runner = (folder / "last-runner.json").read_text("utf-8").splitlines()
+        self.assertEqual((len(runner), json.loads(runner[1])["total_tests"]), (2, 2))
 
     def test_t9_history_names_a_file_that_keeps_passing_only_when_rerun(self) -> None:
         for _ in range(3):

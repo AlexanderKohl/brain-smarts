@@ -301,7 +301,7 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
             plan_files, serial_files = [], shard_files
         else:
             plan_files, serial_files = shard_files, []
-        jobs = args.jobs
+        jobs = args.jobs if plan_files else 1  # the serial files run one after another
         label, name = f"{args.shard}/{args.shards}", f"shard-{args.shard}-of-{args.shards}.json"
     timeout = args.timeout if args.timeout is not None else float(config.get("file_timeout_seconds", 1800))
     limit = args.rerun_limit if args.rerun_limit is not None else int(config.get("rerun_limit", 5))
@@ -387,7 +387,14 @@ def read_lines(path: Path, warnings: list[str]) -> list[dict]:
 
 
 def append_lines(path: Path, values: list[dict]) -> None:
+    """Append one JSON object per line; a half-written last line must not swallow the first of them."""
+    try:
+        torn = path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
+    except OSError:
+        torn = False
     with path.open("a", encoding="utf-8") as handle:
+        if torn:
+            handle.write("\n")
         for value in values:
             handle.write(json.dumps(value) + "\n")
 

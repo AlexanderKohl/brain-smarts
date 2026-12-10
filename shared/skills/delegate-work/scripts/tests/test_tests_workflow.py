@@ -98,6 +98,10 @@ class Workflow:
         self.runs = runs
         caches = [step for step in shard["steps"] if str(step.get("uses", "")).startswith("actions/cache")]
         self.cache_key = caches[0]["with"]["key"] if caches else ""
+        self.downloads = [{key: str(value).lower() if isinstance(value, bool) else str(value)
+                           for key, value in (step.get("with") or {}).items()}
+                          for step in data["jobs"]["summary"]["steps"]
+                          if str(step.get("uses", "")).startswith("actions/download-artifact")]
 
     def _from_regex(self):
         text = self.text
@@ -117,6 +121,11 @@ class Workflow:
                 runs.append(match.group(3))
         self.runs = runs
         self.cache_key = re.search(r"^\s*key: (.+)$", text, re.M).group(1)
+        summary_job = text[re.search(r"^  summary:\n", text, re.M).end():]
+        self.downloads = []
+        for match in re.finditer(r"^(\s*)- uses: actions/download-artifact\S*\n\s*with:\n", summary_job, re.M):
+            block = re.match(r"((?:%s.*\n)+)" % (" " * (len(match.group(1)) + 4)), summary_job[match.end():])
+            self.downloads.append(dict(re.findall(r"^\s*([\w-]+): (.+?)\s*$", block.group(1), re.M)))
 
 
 class TestsWorkflow(unittest.TestCase):
@@ -146,6 +155,15 @@ class TestsWorkflow(unittest.TestCase):
         summary = [r for r in self.workflow.runs if "test_shards.py summarise " in r]
         self.assertEqual(len(summary), 1, summary)
         self.assertIn("--shards %d " % self.shards, summary[0])
+
+    def test_the_summary_job_downloads_every_shard_flat_into_the_folder_summarise_reads(self):
+        # Without merge-multiple each artifact lands in its own subfolder and summarise finds no shard.
+        self.assertEqual(len(self.workflow.downloads), 1, self.workflow.downloads)
+        download = self.workflow.downloads[0]
+        self.assertEqual(download.get("pattern"), "shard-*")
+        self.assertEqual(download.get("merge-multiple"), "true")
+        summary = [r for r in self.workflow.runs if "test_shards.py summarise " in r][0]
+        self.assertEqual(summary.split("summarise ", 1)[1].split()[0], download.get("path"))
 
     def test_install_step_installs_the_file_then_prints_pip_freeze(self):
         install = [r for r in self.workflow.runs if "pip install" in r]

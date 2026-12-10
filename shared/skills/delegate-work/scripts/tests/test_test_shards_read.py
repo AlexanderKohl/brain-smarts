@@ -191,10 +191,17 @@ class ReadTest(unittest.TestCase):
                       "(2700, earlier)", done.stderr)
         self.assertIn("test_shards: warning: shared/skills/b/tests/test_b.py passed only when rerun alone in 3 of its "
                       "last 3 runs; report it and fix it", done.stderr)
-        self.assertIn("last-runner.json line 2 is not a JSON object; skipped", done.stderr)
+        self.assertIn("test_shards: last-runner.json line 2 is not JSON and was skipped", done.stderr)
+        self.assertEqual(done.stderr.count("99 fewer than the last recorded run"), 1)  # printed once, not twice
         printed = json.loads(done.stdout)
         self.assertEqual((printed["exit"], printed["run"]["url"], printed["summary"]["total_tests"]), (0, URL, 2601))
         self.assertEqual(len((folder / "last-runner.json").read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_the_history_and_the_block_are_the_runners_own(self):
+        import test_shards
+        for name in ("read_lines", "append_lines", "append_history", "append_last_runner", "shards_folder",
+                     "format_block"):
+            self.assertIs(getattr(test_shards_read, name), getattr(test_shards, name), name)
 
     def test_gh_gets_the_environment_latest_run_gives_it(self):
         seen = {}

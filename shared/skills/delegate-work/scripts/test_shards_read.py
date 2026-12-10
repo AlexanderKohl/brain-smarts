@@ -35,9 +35,6 @@ WORKFLOW = "tests.yml"
 LIST_FIELDS = "databaseId,status,conclusion,headSha,url,createdAt,updatedAt"
 LIST_TIMEOUT = 30.0
 DOWNLOAD_TIMEOUT = 300.0
-HISTORY_WINDOW = 20
-RERUN_WARN_AT = 3
-SHRINK_LIMIT = 0.02
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -57,7 +54,11 @@ def load(name: str, path: Path):
 
 BRAIN = brain_root(HERE)
 ci_status = load("ci_status", BRAIN / "shared" / "skills" / "repository-preflight" / "scripts" / "ci_status.py")
-full_run = load("full_run", HERE / "full_run.py")
+sys.path.insert(0, str(HERE))
+import full_run  # noqa: E402  (default_state_dir, repo_key and now_stamp: the state folder of the lock)
+# The history, the state folder and the printed block are the runner's own, so both writers agree.
+from test_shards import (append_history, append_last_runner, append_lines, format_block,  # noqa: E402
+                         read_lines, shards_folder)
 
 
 class Stop(Exception):
@@ -136,83 +137,19 @@ def download_summary(binary: str, repo: str, run: dict) -> dict | None:
     return summary
 
 
-def read_lines(path: Path, warnings: list[str]) -> list[dict]:
-    """JSON lines; a line that is not a JSON object is skipped with a warning."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
-    except OSError as error:
-        warnings.append(f"warning: {path.name} cannot be read ({error}); a new line is appended")
-        return []
-    entries = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            entry = None
-        if isinstance(entry, dict):
-            entries.append(entry)
-        else:
-            warnings.append(f"warning: {path.name} line {number} is not a JSON object; skipped")
-    return entries
-
-
-def append_lines(path: Path, entries: list[dict]) -> None:
-    # A half-written last line must not swallow the next entry: start a new line after it.
-    try:
-        torn = path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
-    except OSError:
-        torn = False
-    with path.open("a", encoding="utf-8") as out:
-        if torn:
-            out.write("\n")
-        for entry in entries:
-            out.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
-
 def record(folder: Path, sha: str, summary: dict, raw: str) -> list[str]:
-    """Keep the summary, append history and last-runner.json; return the TS08/TS09 and file warnings."""
-    folder.mkdir(parents=True, exist_ok=True)
+    """Keep the summary, append history and last-runner.json; return the TS08/TS09 and file warnings.
+    TS08 and TS09 are printed by the runner's functions as they are found."""
     keep = folder / f"runner-{sha}.json"
     tmp = keep.with_name(f".{keep.name}.{os.getpid()}.tmp")
     tmp.write_text(raw, encoding="utf-8")
     os.replace(tmp, keep)
     warnings: list[str] = []
-    stamp = full_run.now_stamp()
-    history_path = folder / "history.jsonl"
-    history = read_lines(history_path, warnings)
-    new = [{"file": str(entry.get("file")), "time": stamp, "where": "runner", "commit": sha,
-            "result": entry.get("result")} for entry in summary.get("files") or [] if isinstance(entry, dict)]
-    append_lines(history_path, new)
-    history += new
-    for name in sorted({entry["file"] for entry in new}):
-        last = [h for h in history if h.get("file") == name][-HISTORY_WINDOW:]
-        reruns = sum(1 for h in last if h.get("result") == "rerun")
-        if reruns >= RERUN_WARN_AT:
-            warnings.append(f"warning: {name} passed only when rerun alone in {reruns} of its last {len(last)} runs;"
-                            " report it and fix it")
-    runner_path = folder / "last-runner.json"
-    previous = read_lines(runner_path, warnings)
-    total = int(summary.get("total_tests") or 0)
-    if previous:
-        before = int(previous[-1].get("total_tests") or 0)
-        if before and total < before * (1 - SHRINK_LIMIT):
-            warnings.append(f"warning: the suite ran {total} tests, {before - total} fewer than the last recorded run"
-                            f" ({before}, {previous[-1].get('time')})")
-    append_lines(runner_path, [{"commit": sha, "where": "runner", "total_tests": total, "time": stamp}])
+    files = [{"file": str(entry.get("file")), "result": entry.get("result")}
+             for entry in summary.get("files") or [] if isinstance(entry, dict)]
+    append_history(folder, files, "runner", sha, warnings)
+    append_last_runner(folder, sha, "runner", int(summary.get("total_tests") or 0), warnings)
     return warnings
-
-
-def number(value) -> str:
-    return f"{int(value or 0):,}".replace(",", " ")
-
-
-def duration(seconds) -> str:
-    whole = int(round(float(seconds or 0)))
-    return f"{whole // 60} min {whole % 60} s" if whole >= 60 else f"{whole} s"
 
 
 def wall_seconds(run: dict) -> float | None:
@@ -225,41 +162,14 @@ def wall_seconds(run: dict) -> float | None:
 
 
 def block(summary: dict, sha: str, run: dict, warnings: list[str]) -> str:
-    """The printed block of C4. Every list is in name order (SMART-RULE-0027)."""
+    """The printed block of C4 by the runner's format_block: this commit, the run's own wall time, the
+    warnings of this read and the run's URL."""
     wall = wall_seconds(run)
-    wall_text = duration(wall) if wall is not None else duration(summary.get("seconds_wall"))
-    lines = [f"tests: {summary.get('verdict')}    commit {sha[:7]}  where {summary.get('where') or 'runner'}  "
-             f"{summary.get('shards')} shards  wall {wall_text}  (sum {duration(summary.get('seconds_sum'))})"]
-    not_run = summary.get("not_run") or {}
-    excluded = not_run.get("excluded") or {}
-    cache = {True: "warm", False: "cold"}.get(summary.get("cache_hit"), "unknown")
-    lines.append(f"ran {number(summary.get('total_tests'))} tests, {number(summary.get('total_skipped'))} skipped, "
-                 f"{len(excluded)} excluded; cache {cache} (install {duration(summary.get('install_seconds'))})")
-    failed = sorted(f"{t.get('file')}::{t.get('test')}" for t in summary.get("failed_tests") or [])
-    named = {t.get("file") for t in summary.get("failed_tests") or []}
-    failed += sorted(f for f in summary.get("failed_files") or [] if f not in named)
-    if failed:
-        lines.append(f"failed ({len(failed)}): " + ", ".join(sorted(failed)))
-    for crash in sorted(summary.get("crashed_shards") or [], key=lambda c: int(c.get("shard") or 0)):
-        lines.append(f"crashed shard {crash.get('shard')}: files without a result: "
-                     + ", ".join(sorted(crash.get("files_without_result") or [])))
-    rerun = sorted(summary.get("rerun_passed") or [])
-    if rerun:
-        lines.append(f"passed when rerun alone ({len(rerun)}): " + ", ".join(rerun))
-    skipped: dict[str, list[dict]] = {}
-    for skip in not_run.get("skipped") or []:
-        skipped.setdefault(str(skip.get("file")), []).append(skip)
-    if skipped or excluded:
-        parts = [f"{name}: {len(items)} skipped, {items[0].get('reason')}" for name, items in skipped.items()]
-        parts += [f"{name}: excluded, {reason}" for name, reason in excluded.items()]
-        count = sum(len(items) for items in skipped.values())
-        lines.append(f"did not run on the runner ({number(count)} tests, {len(set(skipped) | set(excluded))} files): "
-                     + "; ".join(sorted(parts)))
-    every = sorted(set(summary.get("warnings") or []) | set(warnings))
-    if every:
-        lines.append("warnings: " + ", ".join(every))
-    lines.append(f"run: {run.get('url')}")
-    return "\n".join(lines)
+    shown = {**summary, "commit": sha, "where": summary.get("where") or "runner",
+             "warnings": sorted(set(summary.get("warnings") or []) | set(warnings))}
+    if wall is not None:
+        shown["seconds_wall"] = wall
+    return format_block(shown, run.get("url"))
 
 
 def read(args) -> int:
@@ -277,12 +187,12 @@ def read(args) -> int:
     if summary is None:
         raise Stop(f"read: the summary artifact of run {run.get('databaseId')} is missing or unreadable; "
                    f"the run's conclusion is {conclusion}", 1 if conclusion in ci_status.FAILED else 2)
-    state = Path(args.state_dir) if args.state_dir else full_run.default_state_dir()
-    folder = state / full_run.repo_key(root) / "shards"
+    folder = shards_folder(args.state_dir, root)
     warnings = record(folder, sha, summary, json.dumps(summary, indent=2, ensure_ascii=False))
     code = 0 if summary.get("verdict") == "passed" else 1
     for warning in warnings:
-        say(warning)
+        if not warning.startswith(("TS08 ", "TS09 ")):  # those two the runner's functions printed already
+            say(warning)
     if args.json:
         print(json.dumps({"commit": sha, "repo": repo, "exit": code, "warnings": sorted(warnings),
                           "run": {"id": run.get("databaseId"), "url": run.get("url"), "conclusion": conclusion,

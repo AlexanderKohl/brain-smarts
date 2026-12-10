@@ -33,7 +33,7 @@ The mechanics' full suite runs in shards, with the same command on GitHub's runn
   `vault_tray`), `shard_cost_mb`, `rerun_limit` 5, `file_timeout_seconds` 1800,
   `shard_margin_seconds` 300 and `weights` (seconds per file, written only by `weigh`).
 - **The split** is deterministic from the config: with N of 2 or more the `serial` files are shard
-  N, run one after another; the rest go longest-processing-time-first by weight to shards 1 to N-1
+  N, run one after another (its result records `jobs` 1, whatever `--jobs` was); the rest go longest-processing-time-first by weight to shards 1 to N-1
   (a file without a weight gets the median). With one shard, every file, the serial ones last.
   `--where runner` leaves out `runner_excluded` and lists it under `excluded`.
 - **Commands.** `test_shards.py list [--shards N] [--where W] [--only FILE...] [--json]` prints the
@@ -50,7 +50,9 @@ The mechanics' full suite runs in shards, with the same command on GitHub's runn
   append one JSON line per file to `<state-dir>/<repo-key>/shards/history.jsonl`
   (`file`, `time`, `where`, `commit`, `result`); a runner summary appends one JSON line to
   `last-runner.json` there. TS08 warns when a runner count falls more than 2 % below the last;
-  TS09 when a file passed only when rerun in 3 of its last 20 runs.
+  TS09 when a file passed only when rerun in 3 of its last 20 runs. A half-written last line is
+  left as it is and skipped with a warning; the next line starts on a line of its own. Both writers
+  use the same functions of `test_shards.py` for these records and for the printed block.
 - **The printed block** (C4): verdict, commit, where, shards, wall and summed time; tests run,
   skipped and excluded, cache warm or cold and the install seconds; the failed tests; the files
   that passed only when rerun alone; what did not run, by file with the count and first reason;
