@@ -1,6 +1,6 @@
 """Packet A of the one-command join (plan credential-one-command-join-stage1-plan.md 5): the launcher names the
 absolute interpreter and start.py, never a bare python; a missing interpreter exits 2; brain_vault.main from a
-checkout forwards an argument list through child_process.run; a layout error exits 2; a switch writes the
+checkout forwards an argument list through brain_vault._run_in_console; a layout error exits 2; a switch writes the
 launcher; guard_checkout names brain-vault; console_stdin is False for a pipe and for the null device; a verb
 whose module is not built exits 2 with its sentence."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
@@ -21,7 +21,6 @@ SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import brain_vault  # noqa: E402
-import child_process  # noqa: E402
 import console_check  # noqa: E402
 import portable_vault  # noqa: E402
 from install import launcher, manifest, start, switch  # noqa: E402
@@ -107,8 +106,7 @@ class Forwarding(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_checkout_forwards_an_argument_list(self):
-        done = subprocess.CompletedProcess([], 7)
-        with mock.patch.object(child_process, "run", return_value=done) as run:
+        with mock.patch.object(brain_vault, "_run_in_console", return_value=7) as run:
             self.assertEqual(brain_vault.main(["vault_credentials.py", "get", "a b"]), 7)
         command = run.call_args.args[0]
         self.assertIsInstance(command, list)
@@ -118,14 +116,14 @@ class Forwarding(unittest.TestCase):
     def test_layout_error_exits_2_and_nothing_runs(self):
         error = portable_vault.CredentialError("layout.json cannot be read")
         with mock.patch.object(portable_vault, "installed_layout", side_effect=error), \
-                mock.patch.object(child_process, "run") as run, redirect_stderr(io.StringIO()) as err:
+                mock.patch.object(brain_vault, "_run_in_console") as run, redirect_stderr(io.StringIO()) as err:
             self.assertEqual(brain_vault.main(["check"]), 2)
         run.assert_not_called()
         self.assertIn("layout.json cannot be read", err.getvalue())
 
     def test_missing_interpreter_exits_2(self):
         self.python.unlink()
-        with mock.patch.object(child_process, "run") as run, redirect_stderr(io.StringIO()) as err:
+        with mock.patch.object(brain_vault, "_run_in_console") as run, redirect_stderr(io.StringIO()) as err:
             self.assertEqual(brain_vault.main(["check"]), 2)
         run.assert_not_called()
         self.assertIn(launcher.INCOMPLETE, err.getvalue())

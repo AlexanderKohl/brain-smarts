@@ -192,8 +192,17 @@ class Guard(Installed):
         with self.assertRaises(portable_vault.CredentialError) as caught:
             portable_vault.guard_checkout("brain_secrets.py", ["status"], here=self.brain / "brain_secrets.py")
         text = str(caught.exception)
-        self.assertIn("decision 9", text)
-        self.assertIn(f"'{self.root / 'start.py'}' cli brain_secrets.py status", text)
+        self.assertIn("Run: brain-vault brain_secrets.py status", text)
+        self.assertIn(f"'{self.root / 'start.py'}' cli brain_secrets.py status", text, "no brain-vault.cmd yet")
+        self.assertIn("BRAIN_VAULT_FROM_CHECKOUT=1", text)
+
+    def test_launcher_exists_short_brain_vault_line(self):
+        (self.root / "brain-vault.cmd").write_text("rem launcher", "utf-8")
+        with self.assertRaises(portable_vault.CredentialError) as caught:
+            portable_vault.guard_checkout("brain_secrets.py", ["status"], here=self.brain / "brain_secrets.py")
+        text = str(caught.exception)
+        self.assertIn("Run: brain-vault brain_secrets.py status", text)
+        self.assertNotIn("start.py' cli", text, "brain-vault.cmd exists: the short line alone")
         self.assertIn("BRAIN_VAULT_FROM_CHECKOUT=1", text)
 
     def test_the_development_variable_allows_it_with_a_warning(self):

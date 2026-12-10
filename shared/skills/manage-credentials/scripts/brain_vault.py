@@ -48,9 +48,16 @@ def _forward(words: list[str], environ=None) -> int | None:
     if not python.is_file() or not start.is_file():
         print(launcher.INCOMPLETE, file=sys.stderr)
         return 2
-    import child_process
+    return _run_in_console([str(python), "-I", "-B", str(start), "cli", "brain_vault.py", *words])
 
-    return child_process.run([str(python), "-I", "-B", str(start), "cli", "brain_vault.py", *words]).returncode
+
+def _run_in_console(argv: list[str]) -> int:
+    """Run argv and return its exit code, the child keeping this console: join and add-computer ask in the
+    terminal, so the child inherits stdin, stdout, stderr and the console. Not child_process.run, which adds
+    CREATE_NO_WINDOW for git and gh: an argument list, shell=False, no creationflags, no redirected stream."""
+    import subprocess
+
+    return subprocess.run(argv, shell=False, check=False).returncode
 
 
 def _usage() -> str:

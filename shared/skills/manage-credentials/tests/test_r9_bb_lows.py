@@ -226,10 +226,21 @@ class RowTest(real_root.RealRootCase):
         printed = re.search(r"content: (\{.*?\}), then start again", line).group(1)
         (self.root / layout.CURRENT).write_text(printed, "utf-8")  # the step, as printed
         self.assertStarts()
+        (self.root / "brain-vault.cmd").unlink(missing_ok=True)  # the switch writes it; first the case without it
         with self.assertRaises(portable_vault.CredentialError) as caught:
             portable_vault.guard_checkout("brain_secrets.py", ["status"], environ=environ,
                                           here=self.checkout_scripts() / "brain_secrets.py")
-        self.assertIn(portable_vault.installed_command(self.root, ["brain_secrets.py", "status"]), str(caught.exception))
+        line = str(caught.exception)
+        self.assertIn("Run: brain-vault brain_secrets.py status", line)
+        self.assertIn(portable_vault.installed_command(self.root, ["brain_secrets.py", "status"]), line,
+                      "the long line while brain-vault.cmd does not exist yet")
+        (self.root / "brain-vault.cmd").write_text("rem launcher", "utf-8")  # launcher exists: short brain-vault line
+        with self.assertRaises(portable_vault.CredentialError) as caught:
+            portable_vault.guard_checkout("brain_secrets.py", ["status"], environ=environ,
+                                          here=self.checkout_scripts() / "brain_secrets.py")
+        line = str(caught.exception)
+        self.assertIn("Run: brain-vault brain_secrets.py status", line)
+        self.assertNotIn("start.py' cli", line)
 
     # -- BB2 --------------------------------------------------------------------------------------------------------
     def test_bb2_the_journal_written_by_windows_powershell_5_1_is_followed(self):
