@@ -71,8 +71,7 @@ def find_brain_root(start: Path | None = None) -> Path:
 FROM_CHECKOUT = "BRAIN_VAULT_FROM_CHECKOUT"
 CHECKOUT_WARNING = ("warning: {script} runs from the checkout ({variable}=1), not from the installed copy; "
                     "for development only")
-CHECKOUT_REFUSAL = ("{script} opens keys only from the installed copy (design credential-admin-stage-4.md, "
-                    "decision 9). Run: {command}  (for development, set {variable}=1)")
+CHECKOUT_REFUSAL = "{script} opens keys only from the installed copy. Run: {command}  (for development, set {variable}=1)"
 
 
 def installed_layout(environ: Any = None) -> Any:
@@ -114,6 +113,17 @@ def installed_command(root: Path, words: list[str]) -> str:
                      "'" + str(root / "start.py").replace("'", "''") + "'", "cli", *quoted])
 
 
+def launcher_command(root: Path, words: list[str]) -> str:
+    """The brain-vault line that runs words through the installed copy; while <root>\\brain-vault.cmd does not exist
+    yet, the long start.py line too (plan credential-one-command-join-stage1-plan.md 1)."""
+    from install import launcher
+
+    line = launcher.command(root, words)
+    if not (Path(root) / launcher.NAME).is_file():
+        line += f"  (until brain-vault exists: {installed_command(Path(root), words)})"
+    return line
+
+
 def guard_checkout(script: str, argv: list[str], environ: Any = None, here: Path | None = None,
                    warn: Any = None) -> None:
     """Decision 9: once this computer has an installed copy, a command that opens a key runs only from it.
@@ -129,7 +139,7 @@ def guard_checkout(script: str, argv: list[str], environ: Any = None, here: Path
         return
     from install import layout  # round 9, BB1: a launched root without current.json has no start.py to name
     raise CredentialError(layout.relaunch_refusal(paths.root) or CHECKOUT_REFUSAL.format(
-        script=script, variable=FROM_CHECKOUT, command=installed_command(paths.root, [script, *argv])))
+        script=script, variable=FROM_CHECKOUT, command=launcher_command(paths.root, [script, *argv])))
 
 
 SECRET_STORE_CONFIG = Path("memory") / "skills" / "manage-credentials" / "config" / "secret-store.json"

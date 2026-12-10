@@ -74,7 +74,7 @@ BOOT_MODULES = ("admin_page/__init__.py", "admin_page/proof.py", "install/__init
                 "install/manifest.py", "install/recovery.py", "install/rollback.py", "install/switch.py")
 BOOT_PACKAGES = ("admin_page", "install")
 ENTRY_MODULES = {"agent": "vault_agent", "page": "admin_page.launch", "tray": "vault_tray"}
-CLI_COMMANDS = ("brain_secrets", "setup_store", "vault_credentials", "vaultctl")
+CLI_COMMANDS = ("brain_secrets", "brain_vault", "setup_store", "vault_credentials", "vaultctl")
 COMMANDS = ("agent", "cli", "install", "page", "rollback", "status", "tray")
 AUTOSTART_RETRIED = ("agent", "install")  # the retry runs PowerShell: never in cli or page; the tray retries itself
 BOOT_FALLBACK = ("status",)  # boots from previous when current fails; rollback boots previous first (boot_version)

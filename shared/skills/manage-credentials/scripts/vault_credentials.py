@@ -10,6 +10,7 @@ import subprocess
 import sys
 import warnings
 
+import console_check
 import portable_vault
 import secret_window
 from portable_vault import CredentialError, PortableVault
@@ -19,22 +20,8 @@ ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _keyboard() -> bool:
-    """Whether a person can type at this process: standard input is a console, not a pipe, a file or the null device."""
-    stdin = sys.stdin
-    if stdin is None or not stdin.isatty():
-        return False
-    if os.name != "nt":
-        return True
-    # On Windows the null device also answers isatty() with yes; only a console has a console mode.
-    import ctypes
-    import msvcrt
-
-    try:
-        handle = msvcrt.get_osfhandle(stdin.fileno())
-    except (AttributeError, OSError, ValueError):
-        return False
-    mode = ctypes.c_ulong()
-    return bool(ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(mode)))
+    """Whether a person can type at this process (console_check.console_stdin)."""
+    return console_check.console_stdin()
 
 
 def _passphrase(

@@ -1,0 +1,22 @@
+#!/bin/sh
+# brain-vault on macOS (plan credential-one-command-join-stage1-plan.md 1): runs brain_vault.py beside this script
+# with the Python the Vault Agent's login item names, else python3 from PATH. Link it into a folder on PATH:
+#   ln -s "<brain>/shared/skills/manage-credentials/scripts/brain-vault" /usr/local/bin/brain-vault
+self=$0
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname -- "$self")/$link ;;
+  esac
+done
+scripts=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P) || exit 2
+plist="$HOME/Library/LaunchAgents/com.portableaibrain.vaultagent.plist"
+python=
+if [ -f "$plist" ]; then
+  python=$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$plist" 2>/dev/null) || python=
+fi
+if [ -n "$python" ] && [ -x "$python" ]; then
+  exec "$python" -I -B "$scripts/brain_vault.py" "$@"
+fi
+exec /usr/bin/env python3 -I -B "$scripts/brain_vault.py" "$@"

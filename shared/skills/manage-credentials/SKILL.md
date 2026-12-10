@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.1.1
+  version: 2.2.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-08T06:11:42+10:00
+  updated: 2026-12-10T15:40:00+10:00
 ---
 
 # Credential Management
@@ -968,6 +968,15 @@ naming the path or setting and its repair (for example, removing another user's 
 folder, or a setting the clone should not have). Make each repair, or ask an administrator to, then run
 the command again. When it refuses, no key has been loaded and no credential touched. Your Git name and e-mail must be
 set in your global Git settings.
+
+## The brain-vault command (2.2.0)
+
+One short command for this skill, `brain-vault`, in any terminal:
+
+- `brain-vault version` prints the skill's version; `brain-vault <script>.py <args>` runs one of `start.py`'s cli commands (for example `brain-vault vault_credentials.py get ENTRY`).
+- `brain-vault check`, `brain-vault join` and `brain-vault add-computer` are the one-command join (design `credential-one-command-join.md`); a verb this version does not have yet says "<verb> is not built in this version." and exits 2.
+- **Windows.** Every switch writes `brain-vault.cmd` in the installed root (`scripts/install/launcher.py`). It names the current copy's Python and `start.py` by absolute path, never a bare `python`, and exits 2 with one sentence when either is missing. Started from a checkout, `scripts/brain_vault.py` forwards the command to the installed copy as an argument list and returns its exit code; a layout that cannot be given exits 2 and nothing runs from the checkout. The checkout refusal of a key-opening script names the `brain-vault` line, and the long `start.py` line too while `brain-vault.cmd` does not exist yet.
+- **macOS.** `scripts/brain-vault` is a POSIX script: it runs `brain_vault.py` beside it with the Python the Vault Agent's login item names, else `python3`. Link it into a folder on PATH. Not yet run on a Mac.
 
 ## The installed copy (1.1.0, Windows)
 

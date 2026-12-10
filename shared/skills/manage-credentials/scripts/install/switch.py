@@ -462,6 +462,18 @@ def _switch(root: Path, to: str, kind: str, check: Callable[[], list[str]] | Non
         _finish(root)
     except OSError:
         pass  # the switch is made (current.json is written): the next start's recover completes the clean-up
+    _write_launcher(root)
+
+
+def _write_launcher(root: Path) -> None:
+    """brain-vault.cmd for the copy now current (plan credential-one-command-join-stage1-plan.md 1). The switch is
+    made already: a launcher that cannot be written leaves it stale, and brain-vault check --fix writes it."""
+    from install import launcher
+
+    try:
+        launcher.write(root)
+    except (SwitchError, OSError, UnicodeError):
+        pass
 
 
 def _autostart_or_mark(root: Path, to: str, kind: str) -> None:
