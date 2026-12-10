@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-11T00:24:19+10:00
-updated: 2026-12-11T01:19:26+10:00
+updated: 2026-12-11T01:21:43+10:00
 owner: brain-owner
 ---
 
@@ -24,8 +24,12 @@ The mechanics' full suite runs in shards, with the same command on GitHub's runn
 - **The files.** Every `test_*.py` directly inside a folder named `tests` under `shared/skills/`,
   by its repository-root path. A file of a `contained` folder (today
   `shared/skills/manage-credentials/tests`) runs inside one `run_all.py` container per `run`
-  process as `python -m unittest -v <stem>`; every other file runs as
-  `python -m unittest discover -s <folder> -p <file> -v` from the brain root.
+  process as `python -m unittest -v <stem>`, started by `test_shards.py` itself with `run_all.py`'s
+  container and environment helpers (`run_all.py` stays unchanged: it is part of the credential
+  skill's version fingerprint); every other file runs as
+  `python -m unittest discover -s <folder> -p <file> -v` from the brain root. The verbose output
+  names each skipped and failed test, also when a test wrote to stderr so that `FAIL` or `ERROR`
+  stands alone on a later line.
 - **The config** `config/test-shards.json`: `runner_shards` 16, `runner_jobs` 2, `runner_python`
   3.13, `contained`, `serial` (files that fail under load and pass alone:
   `test_secret_store_cli.py`, `test_secret_store_restore_cli.py`), `runner_excluded` (file to the

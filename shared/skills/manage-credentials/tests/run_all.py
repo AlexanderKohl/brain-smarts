@@ -202,14 +202,10 @@ def remove_container(container: Path) -> bool:
 
 
 # -- running the files -------------------------------------------------------------------------------
-def run_file(folder: Path, name: str, timeout: float, env: dict[str, str] | None = None,
-             verbose: bool = False) -> Result:
-    """One file as `python -m unittest <stem>`; verbose adds -v after unittest (test_shards.py), so
-    the output names each skipped and failed test."""
+def run_file(folder: Path, name: str, timeout: float, env: dict[str, str] | None = None) -> Result:
     started = time.monotonic()
-    command = [sys.executable, "-m", "unittest", *(["-v"] if verbose else []), Path(name).stem]
     try:
-        done = subprocess.run(command, cwd=folder, timeout=timeout,
+        done = subprocess.run([sys.executable, "-m", "unittest", Path(name).stem], cwd=folder, timeout=timeout,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                               errors="replace", env=env)
         output, code = done.stdout or "", done.returncode

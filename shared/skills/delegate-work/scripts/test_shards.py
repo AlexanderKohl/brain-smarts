@@ -47,7 +47,10 @@ RAN = re.compile(r"^Ran (\d+) tests? in", re.M)
 SKIPPED = re.compile(r"skipped=(\d+)")
 # A verbose line; a test with a docstring prints the docstring's first line before the outcome.
 SKIP_LINE = re.compile(r"^(\S+) \((\S+)\)(?:\n[^\n]*?)? \.\.\. skipped '(.*)'$", re.M)
-FAIL_LINE = re.compile(r"^(\S+) \((\S+)\)(?:\n[^\n]*?)? \.\.\. (FAIL|ERROR)$", re.M)
+# A test that wrote to stderr puts FAIL or ERROR alone on a later line; the text between never crosses
+# another test's line or a separator.
+FAIL_LINE = re.compile(r"^(\S+) \((\S+)\)(?:\n[^\n]*?)? \.\.\. (?:[^\n]+\n(?:(?!\S+ \(\S+\)(?:$| \.\.\. )|={10}|-{10})"
+                       r"[^\n]*\n)*?)?(FAIL|ERROR)$", re.M)
 KILLED = "shard killed at its deadline"
 HISTORY_WINDOW, HISTORY_RERUNS, SHRINK = 20, 3, 0.02
 
@@ -195,6 +198,21 @@ def run_plain(root: Path, name: str, timeout: float, env: dict[str, str]) -> tup
         return None, output, time.monotonic() - started
 
 
+def run_contained(folder: Path, name: str, timeout: float, env: dict[str, str]) -> tuple[int | None, str, float]:
+    """A contained file as run_all.py's run_file starts it (`python -m unittest <stem>` in its folder of
+    the container's brain copy), with -v after unittest so the output names each skipped and failed test.
+    run_all.py stays unchanged: its fingerprint is part of the credential skill's version."""
+    started = time.monotonic()
+    try:
+        done = subprocess.run([sys.executable, "-m", "unittest", "-v", Path(name).stem], cwd=folder,
+                              timeout=timeout, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding="utf-8", errors="replace")
+        return done.returncode, done.stdout or "", time.monotonic() - started
+    except subprocess.TimeoutExpired as exc:
+        output = exc.stdout if isinstance(exc.stdout, str) else ""
+        return None, output, time.monotonic() - started
+
+
 class Runner:
     """One `run` process: the files, their container (built once, when a contained file runs) and results."""
 
@@ -239,14 +257,7 @@ class Runner:
         if folder:
             env = self.run_all.barrier_environment(self.container, self.pipes[name], os.environ)
             env.update(PYTHONIOENCODING="utf-8", BRAIN_TEST_SHARD=self.env["BRAIN_TEST_SHARD"])
-            result = self.run_all.run_file(self.brain_copy / folder, Path(name).name, self.timeout, env,
-                                           verbose=True)
-            output, seconds = result.output, result.seconds
-            code = 0  # "ran no test" is found again from the output below
-            if result.why.startswith("no result within"):
-                code = None
-            elif result.why.startswith("exit "):
-                code = int(result.why.split()[1])
+            code, output, seconds = run_contained(self.brain_copy / folder, name, self.timeout, env)
         else:
             code, output, seconds = run_plain(self.root, name, self.timeout, self.env)
         parsed = parse_output(output)

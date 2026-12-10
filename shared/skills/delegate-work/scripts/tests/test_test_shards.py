@@ -15,6 +15,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 SCRIPT = SCRIPTS / "test_shards.py"
@@ -23,6 +24,7 @@ CREDENTIAL_TESTS = BRAIN / "shared" / "skills" / "manage-credentials" / "tests"
 sys.path.insert(0, str(SCRIPTS))
 
 import full_run  # noqa: E402
+import test_shards  # noqa: E402
 
 PASS = "import unittest\n\nclass Case(unittest.TestCase):\n" + "".join(
     f"    def test_{i}(self):\n        self.assertTrue(True)\n\n" for i in range(3))
@@ -482,6 +484,96 @@ class WeighTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in after.items() if k != "weights"},
                          {k: v for k, v in before.items() if k != "weights"})
         self.assertEqual(list(after), list(before))
+
+
+# The shape of the first runner run (test_r1_a_recovery.py, test_r1_a_start.py, test_r3_t_recovery.py):
+# a test wrote to stderr on its verbose line, so FAIL or ERROR stands alone on the next line.
+STDERR_SHAPE = textwrap.dedent("""\
+    test_first (m.Case.test_first) ... ok
+    test_planted (m.Case.test_planted) ... Stage 4 installs the credential skill on Windows only. Repair: by hand
+    FAIL
+    test_noisy_but_fine (m.Case.test_noisy_but_fine) ... a warning
+    ok
+    test_two_lines (m.Case.test_two_lines) ... first stderr line
+    second stderr line
+    ERROR
+    test_same_line (m.Case.test_same_line) ... FAIL
+    test_documented (m.Case.test_documented)
+    A docstring. ... text on stderr
+    FAIL
+    test_last_ok (m.Case.test_last_ok) ... ok
+
+    ======================================================================
+    FAIL: test_planted (m.Case.test_planted)
+    ----------------------------------------------------------------------
+    FAIL
+    ----------------------------------------------------------------------
+    Ran 7 tests in 0.010s
+
+    FAILED (failures=3, errors=1)
+""")
+STDERR_FAIL = textwrap.dedent("""
+    import sys, unittest
+
+    class Case(unittest.TestCase):
+        def test_ok(self):
+            pass
+
+        def test_noisy_failure(self):
+            sys.stderr.write("text on stderr\\n")
+            sys.stderr.flush()
+            self.fail("after stderr")
+""")
+
+
+class ParseOutputTests(unittest.TestCase):
+    def test_fail_or_error_on_the_line_after_stderr_text_is_named(self) -> None:
+        parsed = test_shards.parse_output(STDERR_SHAPE)
+        self.assertEqual(parsed["failed_tests"], ["test_documented (m.Case.test_documented)",
+                                                  "test_planted (m.Case.test_planted)",
+                                                  "test_same_line (m.Case.test_same_line)",
+                                                  "test_two_lines (m.Case.test_two_lines)"])
+        self.assertEqual(parsed["tests"], 7)
+
+    def test_a_real_verbose_run_with_stderr_before_the_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "test_noisy.py").write_text(STDERR_FAIL, "utf-8")
+            done = subprocess.run([sys.executable, "-m", "unittest", "-v", "test_noisy"], cwd=tmp,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+        self.assertIn("text on stderr\nFAIL\n", done.stdout)
+        self.assertEqual(test_shards.parse_output(done.stdout)["failed_tests"],
+                         ["test_noisy_failure (test_noisy.Case.test_noisy_failure)"])
+
+
+class ContainedCommandTests(unittest.TestCase):
+    """The verbose run of a contained file is test_shards.py's own: -v after unittest, in the folder."""
+
+    def test_the_command_cwd_and_environment(self) -> None:
+        seen: list[tuple[list[str], dict]] = []
+
+        class Done:
+            stdout, returncode = "Ran 1 test in 0.001s\n\nOK\n", 0
+
+        def fake_run(command, **options):
+            seen.append((command, options))
+            return Done()
+
+        env = {"BRAIN_TEST_CONTAINER": "c"}
+        with mock.patch.object(test_shards.subprocess, "run", fake_run):
+            code, output, _seconds = test_shards.run_contained(Path("folder"), "test_x.py", 5.0, env)
+        self.assertEqual((code, output), (0, Done.stdout))
+        command, options = seen[0]
+        self.assertEqual(command, [sys.executable, "-m", "unittest", "-v", "test_x"])
+        self.assertEqual((options["cwd"], options["env"], options["timeout"]), (Path("folder"), env, 5.0))
+        self.assertEqual(options["stderr"], subprocess.STDOUT)
+
+    def test_no_result_within_the_timeout_is_code_none(self) -> None:
+        def fake_run(command, **options):
+            raise subprocess.TimeoutExpired(command, 5.0, output="partial")
+
+        with mock.patch.object(test_shards.subprocess, "run", fake_run):
+            code, output, _seconds = test_shards.run_contained(Path("folder"), "test_x.py", 5.0, {})
+        self.assertEqual((code, output), (None, "partial"))
 
 
 if __name__ == "__main__":
