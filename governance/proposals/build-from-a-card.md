@@ -4,14 +4,14 @@ title: A build starts from a card, and a worker asks the conductor
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: implemented
 owner: brain-owner
 created: 2026-12-10T15:05:56+10:00
-updated: 2026-12-10T15:05:56+10:00
+updated: 2026-12-10T17:56:43+10:00
 rule_id: SMART-RULE-0024
-accepted_by: null
-accepted_at: null
-implemented_at: null
+accepted_by: brain-owner
+accepted_at: 2026-12-10T17:56:43+10:00
+implemented_at: 2026-12-10T17:56:43+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
@@ -154,7 +154,7 @@ removed by reverting the delegation skill's commit; packets created meanwhile st
 
 ## Acceptance
 
-Not yet requested.
+Accepted by the owner on 10 December 2026, answering "accept your proposal" to the one question "Do you accept `PROPOSAL-build-from-a-card` as shown above?", which followed the full before-and-after wording.
 
 ## Implementation record
 
@@ -162,3 +162,5 @@ The delegation skill's side (card template, checks, `question` status, Definitio
 agents) was built on 10 December 2026 on the owner's instruction to implement it, as an ordinary
 change to the skill. Until this proposal is accepted the rule's old wording stands beside it: the
 script asks for a card where the rule asks only for a plan, and the card is that plan.
+
+Applied to `/RULES.md` on 2026-12-10; the rule packs rebuilt with `core.py build`; the repository preflight passed.
