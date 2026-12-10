@@ -710,8 +710,9 @@ above; they are listed so that the next reader of this file finds them. Modules:
   `PATH_INFO`; the connectors' Python is only the installed copy's `python.exe` from `switch.python_of` (the file
   the launcher runs), run with `-I -c` as an argument list for its version and reported by that path; no path a
   program prints is adopted. Without an installed copy (macOS) or that file, the item is no and `--fix` runs no
-  pip. A Python on the PATH (`shutil.which`: `python`, `py -3.13` on Windows, `python3`) is an information line
-  only (`Item(info=True)`), labelled as not checked by the vault, with the pip command the person can run;
+  pip. No Python on the PATH is looked up or started (no `shutil.which`): a fixed information line
+  (`Item(info=True)`) names no path and says connectors started with another Python need the packages there, with
+  the pip command the person can run themselves;
   `_install` writes the restricted lock into a temporary folder and runs pip there (`--require-hashes --no-deps
   --only-binary=:all:`) with the installed interpreter only; prints item lines (`main`), never a value.
 - **`brain_vault_join.py`:** `main(words, setup=None, platform=sys.platform)`, `parse`, `USAGE`, `FLAGS`; refuses a

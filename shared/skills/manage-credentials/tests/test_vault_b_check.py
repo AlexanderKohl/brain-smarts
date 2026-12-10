@@ -26,7 +26,7 @@ import setup_store  # noqa: E402
 from install import deps, manifest  # noqa: E402
 from secret_store import SecretStoreError  # noqa: E402
 
-PATH_PYTHON = r"C:\Elsewhere\Python312\python.exe"  # a Python on the PATH: reported, never used
+PATH_PYTHON = r"C:\Elsewhere\Python312\python.exe"  # a Python on the PATH: never looked up, started or named
 VERSION_NAME = "2.2.0-0123456789ab"
 SECRETS = ("ed25519-PRIVATE-fixture-key-material", "FINGERPRINT-aa11bb22cc33dd44", "ghp_fixtureTokenValue0123456789")
 LOCKED = sorted(deps.locked_names(deps.LOCK))
@@ -68,7 +68,7 @@ class World:
                 json.dumps({"format": manifest.FORMAT, "files": {}, "python": {"name": "py313"}}), "utf-8")
             self.python.parent.mkdir(parents=True)
             self.python.write_bytes(b"")
-        self.path_python = path_python
+        self.path_python, self.which_calls = path_python, []
         self.user_path, self.stale = f"C:\\Tools;{self.installed}", None
         self.launcher_writes = []
 
@@ -93,9 +93,9 @@ class World:
 
     def run(self, args):
         self.runs.append(list(args))
+        if args[0] == PATH_PYTHON:  # a program found on the PATH is never started (round 2, finding 2)
+            raise AssertionError(f"a Python from the PATH was started: {args}")
         if check.PROBE in args:
-            if args[0] == PATH_PYTHON:  # it even claims to be the installed one: never adopted
-                return 0, "3.12.4\n", ""
             return (0, "3.13.1\n", "") if self.python_ok else (9, "", "not found")
         if check.MISSING in args:
             return 0, json.dumps([name for name in args[args.index(check.MISSING) + 1:] if name in self.missing]), ""
@@ -111,9 +111,7 @@ class World:
 
     def patches(self):
         return [mock.patch.object(check, "_setup", self.setup), mock.patch.object(check, "_run", self.run),
-                mock.patch.object(check.shutil, "which",
-                                  lambda name: PATH_PYTHON if name in ("python", "python3") and self.path_python
-                                  else None),
+                mock.patch("shutil.which", self.which),  # a Python on the PATH exists; check must not look for it
                 mock.patch.object(check, "_relay_public", lambda person, computer: "relay-public-text"),
                 mock.patch.object(check, "_admitted", lambda *a: self.admitted),
                 mock.patch.object(check, "_clone", self.do_clone),
@@ -122,6 +120,10 @@ class World:
                 mock.patch.object(check, "_set_user_path", self.set_path),
                 mock.patch("install.launcher.stale", lambda root: self.stale),
                 mock.patch("install.launcher.write", self.write_launcher)]
+
+    def which(self, name, *args, **kwargs):
+        self.which_calls.append(name)
+        return PATH_PYTHON if name in ("python", "python3", "py") else None
 
     def set_path(self, value, kind):
         self.user_path = value
@@ -156,8 +158,9 @@ class CheckItems(unittest.TestCase):
         for name in ("Locked packages there", "Personal store", "Team store", "relay.json names this key",
                      "Relay clone in the layout", "Launcher current", "Root on PATH"):
             self.assertIn(f"{name}: yes", text)
-        self.assertIn(f"{check.PATH_INFO}: {PATH_PYTHON}, 3.12.4. To give it the locked packages yourself, run: "
-                      f"{PATH_PYTHON} -m pip install --require-hashes", text)
+        self.assertIn(f"{check.PATH_INFO}: Connectors started with another Python need the locked packages there. "
+                      "To give that Python the packages yourself, run: PYTHON -m pip install --require-hashes", text)
+        self.assertNotIn(PATH_PYTHON, text)
 
     def test_python_runs_as_an_argument_list_with_isolation(self):
         world = World(self)
@@ -173,17 +176,16 @@ class CheckItems(unittest.TestCase):
         self.assertIn(f"Connectors' Python: no. {check.NO_INTERPRETER.format(python=world.python)}", text)
         self.assertIn("Locked packages there: no", text)
 
-    def test_a_python_on_the_path_is_information_only(self):
-        world = World(self, path_python=False)
-        (world.clone / ".git").mkdir(parents=True)
-        code, text = world.main(self)
-        self.assertEqual(code, 0, text)
-        self.assertNotIn(check.PATH_INFO, text)
+    def test_a_python_on_the_path_is_never_looked_up_or_started(self):
         world = World(self)
         world.python_ok = False
         code, text = world.main(self)
-        self.assertEqual(code, 1)  # the PATH one answering does not make the item yes
-        self.assertIn(f"{check.PATH_INFO}: {PATH_PYTHON}, 3.12.4.", text)
+        self.assertEqual(code, 1)  # a PATH Python does not make the item yes
+        self.assertEqual(world.which_calls, [])  # no lookup on the PATH
+        self.assertEqual([run for run in world.runs if run[0] != str(world.python)], [])  # only the installed one
+        self.assertIn(f"{check.PATH_INFO}: Connectors started with another Python need the locked packages there.",
+                      text)
+        self.assertNotIn(PATH_PYTHON, text)
 
     def test_store_not_enrolled_is_no_with_the_sentence(self):
         world = World(self)
@@ -262,7 +264,7 @@ class CheckFix(unittest.TestCase):
         self.assertIn("Locked packages there: no", text)
         self.assertNotIn("Launcher current", text)  # no installed copy: no launcher item
         self.assertFalse([run for run in world.runs if "pip" in run])
-        self.assertIn(f"{check.PATH_INFO}: {PATH_PYTHON}", text)
+        self.assertIn(f"{check.PATH_INFO}: Connectors started", text)
 
     def test_a_missing_interpreter_file_is_no_and_fix_runs_no_pip(self):
         world = World(self, missing=[LOCKED[0]])

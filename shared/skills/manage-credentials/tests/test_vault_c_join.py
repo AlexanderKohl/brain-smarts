@@ -90,6 +90,48 @@ class JoinOwnTest(SetupCase):
         self.setup.team.open = lambda fingerprint=None: self.setup.team
         self.assertEqual(self.setup.join_own("https://github.com/example-owner/real-team.git", TEAM), ["ops"])
 
+    def refuse_after_cloning(self, clone):
+        def refuse(fingerprint=None):
+            clone.mkdir(parents=True, exist_ok=True)  # team.open clones before the fingerprint is checked
+            (clone / ".git").mkdir(exist_ok=True)
+            raise brain_vault_join.setup_store.SetupError("the team store's trust root is not the one given")
+        return refuse
+
+    def test_a_clone_made_by_the_refused_run_is_deleted_so_the_real_address_proceeds(self):
+        clone = Path(self.setup.team.clone)
+        self.setup.team.open = self.refuse_after_cloning(clone)
+        with self.assertRaises(brain_vault_join.setup_store.SetupError):
+            self.setup.join_own("https://github.com/example-owner/wrong-team.git", TEAM)
+        self.assertNotIn("team_repo_url", self.setup.config())
+        self.assertFalse(clone.exists())
+        self.setup.team.open = lambda fingerprint=None: self.setup.team
+        self.assertEqual(self.setup.join_own(URL, TEAM), ["ops"])
+
+    def test_a_clone_that_existed_before_the_run_is_never_deleted(self):
+        clone = Path(self.setup.team.clone)
+        (clone / ".git").mkdir(parents=True)
+        self.setup.team.open = self.refuse_after_cloning(clone)
+        with self.assertRaises(brain_vault_join.setup_store.SetupError):
+            self.setup.join_own(URL, TEAM)
+        self.assertTrue((clone / ".git").is_dir())
+
+    def test_the_address_is_removed_only_while_it_still_holds_this_runs_url(self):
+        def refuse(fingerprint=None):
+            self.setup.set_config(team_repo_url="https://github.com/example-owner/other-team.git")
+            raise brain_vault_join.setup_store.SetupError("stopped")
+        self.setup.team.open = refuse
+        with self.assertRaises(brain_vault_join.setup_store.SetupError):
+            self.setup.join_own(URL, TEAM)
+        self.assertEqual(self.setup.config().get("team_repo_url"), "https://github.com/example-owner/other-team.git")
+
+    def test_a_clone_that_cannot_be_deleted_names_its_folder(self):
+        clone = Path(self.setup.team.clone)
+        self.setup.team.open = self.refuse_after_cloning(clone)
+        with mock.patch("secret_store.recovery_package._remove_tree", side_effect=OSError("in use")):
+            with self.assertRaises(brain_vault_join.setup_store.SetupError):
+                self.setup.join_own(URL, TEAM)
+        self.assertTrue(any(str(clone) in line and "remove the folder" in line for line in self.setup.lines))
+
     def test_a_rerun_after_the_team_enrolment_opens_no_second_window(self):
         self.setup.team.policy.computers.add(("alex-example", "lap"))
         with mock.patch.object(invite, "groups_of", return_value=["ops"]):

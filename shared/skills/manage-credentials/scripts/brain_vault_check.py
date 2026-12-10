@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -74,22 +73,6 @@ def _run(args: list[str]) -> tuple[int, str, str]:
     done = child_process.run(args, capture_output=True)
     return (done.returncode, done.stdout.decode("utf-8", "replace") if isinstance(done.stdout, bytes) else done.stdout or "",
             done.stderr.decode("utf-8", "replace") if isinstance(done.stderr, bytes) else done.stderr or "")
-
-
-def _candidates(platform: str = sys.platform) -> list[list[str]]:
-    """A Python on the PATH, in order: python, py -3.13 (Windows), python3 (elsewhere). For the information line
-    only (finding 2): nothing found here is installed into or trusted."""
-    found: list[list[str]] = []
-    if platform == "win32":
-        for name, extra in (("python", []), ("py", ["-3.13"])):
-            path = shutil.which(name)
-            if path:
-                found.append([path, *extra])
-    else:
-        path = shutil.which("python3")
-        if path:
-            found.append([path])
-    return found
 
 
 def _setup(root: Path, environ: Mapping[str, str]):
@@ -179,16 +162,12 @@ def _python_item(installed: Path | None) -> tuple[Item, list[str] | None]:
     return Item(name, True, f"{python}, {version}"), [str(python)]
 
 
-def _path_info() -> Item | None:
-    """The first Python on the PATH that answers, reported by the path the PATH gives and its version, with the
-    command to give it the locked packages; information only, never used by the vault."""
-    for command in _candidates():
-        version = _version(command)
-        if version is not None:
-            run = " ".join(f'"{part}"' if " " in part else part for part in command)
-            return Item(PATH_INFO, True, f"{run}, {version}. To give it the locked packages yourself, run: {run} -m "
-                        f"pip install --require-hashes --no-deps -r \"{_lock()}\"", info=True)
-    return None
+def _path_info() -> Item:
+    """A fixed sentence, no path and no program started (review round 2, finding 2): connectors started with
+    another Python need the locked packages there; the pip command is for the person to run themselves."""
+    return Item(PATH_INFO, True, "Connectors started with another Python need the locked packages there. To give "
+                f"that Python the packages yourself, run: PYTHON -m pip install --require-hashes --no-deps -r "
+                f"{_lock().name} (PYTHON is that Python, {_lock().name} the lock file of the installed copy)", info=True)
 
 
 def _lock_blocks(lock: Path) -> dict[str, str]:
@@ -334,9 +313,7 @@ def items(root: str | os.PathLike, environ: Mapping[str, str]) -> list[Item]:
     setup = _setup(Path(root), environ)
     python_item, python = _python_item(Path(setup.installed) if setup.installed is not None else None)
     found = [python_item, _packages_item(python, environ)]
-    info = _path_info()
-    if info is not None:
-        found.append(info)
+    found.append(_path_info())
     try:
         url = setup.config().get("team_repo_url")
         personal, team = setup.stores(force_on=True)

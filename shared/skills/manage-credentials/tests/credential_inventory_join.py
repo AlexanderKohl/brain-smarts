@@ -7,7 +7,6 @@ of tables. Data only: no import, no value."""
 JOIN_EXTERNAL_MODULES = frozenset({"winreg"})  # brain_vault_check.py: the user's Path in HKCU\Environment
 JOIN_EXTERNAL_SYMBOLS = {
     ("subprocess", "brain_vault.py"): ("run",),  # the installed start.py run in this console: an argument list
-    ("shutil", "brain_vault_check.py"): ("which",),  # a Python on the PATH: an information line only, never used
     ("tempfile", "brain_vault_check.py"): ("TemporaryDirectory",),  # the lock restricted to the missing names
 }
 JOIN_NO_CREDENTIAL_EXTERNAL = {

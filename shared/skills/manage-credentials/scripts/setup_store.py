@@ -512,6 +512,17 @@ class Setup:
                                   say=lambda text: self.say("    " + text))
         return groups
 
+    def _remove_new_team_clone(self, clone: Path) -> None:
+        """Delete the team clone this run created when the join stopped before a pin was saved; if it cannot be
+        deleted, say in one sentence which folder to remove (no secret in it)."""
+        if not clone.exists():
+            return
+        try:
+            from secret_store.recovery_package import _remove_tree
+            _remove_tree(clone)
+        except Exception:  # noqa: BLE001 (whatever stops the delete, the person is told the folder)
+            self.say(f"The team clone this run made could not be deleted; remove the folder {clone} before running again.")
+
     def join_own(self, url: str, fingerprint: str | None, words: bool = False, by_key: bool = False) -> list[str]:
         """Your own second computer joins the team store (plan 1, step 4, and 8): the trust root pinned by
         fingerprint, the relay enrolment left before the wait (finding 5: it authorises nothing until an
@@ -526,8 +537,10 @@ class Setup:
             raise SetupError(f"this brain is already joined to {known}; one team store per brain")
         if not known:
             self.set_config(team_repo_url=url)  # the team store reads its address from the configuration
+        team = clone_existed = None
         try:
             _personal, team = self.stores()
+            clone_existed = Path(team.clone).exists()
             if not team.pin_path.exists() and not fingerprint:
                 fingerprint = self.ask("Paste the team fingerprint from the add-computer line: ").strip()
                 if not fingerprint:
@@ -535,7 +548,10 @@ class Setup:
             opened = team.open(fingerprint)
         except BaseException:
             if not known:
-                self.set_config(remove=("team_repo_url",))
+                if self.config().get("team_repo_url") == url:  # only the address this run wrote
+                    self.set_config(remove=("team_repo_url",))
+                if team is not None and clone_existed is False and not team.pin_path.exists():
+                    self._remove_new_team_clone(Path(team.clone))  # made by this run, nothing pinned: a rerun starts clean
             raise
         from secret_store import invite
         from team_relay import join as relay_join
