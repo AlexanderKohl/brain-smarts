@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-10T21:56:10+10:00
-updated: 2026-12-10T21:56:10+10:00
+updated: 2026-12-10T22:39:33+10:00
 owner: brain-owner
 ---
 
@@ -74,7 +74,7 @@ the card fails as any other.
 | K20 | `waits` names no slice, or the slice itself | `slice S<n> waits for S<m>, which is not a slice` |
 | K21 | the waits form a cycle | `slices wait in a cycle: S<a> -> S<b> -> ... -> S<a>` |
 | K22 | any two slices have packet write paths that are equal or nested | `slices S<a> and S<b> share or nest a write path: <path a> and <path b>` |
-| K23 | a slice uses an id the Contract does not name and no slice it waits for (directly or through other waits) provides | `slice S<n> uses C<k>, which the Contract does not name and no slice it waits for provides (wait for S<m>, or fix C<k> in the Contract)`, or `(no slice provides it)` |
+| K23 | a slice uses an id the Contract does not name and no slice it waits for (directly or through other waits) provides | `slice S<n> uses C<k>, which the Contract does not name and no slice it waits for provides (wait for S<m>, or fix C<k> in the Contract)`, `(no slice it waits for provides it)` when only the slice itself provides it, or `(no slice provides it)` |
 | K24 | a Surface `- changes <path>` lies within no slice's write paths, and no slice path lies within it | `Surface changes <path>, which no slice writes` |
 | K25 | `rung` is not one of the three | `slice S<n> has rung '<value>', not one of no-judgement, bounded-judgement, open-judgement` |
 | K26 | `tool_calls` is not a positive integer | `slice S<n> has tool_calls '<value>', not a positive integer` |

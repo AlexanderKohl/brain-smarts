@@ -265,13 +265,13 @@ def check_slices(fields: dict, body: str) -> list[str]:
     for s in slices:
         upstream = _upstream(graph, s["id"])
         for cid in s["uses"]:
-            if cid in s["provides"] or re.search(rf"\b{cid}\b", contract):
+            if re.search(rf"\b{cid}\b", contract):
                 continue
             if any(cid in o["provides"] for o in slices if o["id"] in upstream):
                 continue
             providers = sorted(o["id"] for o in slices if cid in o["provides"] and o["id"] != s["id"])
             hint = f"(wait for S{providers[0]}, or fix {cid} in the Contract)" if providers else \
-                "(no slice provides it)"
+                "(no slice it waits for provides it)" if cid in s["provides"] else "(no slice provides it)"
             findings.append(f"slice S{s['id']} uses {cid}, which the Contract does not name and no slice it "
                             f"waits for provides {hint}")
     for path in changed_surface_paths(body):

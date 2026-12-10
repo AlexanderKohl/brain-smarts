@@ -137,6 +137,18 @@ class SliceTests(unittest.TestCase):
         self.assertIn("slice S2 uses C7, which the Contract does not name and no slice it waits for provides "
                       "(no slice provides it)", slices.check_slices(FIELDS, whole))
 
+    def test_slice_providing_what_it_uses_is_still_k23(self):  # review r1 finding 1
+        text = body(fixture_slices(S2={"provides": "C77", "uses": "C77"}))
+        self.assertIn("slice S2 uses C77, which the Contract does not name and no slice it waits for provides "
+                      "(no slice it waits for provides it)", slices.check_slices(FIELDS, text))
+        # another slice provides it too: the existing hint names that slice
+        text = body(fixture_slices(S2={"provides": "C77", "uses": "C77"}, S3={"provides": "C77"}))
+        self.assertIn("slice S2 uses C77, which the Contract does not name and no slice it waits for provides "
+                      "(wait for S3, or fix C77 in the Contract)", slices.check_slices(FIELDS, text))
+        # named in the Contract: no finding, whoever provides it
+        named = body(fixture_slices(S2={"provides": "C77", "uses": "C77"}), contract="C2 and C77 are fixed here.")
+        self.assertEqual(slices.check_slices(FIELDS, named), [])
+
     def test_surface_changes_outside_slices_is_k24(self):  # T7, E6
         surface = ("Files:\n\n- changes /tools/orphan.py\n"
                    "- changes `/shared/skills/delegate-work/scripts/cards.py` (K24)\n"

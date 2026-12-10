@@ -376,6 +376,23 @@ class NextWaveTestCase(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("written: W02 S2 (wave 1)", out)
 
+    def test_stray_wxx_file_numbers_as_new_packet(self) -> None:  # review r1 finding 2
+        self.card()
+        self.open_run()
+        with self.machine(900, 32):
+            self.assertEqual(self.next_wave()[0], 0)
+        self.complete("W01")
+        run = self.root / "temp/delegation/runs/RUN-X"
+        (run / "Wxx.md").write_text("a stray file\n", encoding="utf-8")
+        with self.machine(900, 32):
+            code, out = self.next_wave()
+        self.assertEqual(code, 0, out)
+        self.assertTrue((run / "W03.md").is_file())
+        self.assertFalse((run / "W02.md").exists())
+        self.assertIn("written: W03 S2 (wave 1)", out)
+        self.assertEqual(self.meta(self.run_path("W03", "RUN-X"))["card_slice"], "S2")
+        self.assertIn("W03", self.lines(out, "You are a worker agent")[0])
+
     def test_closed_run_is_n06(self) -> None:  # C5 step 1
         self.card()
         self.open_run()

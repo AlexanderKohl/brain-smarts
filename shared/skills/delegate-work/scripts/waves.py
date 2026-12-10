@@ -182,6 +182,7 @@ def cmd_next_wave(args) -> int:
     state = slice_state(root, run, card_path)
     in_flight = sum(1 for _, result in packets.values() if result.get("status") == "pending")
     count = len(packets)
+    numbered = len(delegation.packet_files(run))  # new-packet numbers by this glob, not by `count`
     budget = int(run_meta.get("max_workers") or delegation.DEFAULT_MAX_WORKERS)
 
     def room(needed: int) -> tuple[int, str]:  # step 8: budget (N09), then the machine; reads `ready` below
@@ -204,7 +205,7 @@ def cmd_next_wave(args) -> int:
             return 0
         ready = [0]
         allowed, why = room(1)
-        short = f"W{count + 1:02d}"
+        short = f"W{numbered + 1:02d}"
         if allowed < 1:
             print(f"{written_word}: none")
             print(f"waiting: test-writer ({why})")
@@ -249,7 +250,7 @@ def cmd_next_wave(args) -> int:
     planned: dict[int, dict] = {}  # step 9
     for n, sid in enumerate(chosen, 1):
         s = by_id[sid]
-        planned[sid] = {"short": f"W{count + n:02d}", "status": "pending", "valid": False}
+        planned[sid] = {"short": f"W{numbered + n:02d}", "status": "pending", "valid": False}
         if args.dry_run:
             continue
         argv = _base_argv(args, fields, card_path, f"S{sid} {s['title']}", s["objective"], slices.write_paths(s),
