@@ -158,6 +158,37 @@ class ReviewFixesTestCase(unittest.TestCase):
         code, out = w.cli("new-card", "--title", "Cards", "--run", RUN)
         self.assertEqual((code, out.strip()), (0, ref))
 
+    # ------------------------------------------------------------ round 2: new-card front matter and reads
+
+    def test_new_card_title_with_backslashes_and_quotes_reads_back_as_typed(self) -> None:
+        w = self.w
+        w.new_run()
+        title = "a" + "\\" * 2 + "b say " + "\\" + '"hi' + "\\" + '" C:' + "\\" + "src"  # a\\b say \"hi\" C:\src
+        code, out = w.cli("new-card", "--title", title, "--run", RUN)
+        self.assertEqual(code, 0, out)
+        card = self.root / out.strip().lstrip("/")
+        fields, body = wiring.cards.split_front_matter(card.read_text(encoding="utf-8"))
+        self.assertEqual((fields["title"], fields["created"], fields["updated"]), (title, wiring.NOW, wiring.NOW))
+        self.assertIn(f"\n# {title}\n", body)
+        card.write_text(wiring.card_text(fields), encoding="utf-8")  # the design worker fills every section
+        code, out = w.cli("check-card", "--card", self.display(card))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(w.meta(card)["title"], title)
+
+    def test_new_card_with_an_unreadable_run_or_template_is_a_worded_error(self) -> None:
+        w = self.w
+        w.new_run()
+        template = self.root / "shared/skills/delegate-work/templates/card.template.md"
+        run_md = self.root / f"temp/delegation/runs/{RUN}/RUN.md"
+        for path in (run_md, template):
+            saved = path.read_bytes()
+            path.write_bytes(saved + b"\xff\xfe")
+            code, out = w.cli("new-card", "--title", "Cards", "--run", RUN)
+            self.assertEqual(code, 1)
+            self.assertTrue(out.startswith(f"error: cannot read {self.display(path)}: 'utf-8' codec"), out)
+            path.write_bytes(saved)
+        self.assertFalse((self.root / "temp/delegation/cards").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

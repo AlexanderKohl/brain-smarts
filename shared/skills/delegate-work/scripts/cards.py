@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 from delegation import (parse_front_matter, render_front_matter, sections, has_content, template_body, resolve,
-                        root_path, within, run_dir, load, now_stamp, discover_root, quote, RUNS_SUBDIR,
+                        root_path, within, run_dir, load, now_stamp, discover_root, RUNS_SUBDIR,
                         SKILL_PATH)
 
 CARDS_SUBDIR = Path("temp") / "delegation" / "cards"
@@ -550,10 +550,10 @@ def cmd_new_card(args) -> int:
     root = discover_root(args.root)
     stamp = now_stamp(args.now)
     run = run_dir(root, args.run)
-    _template_path(root, "card.template.md")
+    template = _template_path(root, "card.template.md")
     parent = args.parent
     if parent is None:
-        parent = load(run / "RUN.md")[0].get("parent")
+        parent = _load(run / "RUN.md")[0].get("parent")
     card_id = "CARD-" + stamp[:19].replace("-", "").replace(":", "").replace("T", "-") + "-" + _slug(args.title)
     path = root / CARDS_SUBDIR / f"{card_id}.md"
     try:
@@ -563,10 +563,20 @@ def cmd_new_card(args) -> int:
                          "/temp/delegation/cards/ first")
     if path.exists():
         raise SystemExit(f"error: card {display} already exists")
-    text = template_body(root, "card.template.md")
-    for token, value in (("{{ID}}", card_id), ("{{TITLE}}", args.title), ("{{RUN}}", args.run),
-                         ("{{PARENT}}", quote(parent)), ("{{NOW}}", stamp), ("{{OWNER}}", "brain-owner")):
-        text = text.replace(token, value)
+    # The card's front matter is filled as values and rendered by render_front_matter, so every
+    # field is quoted the way unquote reads it back; only the body takes the raw title.
+    _, skeleton = split_front_matter(_read_text(template).replace("\r\n", "\n"))
+    fields, body = split_front_matter(skeleton.lstrip("\n"))
+    values = {"{{ID}}": card_id, "{{TITLE}}": args.title, "{{RUN}}": args.run, "{{PARENT}}": parent,
+              "{{NOW}}": stamp, "{{OWNER}}": "brain-owner"}
+    for key, value in fields.items():
+        if isinstance(value, str) and value in values:
+            fields[key] = values[value]
+        elif isinstance(value, str):
+            for token, raw in values.items():
+                value = value.replace(token, str(raw or ""))
+            fields[key] = value
+    text = render_front_matter(fields) + body.replace("{{TITLE}}", args.title)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         handle = path.open("xb")
