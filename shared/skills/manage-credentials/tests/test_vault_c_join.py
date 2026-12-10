@@ -1,0 +1,141 @@
+"""Packet C of the one-command join (plan credential-one-command-join-stage1-plan.md, sections 1, 2 and 5): the new
+computer's side, brain-vault join (brain_vault_join.main) and setup_store.py's Setup.add_this_computer(fingerprint=)
+and Setup.join_own. With test_setup_store.py's fakes: a stdin that is not a console refuses before anything opens;
+the personal fingerprint from the command line asks no question and one words window opens; the relay enrolment is
+left before the team request is made; the team step shows no words only for the explicit --team continuation (plan 8,
+finding 5); a rerun after the team enrolment opens no second window and still joins the relay. Every name is
+fictional."""
+import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from test_setup_store import URL, FakeSetup, FakeStore, SetupCase
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import brain_vault_join  # noqa: E402
+import console_check  # noqa: E402
+from secret_store import invite  # noqa: E402
+from team_relay import join as relay_join  # noqa: E402
+
+PERSONAL, TEAM = "a" * 64, "b" * 64
+
+
+class OpeningStore(FakeStore):
+    def open(self, fingerprint=None):
+        self.opened_with = fingerprint
+        return self
+
+
+class JoinSetup(FakeSetup):
+    def __init__(self, root, **kw):
+        super().__init__(root, **kw)
+        self.team = OpeningStore(root, "team")
+        self.team.config = {"person": "alex-example", "computer": "lap"}
+        self.ask = self.refuse
+
+    def refuse(self, prompt):
+        raise AssertionError(f"asked: {prompt}")
+
+
+class JoinOwnTest(SetupCase):
+    def setUp(self):
+        super().setUp()
+        self.setup = JoinSetup(self.root)
+        self.order = []
+        for name, target, value in (("leave", relay_join, "leave_enrolment"), ("relay", relay_join, "join_relay")):
+            patcher = mock.patch.object(target, value, side_effect=lambda *a, _n=name, **k: self.order.append(_n))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def join_team(store, fingerprint, display, say=print, **_kw):
+            self.order.append("request")
+            self.displays.append(display)
+            return ["ops"]
+        self.displays = []
+        patcher = mock.patch.object(invite, "join_team", side_effect=join_team)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_relay_enrolment_is_left_before_the_team_request_and_no_words_show(self):
+        self.assertEqual(self.setup.join_own(URL, TEAM), ["ops"])
+        self.assertEqual(self.order, ["leave", "request", "relay"])
+        self.assertEqual(self.setup.team.opened_with, TEAM)
+        self.assertTrue(self.displays[0]("title", ["fictional"] * 4))  # accepts without a window
+        self.assertTrue(any("Team words are not shown" in line for line in self.setup.lines))
+
+    def test_with_words_the_ordinary_window_is_used(self):
+        self.setup.join_own(URL, TEAM, words=True)
+        self.assertEqual(self.displays, [None])  # invite.join_team's own words window
+
+    def test_a_rerun_after_the_team_enrolment_opens_no_second_window(self):
+        self.setup.team.policy.computers.add(("alex-example", "lap"))
+        with mock.patch.object(invite, "groups_of", return_value=["ops"]):
+            self.assertEqual(self.setup.join_own(URL, TEAM), ["ops"])
+        self.assertEqual(self.order, ["relay"])
+        self.assertEqual(self.displays, [])
+
+    def test_another_team_store_is_refused(self):
+        self.setup.set_config(team_repo_url="https://github.com/example-owner/other-team.git")
+        with self.assertRaises(brain_vault_join.setup_store.SetupError):
+            self.setup.join_own(URL, TEAM)
+        self.assertEqual(self.order, [])
+
+
+class AddThisComputerTest(SetupCase):
+    def test_the_fingerprint_given_asks_nothing_and_one_window_opens(self):
+        setup = JoinSetup(self.root)
+        with mock.patch.object(invite, "join_team", return_value=["personal"]) as join:
+            setup.add_this_computer("alex-example/brain-secrets", fingerprint=PERSONAL)
+        self.assertEqual(join.call_count, 1)
+        self.assertEqual(join.call_args.args[1], PERSONAL)
+        self.assertIsNotNone(join.call_args.args[2])  # the one words window (OWN_WORDS)
+
+    def test_without_it_the_prompt_stays(self):
+        setup = FakeSetup(self.root)
+        with mock.patch.object(invite, "join_team", return_value=["personal"]) as join:
+            setup.add_this_computer("alex-example/brain-secrets")
+        self.assertEqual(join.call_args.args[1], "ab" * 32)
+
+
+class MainTest(SetupCase):
+    def run_main(self, words, console=True):
+        setup = mock.MagicMock()
+        setup.tray = False
+        setup.own_store_ready.return_value = True
+        setup.config.return_value = {"team_repo_url": URL}
+        setup.join_own.return_value = ["ops"]
+        with mock.patch.object(console_check, "console_stdin", return_value=console):
+            code = brain_vault_join.main(words, setup=setup)
+        return code, setup
+
+    def test_a_stdin_that_is_not_a_console_refuses_first(self):
+        code, setup = self.run_main([], console=False)
+        self.assertEqual(code, 2)
+        self.assertEqual(setup.method_calls, [])
+        self.assertIn(console_check.NOT_A_CONSOLE, self.err.getvalue())
+
+    def test_the_team_line_is_silent_and_a_configured_team_shows_words(self):
+        _code, setup = self.run_main(["--team", URL, "--team-fingerprint", TEAM])
+        setup.join_own.assert_called_once_with(URL, TEAM, words=False)
+        _code, setup = self.run_main([])
+        setup.join_own.assert_called_once_with(URL, None, words=True)
+        _code, setup = self.run_main(["--team", URL, "--team-fingerprint", TEAM, "--team-words"])
+        setup.join_own.assert_called_once_with(URL, TEAM, words=True)
+
+    def test_a_personal_store_already_here_is_skipped_and_the_agent_restarts(self):
+        code, setup = self.run_main(["--personal-fingerprint", PERSONAL])
+        self.assertEqual(code, 0)
+        setup.add_this_computer.assert_not_called()
+        setup.restart_agent.assert_called_once_with(team=True)
+
+    def test_words_that_are_not_the_command_give_the_usage(self):
+        for words in (["--team", URL], ["--team-fingerprint"], ["extra"]):
+            code, setup = self.run_main(words)
+            self.assertEqual(code, 2)
+            self.assertEqual(setup.method_calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -747,38 +747,16 @@ CREDENTIAL.update(_stage4.STAGE4_CREDENTIAL)
 NO_CREDENTIAL.update(_stage4.STAGE4_NO_CREDENTIAL)
 EXEMPT_IMPORTS.update(_stage4.STAGE4_EXEMPT_IMPORTS)
 
-# -- Stage 1 of the one-command join (plan credential-one-command-join-stage1-plan.md) ----------------------------
-# The console check moved out of vault_credentials.py into console_check.py with its ctypes and msvcrt symbols (above).
-EXTERNAL_MODULES = EXTERNAL_MODULES | {"winreg"}  # brain_vault_check.py: the user's Path in HKCU\Environment
-EXTERNAL_SYMBOLS.update({
-    ("subprocess", "brain_vault.py"): ("run",),  # the installed start.py run in this console: an argument list
-    ("shutil", "brain_vault_check.py"): ("which",),  # the connectors' Python on the PATH, resolved by the child
-    ("tempfile", "brain_vault_check.py"): ("TemporaryDirectory",),  # the lock restricted to the missing names
-})
-NO_CREDENTIAL_EXTERNAL.update({
-    ("ctypes", "console_check.py"): "GetConsoleMode on the standard input handle: whether it is a console; no data read",
-    ("msvcrt", "console_check.py"): "get_osfhandle of standard input, for GetConsoleMode; nothing read from it",
-})
-FORMS["terminal"] = FORMS["terminal"] | {
-    ("brain_vault.py", "main"), ("brain_vault.py", "_forward"),  # usage, refusals and the version: no value
-    ("brain_vault_check.py", "main"),  # item names, paths, versions, logins and yes or no: never a value
-}
-FORMS["file-write"] = FORMS["file-write"] | {
-    ("install/launcher.py", "write"),  # brain-vault.cmd: two absolute paths, through .partial and os.replace
-    ("brain_vault_check.py", "_install"),  # a temporary copy of the lock's lines for the missing names: hashes
-}
-DIRECT_CALLERS["relay-keychain-read"][("brain_vault_check.py", "_relay_public")] = (
-    "this computer's relay key, only to compute its public text and compare it with relay.json; the private key "
-    "never leaves the function and only the public text is returned (the keychain holds no public key alone)")
-CREDENTIAL.update({
-    "brain_vault.py": "no value of its own: the brain-vault command; it forwards from a checkout to the installed "
-                      "start.py and inside the installed copy dispatches to brain_vault_check.py, start.py's cli "
-                      "commands and the later verbs, which open keys in its process (the stricter class)",
-    "brain_vault_check.py": "brain-vault check: the personal and team stores opened (keychain) to see this computer "
-                            "in their policy; the relay key loaded only for its public text; prints names and yes "
-                            "or no, never a value",
-})
-NO_CREDENTIAL.update({
-    "console_check.py": "whether standard input is a console, and the refusal sentence",
-    "install/launcher.py": "brain-vault.cmd naming the current interpreter and start.py by absolute path: paths only",
-})
+# -- Stage 1 of the one-command join (plan credential-one-command-join-stage1-plan.md), kept in -------------------
+# credential_inventory_join.py and merged here, so the tests read one set of tables.
+import credential_inventory_join as _join  # noqa: E402
+
+EXTERNAL_MODULES = EXTERNAL_MODULES | _join.JOIN_EXTERNAL_MODULES
+EXTERNAL_SYMBOLS.update(_join.JOIN_EXTERNAL_SYMBOLS)
+NO_CREDENTIAL_EXTERNAL.update(_join.JOIN_NO_CREDENTIAL_EXTERNAL)
+for _form, _rows in _join.JOIN_FORMS.items():
+    FORMS[_form] = FORMS[_form] | _rows
+for _endpoint, _callers in _join.JOIN_DIRECT_CALLERS.items():
+    DIRECT_CALLERS[_endpoint].update(_callers)
+CREDENTIAL.update(_join.JOIN_CREDENTIAL)
+NO_CREDENTIAL.update(_join.JOIN_NO_CREDENTIAL)

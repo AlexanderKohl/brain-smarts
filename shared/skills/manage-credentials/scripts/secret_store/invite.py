@@ -60,10 +60,12 @@ def _read(store, rid: str, part: str = "") -> Any:
 
 
 def open_request(store, login: str, now: float, computer: str | None = None,
-                 newer_than: int | None = None) -> tuple[str, str] | None:
+                 newer_than: int | None = None, expected: enrol.Expected | None = None) -> tuple[str, str] | None:
     """The newest request from login that is well formed, unexpired and not yet answered: its id and
     the hash of the request as checked here, which the answer and the approval are then bound to.
-    computer, when given, takes only that computer's requests; newer_than only those expiring later."""
+    computer, when given, takes only that computer's requests; newer_than only those expiring later;
+    expected only those carrying exactly its computer, keys and trust root (plan 8, finding 3: filtered
+    before any answer, and checked again by enrol.approve)."""
     folder = store.clone / "requests"
     found = []
     for path in folder.glob("*.json") if folder.is_dir() else []:
@@ -75,6 +77,8 @@ def open_request(store, login: str, now: float, computer: str | None = None,
             continue
         if computer is not None and request.get("computer") != computer:
             continue  # the request switch follows one computer only (plan finding 3)
+        if expected is not None and not expected.matches(request):
+            continue  # another computer's or another key's request is never answered on the silent path
         if newer_than is not None and not (isinstance(request.get("expires"), int) and request["expires"] > newer_than):
             continue
         try:
@@ -198,6 +202,69 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
         sleep(poll)
         store.open()
         pulled[0] = clock()
+
+
+def enrol_expected(store, login: str, expected: enrol.Expected, *, confirm: Callable[[str], str] | None = None,
+                   say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
+                   clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> str:
+    """The approver's own second computer in the team store (plan 8, finding 4): wait for login's request
+    that carries exactly the expected computer, keys and trust root, answer it, and approve it without a
+    words window (enrol.approve expected=); the typed login (confirm) stays. Apart from invite_member: no
+    group admission, no existing-person shortcut, and the computer is returned only after the policy names it
+    with the expected keys. The approver must be an administrator of this store (finding 5)."""
+    store.open()
+    team_ops._require_admin(store)
+    me = store.config["person"]
+    if login != me:
+        raise SecretStoreError(f"enrol_expected enrols your own computers only; {login} is not {me}")
+
+    def enrolled() -> bool:
+        entry = store.policy.doc["people"].get(login, {}).get("computers", {}).get(expected.computer)
+        if entry is not None and entry != expected.keys:
+            raise SecretStoreError(f"{login}/{expected.computer} is enrolled here with other keys than the ones "
+                                   "just enrolled in the personal store; remove it first")
+        return entry is not None
+
+    if enrolled():
+        say(f"{login}/{expected.computer} is already enrolled in the team store with these keys.")
+        return expected.computer
+    deadline, rid = clock() + wait, None
+    while True:
+        now = clock()
+        if rid is None:
+            chosen = open_request(store, login, now, expected=expected)
+            if chosen is not None:
+                enrol.answer(store, chosen[0], now)
+                if (enrol._load_pending(store, chosen[0]) or {}).get("request") != chosen[1]:
+                    enrol._end(store, chosen[0])  # the request changed while it was answered: let go
+                    say("The request changed while it was being answered; waiting for a new one.")
+                else:
+                    rid = chosen[0]
+                    say(f"Request from {login}/{expected.computer} answered by key; waiting for the computer to "
+                        "answer back (no words window: it carries the keys just enrolled).")
+        else:
+            request = _read(store, rid)
+            if request is None or now > request["expires"]:
+                enrol._end(store, rid)
+                say("That enrolment request expired before it finished; waiting for a new one.")
+                rid = None
+            elif _request_path(store, rid, ".proof").exists():
+                try:
+                    enrol.approve(store, rid, clock=clock, confirm=confirm, say=say, expected=expected)
+                except SecretStoreError as error:
+                    say(f"Not enrolled: {error}.")
+                    if enrol._load_pending(store, rid) is None:
+                        rid = None
+                else:
+                    store.open()
+                    if enrolled():
+                        say(f"{login}/{expected.computer} is enrolled in the team store.")
+                        return expected.computer
+        if now > deadline:
+            raise SecretStoreError(f"no enrolment from {login}/{expected.computer} finished within "
+                                   f"{int(wait // 60)} minutes; run add-computer again")
+        sleep(poll)
+        store.open()
 
 
 def _admit(store, login: str, groups: list[str], say: Callable[[str], None]) -> None:

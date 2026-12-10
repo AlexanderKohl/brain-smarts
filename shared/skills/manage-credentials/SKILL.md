@@ -975,6 +975,7 @@ One short command for this skill, `brain-vault`, in any terminal:
 
 - `brain-vault version` prints the skill's version; `brain-vault <script>.py <args>` runs one of `start.py`'s cli commands (for example `brain-vault vault_credentials.py get ENTRY`).
 - `brain-vault check`, `brain-vault join` and `brain-vault add-computer` are the one-command join (design `credential-one-command-join.md`); a verb this version does not have yet says "<verb> is not built in this version." and exits 2.
+- Update the computer that approves before the computer that joins: a 2.1.x approver refuses a 2.2.0 join request, so `brain-vault join` says so when its request goes unanswered.
 - **Windows.** Every switch writes `brain-vault.cmd` in the installed root (`scripts/install/launcher.py`). It names the current copy's Python and `start.py` by absolute path, never a bare `python`, and exits 2 with one sentence when either is missing. Started from a checkout, `scripts/brain_vault.py` forwards the command to the installed copy as an argument list and returns its exit code; a layout that cannot be given exits 2 and nothing runs from the checkout. The checkout refusal of a key-opening script names the `brain-vault` line, and the long `start.py` line too while `brain-vault.cmd` does not exist yet.
 - **macOS.** `scripts/brain-vault` is a POSIX script: it runs `brain_vault.py` beside it with the Python the Vault Agent's login item names, else `python3`. Link it into a folder on PATH. Not yet run on a Mac.
 

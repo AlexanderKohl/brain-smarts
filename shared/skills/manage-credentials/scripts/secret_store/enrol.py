@@ -31,6 +31,7 @@ import os
 import re
 import secrets
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -48,6 +49,18 @@ _INFO = b"brain-secrets enrolment challenge v1"
 _ID = re.compile(r"[0-9a-f]{16}")
 REQUEST_FIELDS = frozenset({"schema", "type", "protocol", "repository", "login", "computer", "keys",
                             "challenge", "expires", "writer", "signature"})
+# Since skill 2.2.0 a request also names the trust root it was made against (plan credential-one-command-join-
+# stage1-plan.md 8, finding 1): "root", the pinned fingerprint. A request from a 2.1.x computer has no such
+# field and enrols through the words window as before; the silent path (approve with expected=) requires it.
+ROOT = "root"
+WRONG_ROOT = "enrolment request names another trust root than the one pinned here"
+NO_ROOT = "the request does not name the store's trust root, so it cannot be checked by key; it needs the words window"
+NOT_EXPECTED = "the request does not carry the computer and the keys just enrolled"
+
+
+def root_of(fingerprint: str | None) -> str | None:
+    """A trust-root fingerprint as compared here: without spaces, lower case (a pin may be kept as displayed)."""
+    return "".join(fingerprint.split()).lower() if isinstance(fingerprint, str) else None
 ANSWER_FIELDS = frozenset({"schema", "type", "request", "enc", "sealed", "writer", "signature"})
 PROOF_FIELDS = frozenset({"schema", "type", "request", "answer", "writer", "signature"})
 
@@ -86,6 +99,21 @@ class Replaced(SecretStoreError):
     mismatch is counted, and the caller follows the newer request with a fresh window."""
 
 
+@dataclass(frozen=True)
+class Expected:
+    """What an approver that has just enrolled a person's own second computer in the personal store expects
+    the same computer's team request to carry (plan 8, findings 1, 3): the computer's name, its public keys
+    (the whole dictionary, both keys) and the fingerprint of the team's trust root as pinned here. A request
+    that carries exactly these is approved without a words window; anything else is not a candidate."""
+    computer: str
+    keys: dict
+    root: str
+
+    def matches(self, req: dict) -> bool:
+        return (req.get("computer") == self.computer and req.get("keys") == self.keys
+                and ROOT in req and root_of(req[ROOT]) == root_of(self.root))
+
+
 def _default_display(title: str, words: list[str], still_open: Callable[[], bool] | None = None) -> bool:
     from secret_window import show_words  # the scripts folder is on sys.path for the CLI
     return show_words(title, words, still_open=still_open)
@@ -101,7 +129,8 @@ def transcript_words(req: dict, ans: dict, proof: dict) -> list[str]:
 
 def check_request(req: Any, repository: str, now: float) -> tuple[Any, Any]:
     """Shape, repository, protocol, expiry and self-signature of a request; its public keys."""
-    if not isinstance(req, dict) or set(req) != REQUEST_FIELDS or req["schema"] != 1 or req["type"] != "enrol-request":
+    if not isinstance(req, dict) or set(req) - {ROOT} != REQUEST_FIELDS or req["schema"] != 1 \
+            or req["type"] != "enrol-request" or (ROOT in req and not isinstance(req[ROOT], str)):
         raise SecretStoreError("enrolment request malformed")
     if req["protocol"] != PROTOCOL:
         raise SecretStoreError("enrolment request has an unknown protocol version")
@@ -162,6 +191,8 @@ def request(store, fingerprint: str | None = None, now: float | None = None) -> 
             "login": person, "computer": computer,
             "keys": public_entry(ident.x25519.public_key(), ident.ed25519.public_key()),
             "challenge": _b64(os.urandom(32)), "expires": int(now) + LIFETIME, "writer": _my_sign_id(store)}
+    if store._pinned:  # the trust root this request was made against (finding 1)
+        body[ROOT] = root_of(store._pinned)
     signed = signing.sign(body, ident.ed25519)
     store._write(lambda: ({_paths(rid)[0]: signed}, "update"))
     return rid
@@ -204,6 +235,8 @@ def _check_approver(store, req: dict) -> None:
         raise SecretStoreError("a personal repository enrols only its own person's computers")
     if (req["login"], req["computer"]) in store.policy.computers:
         raise SecretStoreError("that computer is already enrolled")
+    if ROOT in req and root_of(req[ROOT]) != root_of(store._pinned):  # finding 1: the proof binds the trust root
+        raise SecretStoreError(WRONG_ROOT)
 
 
 def answer(store, rid: str, now: float | None = None) -> None:
@@ -225,7 +258,9 @@ def answer(store, rid: str, now: float | None = None) -> None:
     body = {"schema": 1, "type": "enrol-answer", "request": request_hash, "enc": _b64(enc),
             "sealed": _b64(sealed), "writer": _my_sign_id(store)}
     signed = signing.sign(body, store._identity().ed25519)
-    _save_pending(store, rid, {"request": request_hash, "challenge": _b64(challenge), "mismatches": 0})
+    # The hash of the answer issued is kept too (finding 1): approve checks the answer it is shown against it.
+    _save_pending(store, rid, {"request": request_hash, "answer": object_hash(signed), "challenge": _b64(challenge),
+                               "mismatches": 0})
     store._write(lambda: ({ans_path: signed}, "update"))
 
 
@@ -259,7 +294,7 @@ def _mismatch(store, rid: str, pending: dict, what: str) -> None:
 def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
             now: float | None = None, clock: Callable[[], float] | None = None,
             confirm: Callable[[str], str] | None = None, say: Callable[[str], None] | None = None,
-            replaced: Callable[[], bool] | None = None) -> None:
+            replaced: Callable[[], bool] | None = None, expected: Expected | None = None) -> None:
     """Approver: verify the proof, show the words with the login and the computer, take the login
     typed through confirm when a team store's person already exists (vault review H2), then one commit enrolling
     the computer. Words that differ, or a typed login that is wrong or empty, count as one mismatch
@@ -268,7 +303,10 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     enrols nothing. say, when given, receives the same names for the terminal. replaced, when given,
     says whether a newer request of the same login and computer has come: asked before the window,
     after it and before the commit, a True ends the attempt with Replaced, enrols nothing and counts
-    no mismatch, so a window never approves a request other than the one it was opened for."""
+    no mismatch, so a window never approves a request other than the one it was opened for.
+    expected, when given (the approver's own second computer, plan 8): no words window; the request
+    must be from the approver's own login and carry exactly the expected computer, keys and trust
+    root, else one mismatch and nothing enrolled; the typed login (confirm) stays."""
     clock = clock or (time.time if now is None else (lambda: now))
     now = clock()
     paths = _paths(rid)
@@ -292,8 +330,18 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             or proof["request"] != pending["request"] or proof["answer"] != object_hash(ans) \
             or proof["writer"] != req["writer"]:
         raise SecretStoreError("enrolment proof malformed")
+    if "answer" in pending and object_hash(ans) != pending["answer"]:
+        _end(store, rid)
+        raise SecretStoreError(f"the answer to enrolment {rid} is not the one this computer issued; it has ended")
     signing.verify({**proof, "challenge": pending["challenge"]}, e_pub)  # proves both private keys
     login, computer = req["login"], req["computer"]
+    if expected is not None:
+        if login != store.config["person"]:
+            _mismatch(store, rid, pending, f"the request is from {login}, not your own login")
+        if ROOT not in req:
+            _mismatch(store, rid, pending, NO_ROOT)
+        if not expected.matches(req):
+            _mismatch(store, rid, pending, NOT_EXPECTED)
     title, prompt = identity_lines(store, login, computer)
     if prompt is not None and confirm is None:
         raise SecretStoreError(f"{login} already has computers here, so approving needs the login typed, and "
@@ -308,7 +356,9 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if say is not None:
         say(title)
     words = transcript_words(req, ans, proof)
-    if display is not None:
+    if expected is not None:
+        shown = True  # checked by key, computer and trust root above: no window (finding 1)
+    elif display is not None:
         shown = display(title, words)
     else:
         shown = _default_display(title, words, (lambda: not replaced()) if replaced is not None else None)

@@ -60,6 +60,8 @@ LOGIN_ITEM = "com.portableaibrain.vaultagent"
 FROM_CHECKOUT = "BRAIN_VAULT_FROM_CHECKOUT"  # as portable_vault.FROM_CHECKOUT (decision 9)
 CHECKOUT_REFUSAL = ("setup_store.py opens keys only from the installed copy (design credential-admin-stage-4.md, "
                     "decision 9). Run: {command}  (for development, set {variable}=1)")
+TEAM_WORDS_NOT_SHOWN = ("Team words are not shown: your other computer checks this request by key against the one it "
+                        "just approved.")
 CHECKOUT_WARNING = ("warning: setup_store.py runs from the checkout ({variable}=1), not from the installed copy; "
                     "for development only")
 
@@ -431,20 +433,22 @@ class Setup:
             fingerprint = personal.init_personal()
             self.say(f"    Personal fingerprint, for your next computer: {fingerprint}")
 
-    def add_this_computer(self, repository: str) -> None:
+    def add_this_computer(self, repository: str, fingerprint: str | None = None) -> None:
+        """fingerprint: the personal fingerprint from brain-vault add-computer's line; asked for when not given
+        and the store is not pinned here yet."""
         from secret_store import invite
         if not self.config().get("personal_repo_url"):
             self.set_config(personal_repo_url=f"https://github.com/{repository}.git")
         personal, _team = self.stores()
         with self.step("Adding this computer to your personal store"):
-            if not personal.pin_path.exists():
+            if personal.pin_path.exists():
+                fingerprint = None
+            elif not fingerprint:
                 for line in add_computer_hint(self.installed):
                     self.say(line)
                 fingerprint = self.ask("Paste the personal fingerprint it shows: ").strip()
                 if not fingerprint:
                     raise SetupError("no fingerprint was given; nothing was requested")
-            else:
-                fingerprint = None
             if self.vault().exists():
                 self.mark_vault_left()  # before enrolment can finish: a stop after it never moves the old vault
             invite.join_team(personal, fingerprint, invite._show(invite.OWN_WORDS, False),
@@ -505,6 +509,42 @@ class Setup:
         with self.step("Joining the team credential relay (nothing to do: the administrator's computer adds you)"):
             relay_join.join_relay(team, self.github, url, self.relay_clone(),
                                   say=lambda text: self.say("    " + text))
+        return groups
+
+    def join_own(self, url: str, fingerprint: str | None, words: bool = False) -> list[str]:
+        """Your own second computer joins the team store (plan 1, step 4, and 8): the trust root pinned by
+        fingerprint, the relay enrolment left before the wait (finding 5: it authorises nothing until an
+        administrator signs relay.json), then the request, answered by your other computer by key, so no words
+        are shown unless words is True (it uses the ordinary words window); then the relay. Returns the groups."""
+        known = self.config().get("team_repo_url")
+        if known and known != url:
+            raise SetupError(f"this brain is already joined to {known}; one team store per brain")
+        if not known:
+            self.set_config(team_repo_url=url)
+        _personal, team = self.stores()
+        if not team.pin_path.exists() and not fingerprint:
+            fingerprint = self.ask("Paste the team fingerprint from the add-computer line: ").strip()
+            if not fingerprint:
+                raise SetupError("no fingerprint was given; nothing was requested")
+        from secret_store import invite
+        from team_relay import join as relay_join
+        say = lambda text: self.say("    " + text)  # noqa: E731
+        opened = team.open(fingerprint)
+        me = (opened.config["person"], opened.config["computer"])
+        if me in opened.policy.computers:
+            self.skip("Joining the team store")
+            groups = invite.groups_of(opened, me[0])
+        else:
+            with self.step("Joining the team store" + (" (a words window opens)" if words else
+                                                       " (no words: your other computer checks this request by key)")):
+                relay_join.leave_enrolment(team)
+                if not words:
+                    say(TEAM_WORDS_NOT_SHOWN)
+                display = None if words else (lambda _title, _words: True)
+                groups = invite.join_team(team, fingerprint, display, say=say)
+        self.say(f"    You are in: {', '.join(groups)}")
+        with self.step("Joining the team credential relay (nothing to do: your other computer adds you)"):
+            relay_join.join_relay(team, self.github, url, self.relay_clone(), say=say)
         return groups
 
     def restart_agent(self, team: bool) -> None:
@@ -603,10 +643,10 @@ def add_computer_hint(installed: Path | None) -> list[str]:
     an installed copy (that computer runs the same command in its own installed root), else the checkout's."""
     if installed is not None:
         return ["    On a computer that already has your store, run (with that computer's own installed copy):",
-                "    " + installed_command(installed, ["brain_secrets.py", "add-computer"])]
+                "    brain-vault add-computer  (or " + installed_command(installed, ["brain_secrets.py", "add-computer"]) + ")"]
     return ["    On a computer that already has your store, in its brain folder, run:",
-            "    python " + str(Path("shared", "skills", "manage-credentials", "scripts", "brain_secrets.py"))
-            + " add-computer"]
+            "    brain-vault add-computer  (or python "
+            + str(Path("shared", "skills", "manage-credentials", "scripts", "brain_secrets.py")) + " add-computer)"]
 
 
 def main(argv: list[str] | None = None, setup: Setup | None = None) -> int:

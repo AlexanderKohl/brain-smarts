@@ -529,20 +529,10 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
 
 
 def _add_computer(store, display, wait=None, confirm=None, say=print) -> int:
-    """One of the person's computers: print the personal fingerprint, then wait for the new computer's
-    request (setup_store.py), compare the words and enrol it in the personal store."""
-    from secret_store import invite
-    from secret_store.store_ops import GROUP
-    opened = store.open()
-    person = opened.config["person"]
-    print("On your new computer, in your brain folder, run:")
-    print("  python shared\\skills\\manage-credentials\\scripts\\setup_store.py")
-    print(f"and paste this personal fingerprint when it asks: {opened._pinned}\n")
-    print("This window waits for the new computer; leave it open.")
-    computer = invite.invite_member(opened, person, [GROUP], display, confirm=confirm, say=say,
-                                    **({"wait": wait} if wait is not None else {}))
-    print(f"Done: {person}/{computer} is enrolled in your personal store.")
-    return 0
+    """One of the person's computers: own_computer.add_computer (brain-vault add-computer), the one command that
+    enrols the new computer in the personal store, the team store and the relay."""
+    import own_computer
+    return own_computer.add_computer(store, display, wait=wait, confirm=confirm, say=say)
 
 
 def _share(args, team_factory=None, personal_factory=None) -> int:

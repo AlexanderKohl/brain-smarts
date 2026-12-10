@@ -1,0 +1,270 @@
+"""brain-vault add-computer: let your own other computer in (plan credential-one-command-join-stage1-plan.md 1, 8).
+
+Run on a computer that is already in your personal store. It prints the one command for the new computer, then
+waits: it enrols the new computer in your personal store (the one words window), then, when a team store is
+configured and this computer is one of its administrators, in the team store without a second window (the team
+request is checked by key: it must carry the computer and the keys just enrolled and the team's trust root), then
+adds its relay key to relay.json when the relay document is checked out here.
+
+A continuation record (login, computer, both public keys, the team fingerprint, the steps done; no secret) is kept
+in the store's own state folder, beside the open enrolments, so that a rerun after a stop resumes where it stopped.
+Without a record, when the personal store already names a computer of this login that the team store does
+not, the personal step is skipped and the team step is the ordinary invitation with its words window. Nothing here prints a key, a
+challenge or a value; the fingerprints it prints name trust roots and are not secrets."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+JOIN = "brain-vault join"
+NOT_ADMIN = ("Missing here: administrator of the team store. This computer cannot approve the team enrolment by "
+             "key, so the team step is the ordinary invitation with its words window: an administrator runs "
+             "brain_secrets.py invite --login {login} with your groups, and the new computer, brain-vault join, shows "
+             "the words to send.")
+NOT_RELAY_ADMIN = ("Missing here: administrator of the relay. relay.json does not name {login} as one of its "
+                   "administrators, so it is not signed here; an administrator of the relay runs "
+                   "brain_secrets.py relay-admit --waiting {login}/{computer}.")
+NO_RELAY = ("No relay document is checked out on this computer, so relay.json is not signed here. When the team has "
+            "a relay, an administrator with it runs brain_secrets.py relay-admit --waiting {login}/{computer}.")
+STEPS = ("personal", "team", "relay")
+
+
+# ---------------------------------------------------------------- the continuation record (finding 2)
+
+def _record_path(store: Any) -> Path:
+    return Path(store.config["checkpoint_dir"]) / "enrolment" / f"own-computer-{store.config['person']}.json"
+
+
+def _load_record(store: Any) -> dict | None:
+    path = _record_path(store)
+    if not path.exists():
+        return None
+    try:
+        record = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    wanted = {"login", "computer", "keys", "team_fingerprint", "steps"}
+    return record if isinstance(record, dict) and set(record) == wanted and isinstance(record["steps"], list) else None
+
+
+def _save_record(store: Any, record: dict) -> None:
+    """Written as enrol._save_pending writes the open enrolments, in the same folder: the state folder's own
+    protection; the record holds names, public keys, a fingerprint and step names, no secret."""
+    path = _record_path(store)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), "utf-8")
+
+
+def _drop_record(store: Any) -> None:
+    _record_path(store).unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------- the approver's command
+
+def _is_admin(team: Any) -> bool:
+    from secret_store import SecretStoreError
+    from secret_store import team as team_ops
+    try:
+        team_ops._require_admin(team)
+    except SecretStoreError:
+        return False
+    return True
+
+
+def _team_of(store: Any):
+    from secret_store import team as team_ops
+    if not store.config.get("team_repo_url"):
+        return None
+    return team_ops.TeamStore(brain_root=None)
+
+
+def _relay_admin(clone: Path, login: str) -> bool:
+    """Relay authority (plan 8, finding 5): relay.json names login among its administrators. Its signature is
+    checked again by document.change when relay.json is signed; an unreadable document gives no authority."""
+    from secret_store import SecretStoreError
+    from team_relay import document as relay_document
+    try:
+        doc = relay_document.read(clone)
+    except SecretStoreError:
+        return False
+    return isinstance(doc, dict) and login in (doc.get("administrators") or [])
+
+
+def _relay_here(clone: Path | None) -> Path | None:
+    """The relay document checked out on this computer, or None (the team has no relay here)."""
+    from team_relay import document as relay_document
+    try:
+        clone = clone if clone is not None else relay_document.clone_path()
+    except Exception:  # noqa: BLE001 - no brain root, no layout: no relay here
+        return None
+    return clone if (clone / ".git").is_dir() else None
+
+
+def _personal_not_team(opened: Any, team_opened: Any) -> list[str]:
+    """The person's computers the personal policy names and the team policy does not, this computer apart: a new
+    computer enrolled in the personal store by an earlier run that left no continuation record."""
+    if team_opened is None:
+        return []
+    person, here = opened.config["person"], opened.config["computer"]
+    computers = opened.policy.doc["people"].get(person, {}).get("computers", {})
+    return sorted(name for name in computers
+                  if name != here and (person, name) not in team_opened.policy.computers)
+
+
+def _pick(computers: list[str], person: str, ask: Callable | None, say: Callable[[str], None]) -> str:
+    """The one computer, or the one the person chooses by number when there are several."""
+    from secret_store import SecretStoreError
+    if len(computers) == 1:
+        return computers[0]
+    say("Several of your computers are in your personal store but not yet in the team store:")
+    for number, name in enumerate(computers, 1):
+        say(f"  {number}. {person}/{name}")
+    answer = ask("Which one joins the team store now? Type its number: ").strip() if ask is not None else ""
+    if not answer.isdigit() or not 1 <= int(answer) <= len(computers):
+        raise SecretStoreError("no computer was chosen by its number; nothing was done")
+    return computers[int(answer) - 1]
+
+
+def add_computer(store: Any, display: Callable | None, wait: float | None = None, confirm: Callable | None = None,
+                 say: Callable[[str], None] = print, *, team: Any = None, relay_clone: Path | None = None,
+                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One of the person's computers: print the command for the new computer, enrol it in the personal store
+    (words window), then in the team store by key (an explicit continuation and an administrator here: no window;
+    otherwise the ordinary invitation with its words), then admit its relay key. Returns 0 when every step that
+    applies is done, 1 when a step was left to someone else (not an administrator; no relay document here)."""
+    from secret_store import SecretStoreError, invite, enrol
+    from secret_store.store_ops import GROUP
+    from team_relay import join as relay_join
+    waiting: dict = {"clock": clock, "sleep": sleep, **({"wait": wait} if wait is not None else {})}
+    opened = store.open()
+    person = opened.config["person"]
+    team = team if team is not None else _team_of(opened)
+    team_opened, team_admin = None, False
+    if team is not None:
+        team_opened = team.open()
+        team_admin = _is_admin(team_opened)
+    record = _load_record(opened)
+    if record is not None and (record["login"] != person or team_opened is None
+                               or record["team_fingerprint"] != team_opened._pinned):
+        say("The continuation record names another login or team store; it is set aside and the enrolment "
+            "starts again.")
+        _drop_record(opened)
+        record = None
+    stale = False
+    if record is not None:
+        enrolled = opened.policy.doc["people"].get(person, {}).get("computers", {}).get(record["computer"])
+        if enrolled != record["keys"]:  # the record no longer describes the personal store: start over
+            _drop_record(opened)
+            record, stale = None, True
+    waiting_here = _personal_not_team(opened, team_opened) if record is None else []
+    command = f"{JOIN} --personal-fingerprint {opened._pinned}"
+    if team_opened is not None and team_admin:
+        command += f" --team {team_opened._remote_url()} --team-fingerprint {team_opened._pinned}"
+        if waiting_here:  # the ordinary invitation, never the silent path (plan 8, finding 2)
+            command += " --team-words"
+    say("On your new computer, in a terminal, run:")
+    say("  " + command)
+    say("(the fingerprints name your trust roots; they are not secrets). This window waits for the new computer; "
+        "leave it open.")
+    if team_opened is not None and not team_admin:
+        say(NOT_ADMIN.format(login=person))
+    if stale:
+        say("The record no longer matches your personal store; starting again.")
+    elif record is not None:
+        say(f"Resuming the enrolment of {person}/{record['computer']} (done: {', '.join(record['steps'])}).")
+    ordinary = False
+    if record is None and waiting_here:
+        computer = _pick(waiting_here, person, confirm, say)
+        say(f"{person}/{computer} is already in your personal store, so that step is skipped and the team step is "
+            "the ordinary invitation with its words window.")
+        keys = opened.policy.doc["people"][person]["computers"][computer]
+        record = {"login": person, "computer": computer, "keys": keys,
+                  "team_fingerprint": team_opened._pinned, "steps": ["personal"]}
+        ordinary = True  # saved only once the team step is done: a rerun before that takes this branch again
+    if record is None:
+        computer = invite.invite_member(opened, person, [GROUP], display, confirm=confirm, say=say, **waiting)
+        keys = store.open().policy.doc["people"][person]["computers"][computer]
+        say(f"Done: {person}/{computer} is enrolled in your personal store.")
+        if team_opened is None:
+            return 0
+        record = {"login": person, "computer": computer, "keys": keys,
+                  "team_fingerprint": team_opened._pinned, "steps": ["personal"]}
+        _save_record(opened, record)
+    computer = record["computer"]
+    if team_opened is None:
+        _drop_record(opened)
+        return 0
+    left_to_others = False
+    if "team" not in record["steps"]:
+        team_opened = team.open()
+        if (person, computer) in team_opened.policy.computers:
+            say(f"{person}/{computer} is already in the team store.")
+        elif not team_admin:  # finding 5: no silent step without an administrator here
+            left_to_others = True
+        elif ordinary:  # already in the personal store, no record: the words window, never the silent path
+            groups = invite.groups_of(team_opened, person)
+            if not groups:
+                raise SecretStoreError(f"{person} is in no group of the team store; an administrator invites the "
+                                       "new computer with brain_secrets.py invite and its groups")
+            computer = invite.invite_member(team, person, groups, display, confirm=confirm, say=say, **waiting)
+            record["computer"] = computer
+        else:
+            expected = enrol.Expected(computer, record["keys"], team_opened._pinned)
+            invite.enrol_expected(team_opened, person, expected, confirm=confirm, say=say, **waiting)
+        if not left_to_others:
+            record["steps"].append("team")
+            _save_record(opened, record)
+    if "team" in record["steps"] and "relay" not in record["steps"]:
+        clone = _relay_here(relay_clone)
+        if clone is None:
+            say(NO_RELAY.format(login=person, computer=computer))
+            left_to_others = True
+        elif not team_admin or not _relay_admin(clone, person):
+            say(NOT_RELAY_ADMIN.format(login=person, computer=computer))
+            left_to_others = True
+        else:
+            say(f"Waiting for {person}/{computer}'s relay key (its join leaves it by itself).")
+            relay_join.admit_waiting(team.open(), person, computer, say=say, **waiting)
+            record["steps"].append("relay")
+            _save_record(opened, record)
+    if left_to_others:
+        say("The steps done are recorded; run brain-vault add-computer again to finish the rest, or leave them to "
+            "the administrator named above.")
+        return 1
+    _drop_record(opened)
+    say(f"Done: {person}/{computer} is in your personal store, the team store and the relay.")
+    return 0
+
+
+def main(words: list[str] | None = None) -> int:
+    words = list(sys.argv[1:] if words is None else words)
+    if words:
+        print("Usage: brain-vault add-computer", file=sys.stderr)
+        return 2
+    import console_check
+    if not console_check.console_stdin():  # before any store opens
+        print(console_check.NOT_A_CONSOLE, file=sys.stderr)
+        return 2
+    import portable_vault
+    try:
+        portable_vault.guard_checkout("own_computer.py", words)
+    except portable_vault.CredentialError as error:
+        print(error, file=sys.stderr)
+        return 2
+    from secret_store import SecretStoreError
+    from secret_store.store import SecretStore
+    try:
+        return add_computer(SecretStore(), None, confirm=input)
+    except (SecretStoreError, portable_vault.CredentialError) as error:
+        print(f"Secrets store: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
