@@ -202,12 +202,19 @@ def template_body(root: Path, name: str) -> str:
 
 
 def sections(body: str) -> dict[str, str]:
-    """Map '## Heading' -> content until the next '## ' heading."""
+    """Map '## Heading' -> content until the next '## ' heading.
+
+    A '## ' line inside a ``` fence is content: a line whose stripped text starts with ```
+    opens or closes a fence, and an unclosed fence runs to the end of the body.
+    """
     found: dict[str, str] = {}
     current = None
     buffer: list[str] = []
+    fenced = False
     for line in body.splitlines():
-        if line.startswith("## "):
+        if line.strip().startswith("```"):
+            fenced = not fenced
+        if line.startswith("## ") and not fenced:
             if current is not None:
                 found[current] = "\n".join(buffer).strip()
             current = line[3:].strip()
