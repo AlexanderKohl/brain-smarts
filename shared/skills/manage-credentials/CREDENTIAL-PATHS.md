@@ -220,7 +220,9 @@ its two sibling modules by name), and `builtins` (`secret_store/request.py` name
 interface defines `list`). Stage 4 (design credential-admin-stage-4.md, the installed copy) adds `_winapi`
 (`vault_agent_pipe.py`: the agent's pipe, made with an explicit security descriptor), `io` and `tarfile`
 (`install/source.py`: the tar `git archive` writes, read from memory, every member checked, no link written) and
-`runpy` (`install/start.py`: an allowed command module run as `__main__` from the version's folder). An import of
+`runpy` (`install/start.py`: an allowed command module run as `__main__` from the version's folder). Stage 1 of
+the one-command join adds `winreg` (`brain_vault_check.py` `_user_path`, `_set_user_path`: the user's `Path` value
+in `HKCU\Environment`, read, and with `--fix` the installed root appended). An import of
 any other fails the test (`logging` and every HTTP client library
 among them).
 
@@ -241,12 +243,12 @@ Symbols are written as the import name followed by the attribute path used, thre
 | `cryptography.hazmat.primitives.ciphers.aead` | `portable_vault.py`, `secret_store/hpke.py`, `token_relay_backend.py`: AESGCM. `secret_store/envelope.py`, `secret_store/recovery_package.py`: AESGCM, AESGCM.generate_key |
 | `cryptography.hazmat.primitives.kdf.hkdf` | `secret_store/recovery.py`: HKDF |
 | `cryptography.hazmat.primitives.serialization` | `secret_store/hpke.py`: Encoding, Encoding.Raw, PublicFormat, PublicFormat.Raw. `secret_store/keys.py`: those four, NoEncryption, PrivateFormat, PrivateFormat.Raw |
-| `ctypes` | `admin_page/proof.py`: POINTER, Structure, WinDLL, byref, c_int, c_ubyte, c_ushort, c_void_p, c_void_p.from_buffer, cast, create_string_buffer, create_unicode_buffer, get_last_error, sizeof, wintypes and its BOOL, DWORD, HANDLE, LPCWSTR, LPWSTR, WORD (the owner and access list of each path the launch proves). `secret_store/fileio.py`: WinDLL, WinError, get_last_error, wintypes, wintypes.BOOL, wintypes.DWORD, wintypes.LPCWSTR (MoveFileExW with write-through). `vault_agent_runtime.py`: CDLL, POINTER, Structure, WinDLL, byref, c_int, c_long, c_long.from_buffer, c_ubyte, c_ushort, c_void_p, c_void_p.from_buffer, cast, create_string_buffer, get_errno, get_last_error, sizeof, wintypes and its BOOL, DWORD, HANDLE, LPCWSTR, LPWSTR, ULONG, WORD (`make_private` and `is_private`: advapi32 and kernel32 through WinDLL – the process token's user, the access list and the owner set and read back; on Linux the C library's `fstatfs` through CDLL, into a zeroed 1,024-byte buffer, for the file system's type); windll, windll.kernel32, windll.kernel32.CloseHandle, windll.kernel32.OpenProcess (is a process alive). `vault_credentials.py`: byref, c_ulong, c_void_p, windll, windll.kernel32, windll.kernel32.GetConsoleMode (is there a console). `vault_tray.py`: Structure, WINFUNCTYPE, byref, c_int, c_ssize_t, c_void_p, create_unicode_buffer, windll, windll.kernel32, windll.kernel32.GetModuleHandleW, windll.user32 and its AdjustWindowRectEx, CreateWindowExW, DefWindowProcW (argtypes, restype), DestroyWindow, DispatchMessageW, GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, LoadCursorW, PostMessageW (argtypes, restype; closes the passphrase window when the agent stops), PostQuitMessage, RegisterClassW, SendMessageW (argtypes, restype), SetFocus, SetForegroundWindow, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, UpdateWindow; wintypes and its BOOL, HANDLE, HBRUSH, HICON, HINSTANCE, HWND, LONG, LPARAM, LPCWSTR, MSG, UINT, WPARAM (the passphrase dialog). `vault_tray_message.py`: windll, windll.user32, windll.user32.MessageBoxW (the tray's boxes, each on a thread of its own). Stage 4: `install/acl.py`: POINTER, WinDLL, byref, c_int, c_void_p, get_last_error, wintypes and its BOOL, DWORD, LPCWSTR, LPWSTR (SetNamedSecurityInfoW: the installed root's access list). `vault_agent_pipe.py` (moved out of `vault_agent_runtime.py`, which keeps the rest): POINTER, Structure, WinDLL, byref, c_int, c_void_p, get_last_error, sizeof, wintypes and its BOOL, DWORD, HANDLE, WORD, and addressof (the pipe's security descriptor) and, as the scanner reads the local name `w`, bound to `_winapi` in `PipeListener`, as `ctypes.wintypes`: wintypes.CloseHandle, ConnectNamedPipe, CreateNamedPipe, ERROR_NO_DATA, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, INFINITE, NMPWAIT_WAIT_FOREVER, PIPE_ACCESS_DUPLEX, PIPE_READMODE_MESSAGE, PIPE_TYPE_MESSAGE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitForMultipleObjects (the `_winapi` pipe calls and constants of packet 4F) |
+| `ctypes` | `admin_page/proof.py`: POINTER, Structure, WinDLL, byref, c_int, c_ubyte, c_ushort, c_void_p, c_void_p.from_buffer, cast, create_string_buffer, create_unicode_buffer, get_last_error, sizeof, wintypes and its BOOL, DWORD, HANDLE, LPCWSTR, LPWSTR, WORD (the owner and access list of each path the launch proves). `secret_store/fileio.py`: WinDLL, WinError, get_last_error, wintypes, wintypes.BOOL, wintypes.DWORD, wintypes.LPCWSTR (MoveFileExW with write-through). `vault_agent_runtime.py`: CDLL, POINTER, Structure, WinDLL, byref, c_int, c_long, c_long.from_buffer, c_ubyte, c_ushort, c_void_p, c_void_p.from_buffer, cast, create_string_buffer, get_errno, get_last_error, sizeof, wintypes and its BOOL, DWORD, HANDLE, LPCWSTR, LPWSTR, ULONG, WORD (`make_private` and `is_private`: advapi32 and kernel32 through WinDLL – the process token's user, the access list and the owner set and read back; on Linux the C library's `fstatfs` through CDLL, into a zeroed 1,024-byte buffer, for the file system's type); windll, windll.kernel32, windll.kernel32.CloseHandle, windll.kernel32.OpenProcess (is a process alive). `console_check.py` (moved from `vault_credentials.py` in stage 1 of the one-command join): byref, c_ulong, c_void_p, windll, windll.kernel32, windll.kernel32.GetConsoleMode (is there a console). `vault_tray.py`: Structure, WINFUNCTYPE, byref, c_int, c_ssize_t, c_void_p, create_unicode_buffer, windll, windll.kernel32, windll.kernel32.GetModuleHandleW, windll.user32 and its AdjustWindowRectEx, CreateWindowExW, DefWindowProcW (argtypes, restype), DestroyWindow, DispatchMessageW, GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, LoadCursorW, PostMessageW (argtypes, restype; closes the passphrase window when the agent stops), PostQuitMessage, RegisterClassW, SendMessageW (argtypes, restype), SetFocus, SetForegroundWindow, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, UpdateWindow; wintypes and its BOOL, HANDLE, HBRUSH, HICON, HINSTANCE, HWND, LONG, LPARAM, LPCWSTR, MSG, UINT, WPARAM (the passphrase dialog). `vault_tray_message.py`: windll, windll.user32, windll.user32.MessageBoxW (the tray's boxes, each on a thread of its own). Stage 4: `install/acl.py`: POINTER, WinDLL, byref, c_int, c_void_p, get_last_error, wintypes and its BOOL, DWORD, LPCWSTR, LPWSTR (SetNamedSecurityInfoW: the installed root's access list). `vault_agent_pipe.py` (moved out of `vault_agent_runtime.py`, which keeps the rest): POINTER, Structure, WinDLL, byref, c_int, c_void_p, get_last_error, sizeof, wintypes and its BOOL, DWORD, HANDLE, WORD, and addressof (the pipe's security descriptor) and, as the scanner reads the local name `w`, bound to `_winapi` in `PipeListener`, as `ctypes.wintypes`: wintypes.CloseHandle, ConnectNamedPipe, CreateNamedPipe, ERROR_NO_DATA, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, INFINITE, NMPWAIT_WAIT_FOREVER, PIPE_ACCESS_DUPLEX, PIPE_READMODE_MESSAGE, PIPE_TYPE_MESSAGE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitForMultipleObjects (the `_winapi` pipe calls and constants of packet 4F) |
 | `fcntl` | `secret_store/fileio.py`, `secret_store/repo.py`, `vault_agent_singleton.py`: LOCK_EX, LOCK_NB, LOCK_UN, flock. Stage 4: `install/start.py`, `install/switch.py`: the same (install.lock with the standard library, before anything but the boot modules is verified) |
 | `getpass` | `token_relay.py`, `vault_credentials.py`, `vaultctl.py`: GetPassWarning, getpass |
 | `http.client` | `token_endpoint.py`: HTTPSConnection |
 | `keyring` | `secret_store/keys.py`: get_keyring |
-| `msvcrt` | `secret_store/fileio.py`, `secret_store/repo.py`, `vault_agent_singleton.py`: LK_NBLCK, LK_UNLCK, locking. `vault_credentials.py`: get_osfhandle. Stage 4: `install/start.py`, `install/switch.py`: LK_NBLCK, LK_UNLCK, locking (install.lock, as above) |
+| `msvcrt` | `secret_store/fileio.py`, `secret_store/repo.py`, `vault_agent_singleton.py`: LK_NBLCK, LK_UNLCK, locking. `console_check.py` (moved from `vault_credentials.py`): get_osfhandle. Stage 4: `install/start.py`, `install/switch.py`: LK_NBLCK, LK_UNLCK, locking (install.lock, as above) |
 | `multiprocessing` | `vault_agent.py`, `vault_agent_pipe.py`: AuthenticationError |
 | `multiprocessing.connection` | `vault_agent.py`: Client (one connection without a key, to end a waiting accept after `_keep_state`, a stop signal or the tray's restart on a newer skill shut the agent down), Listener; Stage 4 (4F): answer_challenge, deliver_challenge (the challenge in the connection's worker, with a time limit). `vault_agent_pipe.py`: PipeConnection (a connection over the pipe instance it made). `vault_broker_client.py`: Client |
 | `http.server` | `admin_page/server.py`: BaseHTTPRequestHandler, ThreadingHTTPServer (127.0.0.1 only) |
@@ -533,6 +535,8 @@ Through these a credential passes in the clear:
 | `install/rollback.py` | Stage 4, fix rounds: no value of its own: `start.py`'s commands that do not run the current copy (rollback, status, install, self-check) and the build of a new copy, split out of `install/start.py` and listed with it; its self-check resolves the keyring backend class (the stricter class) |
 | `install/tray_steps.py` | Stage 4, fix rounds: no value of its own: the tray's stop and start in a move's finish and in the repair install, split out of `install/migrate.py` and listed with it; it asks the agent's status (the stricter class) |
 | `install/move_guards.py` | Stage 4, fix rounds: no value of its own: the refusals before a move overwrites the root's places, split out of `install/migrate.py` and listed with it (the stricter class) |
+| `brain_vault.py` | Stage 1 of the one-command join: no value of its own: the `brain-vault` command; from a checkout it forwards its words, as an argument list run by `subprocess.run` in this console (no shell, no redirected stream), to the installed `start.py`; inside the installed copy it dispatches to `brain_vault_check.py`, `start.py`'s cli commands and the later verbs; listed here because those open keys in its process (the stricter class) |
+| `brain_vault_check.py` | Stage 1 of the one-command join: `brain-vault check [--fix]`: opens the personal and team stores (keychain) to see whether this computer is in their policy, and loads this computer's relay key only to compare its public text with relay.json (`_relay_public`); prints item names, paths, versions, logins and yes or no, never a key, fingerprint or token; `--fix` runs the connectors' Python's pip with `--require-hashes` on a temporary copy of the lock restricted to the missing names, clones the relay, writes the launcher and appends the root to the user's `Path` |
 
 Through these none does:
 
@@ -576,6 +580,8 @@ Through these none does:
 | `install/tools.py` | Stage 4, fix rounds: admits git, gh and ssh for every entry: tool paths, the admitted configuration, the clone checks | none |
 | `vault_tray_autostart.py` | Stage 4, fix rounds: after the tray's start: `tray-state.json`, the prune and the autostart retry under `install.lock`; versions and paths only | none |
 | `vault_tray_message.py` | The Status-box fix (RUN-20261207-130515): the tray's message boxes, each on a thread of its own (a box on pystray's thread takes no click), and the text of Status…: state, pid, vault path and the running version from the root's `current.json` or the skill's `SKILL.md` | none |
+| `console_check.py` | Stage 1 of the one-command join: whether standard input is a console (`console_stdin`) and the refusal sentence `NOT_A_CONSOLE`; moved out of `vault_credentials.py` | none |
+| `install/launcher.py` | Stage 1 of the one-command join: `<root>\brain-vault.cmd`, naming the current version's interpreter and `start.py` by absolute path (`write`, `stale`, `command`); paths only | none |
 
 ### The team credential relay's side
 
@@ -681,6 +687,30 @@ the tray's message boxes on threads of their own, and `status_text` and `running
 - **Flags, commands and routes:** `start.py install --commit <sha>`; `brain_secrets.py install-update [--commit
   <sha>]`, the only two forms the page's server routes; the result code `bad-commit` (a `--commit` that is not 40
   lowercase hex: nothing started); `BRAIN_VAULT_FROM_CHECKOUT=1` (the checkout guard's development override).
+
+### Stage 1 of the one-command join: the new scripts
+
+Plan `credential-one-command-join-stage1-plan.md`. None reads, writes or sends a credential beyond the rows
+above; they are listed so that the next reader of this file finds them. Modules: `brain_vault.py` and
+`brain_vault_check.py` (credential table), `console_check.py` and `install/launcher.py` (no-credential table);
+`scripts/brain-vault` is the committed macOS launcher (a POSIX script, no Python of its own).
+
+- **`brain_vault.py`:** `main`, `VERBS`, `NOT_BUILT`, `_forward` and `_run_in_console` (`[python, "-I", "-B",
+  start, "cli", "brain_vault.py", *words]` through `subprocess.run`, `shell=False`, the child keeping this
+  console; never a string); prints its usage and refusals.
+- **The relay key in `brain_vault_check.py`:** `_relay_public` loads this computer's relay key from the keychain
+  (`team_relay/keys.py` `load`, a reviewed caller of relay-keychain-read) only to compute its public text and
+  compare it with relay.json; the keychain holds no public key alone, and only the public text leaves the
+  function.
+- **`brain_vault_check.py`:** `main(words)`, `items(root, environ)`, `Item(name, ok, sentence, fix)`,
+  `ConfigurationError` (exit 2), `FixFailed`, `NO_STORE`, `NOT_ADMITTED`; the connectors' Python found by
+  `python` on the PATH, `py -3.13` (Windows) or `python3`, run with `-I -c` as an argument list and reported
+  by its resolved absolute path and version; `_install` writes the restricted lock into a temporary folder
+  and runs pip there (`--require-hashes --no-deps --only-binary=:all:`), never changing an installed version
+  and never the manifested runtime; prints item lines (`main`), never a value.
+- **`console_check.py`:** `console_stdin`, `NOT_A_CONSOLE`.
+- **`install/launcher.py`:** `NAME` (`brain-vault.cmd`), `INCOMPLETE`, `text`, `write` (the file written
+  through `brain-vault.cmd.partial` and `os.replace`), `stale`, `command`.
 
 ### The limit
 

@@ -1,0 +1,346 @@
+"""brain-vault check [--fix]: what this computer has and lacks (plan credential-one-command-join-stage1-plan.md 1-3).
+
+One line per item, "name: yes" or "name: no. <one sentence>", or "name: cannot be read: <reason>" when a store or a
+clone cannot be read (never "no": that would invite the wrong repair). With --fix, each item that is "no" and has a
+fix is repaired, then every item is read again. Exit 0 when every item is yes, 1 when any is not, 2 when the
+configuration cannot be read.
+
+No secret is read into the output: the relay key is loaded only to compare its public text with relay.json, and
+the lines carry names, paths, versions and yes or no. The connectors' Python (design section 10, finding 7, as far
+as stage 1 goes) is reported by its resolved absolute path and version, run only as an argument list with -I, and
+--fix installs into it nothing but the locked packages it lacks, by hash; the manifested runtime is untouched."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import child_process  # noqa: E402
+
+NO_STORE = "Run brain-vault add-computer on a computer already in your store, then brain-vault join here."
+NOT_ADMITTED = "Ask an administrator for brain-vault add-computer (own) or relay-admit --waiting {login}/{computer}."
+PROBE = "import sys; print(sys.executable); print('%d.%d.%d' % sys.version_info[:3])"
+MISSING = ("import json, sys\nfrom importlib import metadata\nmissing = []\nfor name in sys.argv[1:]:\n"
+           "    try:\n        metadata.version(name)\n    except metadata.PackageNotFoundError:\n"
+           "        missing.append(name)\nprint(json.dumps(missing))")
+PIP = ["-m", "pip", "install", "--require-hashes", "--no-deps", "--only-binary=:all:", "--disable-pip-version-check"]
+
+
+class ConfigurationError(Exception):
+    """The store's configuration cannot be read: exit 2."""
+
+
+@dataclass
+class Item:
+    name: str
+    ok: bool | None  # None: cannot be read
+    sentence: str = ""
+    fix: Callable[[], None] | None = None
+
+    def line(self) -> str:
+        if self.ok is None:
+            return f"{self.name}: cannot be read: {self.sentence}"
+        word = "yes" if self.ok else "no"
+        return f"{self.name}: {word}" + (f". {self.sentence}" if self.sentence else "")
+
+
+class FixFailed(Exception):
+    """A fix that did not work; its message is one sentence without a value."""
+
+
+# ---------------------------------------------------------------- seams (a test replaces these)
+
+def _run(args: list[str]) -> tuple[int, str, str]:
+    done = child_process.run(args, capture_output=True)
+    return (done.returncode, done.stdout.decode("utf-8", "replace") if isinstance(done.stdout, bytes) else done.stdout or "",
+            done.stderr.decode("utf-8", "replace") if isinstance(done.stderr, bytes) else done.stderr or "")
+
+
+def _candidates(platform: str = sys.platform) -> list[list[str]]:
+    """The connectors' Python, in order: python on the PATH, py -3.13 (Windows), python3 (elsewhere)."""
+    found: list[list[str]] = []
+    if platform == "win32":
+        for name, extra in (("python", []), ("py", ["-3.13"])):
+            path = shutil.which(name)
+            if path:
+                found.append([path, *extra])
+    else:
+        path = shutil.which("python3")
+        if path:
+            found.append([path])
+    return found
+
+
+def _setup(root: Path, environ: Mapping[str, str]):
+    import setup_store
+
+    return setup_store.Setup(root, say=lambda _text: None, installed=setup_store._installed_root(environ=environ))
+
+
+def _relay_public(person: str, computer: str) -> str:
+    """The public text of this computer's relay key; the private key never leaves this function."""
+    from team_relay import keys
+
+    return keys.public_text(keys.load(person, computer))
+
+
+def _admitted(clone: Path, person: str, computer: str, public: str, policy) -> bool:
+    from team_relay import join
+
+    return join.admitted(clone, person, computer, public, policy)
+
+
+def _clone(repository: str, clone: Path) -> None:
+    from team_relay import join
+
+    join._clone(join.relay_repository(repository), clone)
+
+
+def _repository_of(url: str) -> str:
+    import team_github
+
+    return team_github.repository_of(url)
+
+
+def _user_path() -> tuple[str, int]:
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            return "", winreg.REG_EXPAND_SZ
+    return str(value), kind
+
+
+def _set_user_path(value: str, kind: int) -> None:
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, "Path", 0, kind, value)
+
+
+# ---------------------------------------------------------------- the items
+
+def _lock() -> Path:
+    from install import deps
+
+    return deps.LOCK
+
+
+def _python_item() -> tuple[Item, list[str] | None]:
+    tried = []
+    for command in _candidates():
+        code, out, _err = _run([*command, "-I", "-c", PROBE])
+        lines = out.strip().splitlines()
+        if code == 0 and len(lines) == 2 and os.path.isabs(lines[0]):
+            executable, version = lines
+            return Item("Connectors' Python", True, f"{executable}, {version}"), [executable]
+        tried.append(" ".join(command))
+    sentence = ("No Python answered" + (f" ({', '.join(tried)} tried)" if tried else " (none on the PATH)")
+                + "; install Python 3.13 from python.org, then run brain-vault check again.")
+    return Item("Connectors' Python", False, sentence), None
+
+
+def _lock_blocks(lock: Path) -> dict[str, str]:
+    """name -> its lines of the lock file, the pinned line with its hash lines."""
+    blocks: dict[str, list[str]] = {}
+    current = None
+    for line in lock.read_text("utf-8").splitlines():
+        if line[:1].isalnum():
+            current = line.split("==", 1)[0].strip().lower()
+            blocks[current] = [line]
+        elif current is not None and line.strip() and not line.lstrip().startswith("#"):
+            blocks[current].append(line)
+        else:
+            current = None if not line.strip() or line.startswith("#") else current
+    return {name: "\n".join(lines) for name, lines in blocks.items()}
+
+
+def _install(python: str, missing: list[str], environ: Mapping[str, str]) -> None:
+    from install import deps
+
+    blocks = _lock_blocks(_lock())
+    text = "\n".join(blocks[name] for name in missing) + "\n"
+    with tempfile.TemporaryDirectory(prefix="brain-vault-check-") as folder:
+        restricted = Path(folder) / "requirements.lock"
+        restricted.write_text(text, "utf-8")
+        code, _out, err = _run([python, "-I", *PIP, *deps.wheelhouse_arguments(dict(environ)), "-r", str(restricted)])
+    if code != 0:
+        raise FixFailed(f"pip could not install {', '.join(missing)}: {err.strip()[-600:]}")
+
+
+def _packages_item(python: list[str] | None, environ: Mapping[str, str]) -> Item:
+    name = "Locked packages there"
+    if python is None:
+        return Item(name, False, "There is no connectors' Python to check.")
+    from install import deps
+
+    names = sorted(deps.locked_names(_lock()))
+    code, out, err = _run([*python, "-I", "-c", MISSING, *names])
+    try:
+        missing = json.loads(out.strip().splitlines()[-1]) if code == 0 else None
+    except (ValueError, IndexError):
+        missing = None
+    if not isinstance(missing, list):
+        return Item(name, None, f"{python[0]} could not list its packages ({err.strip()[-200:] or 'no answer'})")
+    if not missing:
+        return Item(name, True)
+    return Item(name, False, f"{python[0]} lacks {', '.join(missing)}; brain-vault check --fix installs them by hash.",
+                lambda: _install(python[0], missing, environ))
+
+
+def _store_item(name: str, store) -> tuple[Item, object | None]:
+    """yes when (person, computer) is in the store's policy; the opened store for the relay items."""
+    from secret_store import SecretStoreError
+
+    if not store.config.get("person") or not store.checkpoint_path.exists():
+        return Item(name, False, NO_STORE), None
+    try:
+        opened = store.open()
+    except SecretStoreError as error:
+        return Item(name, None, str(error)), None
+    if (store.config["person"], store.config["computer"]) in opened.policy.computers:
+        return Item(name, True), opened
+    return Item(name, False, NO_STORE), None
+
+
+def _relay_items(setup, team, opened, url: str) -> list[Item]:
+    from secret_store import SecretStoreError
+
+    try:
+        clone = Path(setup.relay_clone())
+    except (SecretStoreError, OSError) as error:
+        return [Item("Relay clone in the layout", None, str(error))]
+    try:
+        repository = _repository_of(url)
+    except Exception as error:  # noqa: BLE001 - a malformed URL in the configuration
+        return [Item("Relay clone in the layout", None, f"team_repo_url is not a repository address ({error})")]
+    has_clone = (clone / ".git").is_dir()
+    clone_item = (Item("Relay clone in the layout", True) if has_clone else
+                  Item("Relay clone in the layout", False, f"{clone} is not cloned; brain-vault check --fix clones it.",
+                       lambda: _clone(repository, clone)))
+    person, computer = team.config["person"], team.config["computer"]
+    sentence = NOT_ADMITTED.format(login=person, computer=computer)
+    if opened is None:
+        relay = Item("relay.json names this key", False, sentence)
+    elif not has_clone:
+        relay = Item("relay.json names this key", False, "The relay clone is missing; run brain-vault check --fix.")
+    else:
+        try:
+            public = _relay_public(person, computer)
+        except SecretStoreError:
+            relay = Item("relay.json names this key", False, sentence)
+        else:
+            relay = Item("relay.json names this key", _admitted(clone, person, computer, public, opened.policy),
+                         "")
+            if not relay.ok:
+                relay.sentence = sentence
+    return [relay, clone_item]
+
+
+def _on_path(root: Path, value: str) -> bool:
+    wanted = os.path.normcase(os.path.normpath(str(root)))
+    return any(os.path.normcase(os.path.normpath(os.path.expandvars(part.strip()))) == wanted
+               for part in value.split(";") if part.strip())
+
+
+def _append_path(root: Path) -> None:
+    value, kind = _user_path()
+    if not _on_path(root, value):
+        _set_user_path(f"{value.rstrip(';')};{root}" if value.strip() else str(root), kind)
+
+
+def _launcher_items(installed: Path) -> list[Item]:
+    from install import launcher
+
+    problem = launcher.stale(installed)
+    current = (Item("Launcher current", True) if problem is None else
+               Item("Launcher current", False, problem.rstrip(".") + "; brain-vault check --fix writes it.",
+                    lambda: _write_launcher(installed)))
+    try:
+        value, _kind = _user_path()
+    except OSError as error:
+        return [current, Item("Root on PATH", None, f"the user's Path cannot be read ({error.strerror or error})")]
+    path = (Item("Root on PATH", True) if _on_path(installed, value) else
+            Item("Root on PATH", False, f"{installed} is not on your user Path; brain-vault check --fix adds it "
+                 "(open a new terminal afterwards).", lambda: _append_path(installed)))
+    return [current, path]
+
+
+def _write_launcher(installed: Path) -> None:
+    from install import launcher, switch
+
+    try:
+        launcher.write(installed)
+    except (switch.SwitchError, OSError) as error:
+        raise FixFailed(f"the launcher could not be written ({error})") from None
+
+
+def items(root: str | os.PathLike, environ: Mapping[str, str]) -> list[Item]:
+    """Every item of this computer, in the plan's order. ConfigurationError when the configuration cannot be read."""
+    import setup_store
+    from secret_store import SecretStoreError
+
+    setup = _setup(Path(root), environ)
+    python_item, python = _python_item()
+    found = [python_item, _packages_item(python, environ)]
+    try:
+        url = setup.config().get("team_repo_url")
+        personal, team = setup.stores(force_on=True)
+    except (setup_store.SetupError, SecretStoreError, OSError, ValueError, KeyError) as error:
+        raise ConfigurationError(str(error)) from None
+    found.append(_store_item("Personal store", personal)[0])
+    if url:
+        team_item, opened = _store_item("Team store", team)
+        found.append(team_item)
+        found.extend(_relay_items(setup, team, opened, url))
+    if setup.installed is not None:
+        found.extend(_launcher_items(Path(setup.installed)))
+    return found
+
+
+def _root(environ: Mapping[str, str]) -> Path:
+    import setup_store
+
+    installed = setup_store._installed_root(environ=environ)
+    return installed if installed is not None else setup_store._brain_root()
+
+
+def main(words: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
+    words = list(sys.argv[1:] if words is None else words)
+    if words not in ([], ["--fix"]):
+        print("Usage: brain-vault check [--fix]", file=sys.stderr)
+        return 2
+    environ = os.environ if environ is None else environ
+    try:
+        root = _root(environ)
+        found = items(root, environ)
+        if words == ["--fix"]:
+            for item in found:
+                if item.ok is False and item.fix is not None:
+                    try:
+                        item.fix()
+                    except FixFailed as error:
+                        print(f"{item.name}: fix failed: {error}")
+                    except Exception as error:  # noqa: BLE001 - one item's repair never stops the others
+                        print(f"{item.name}: fix failed: {type(error).__name__}: {error}")
+            found = items(root, environ)
+    except ConfigurationError as error:
+        print(f"The configuration cannot be read: {error}", file=sys.stderr)
+        return 2
+    for item in found:
+        print(item.line())
+    return 0 if all(item.ok for item in found) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
