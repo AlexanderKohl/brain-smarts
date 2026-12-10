@@ -180,8 +180,11 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(listed["plan"][-1]["files"], sorted(config["serial"]))
         everything = [f for p in listed["plan"] for f in p["files"]]
         self.assertEqual(len(everything), len(set(everything)))
-        self.assertIn("shared/skills/manage-credentials/tests/test_secret_store_round9.py", listed["excluded"])
-        self.assertNotIn("shared/skills/manage-credentials/tests/test_secret_store_round9.py", everything)
+        self.assertIn("shared/skills/manage-credentials/tests/test_secret_store_round9.py", config["runner_excluded"])
+        for excluded in config["runner_excluded"]:
+            self.assertTrue((BRAIN / excluded).is_file(), excluded)
+            self.assertIn(excluded, listed["excluded"])
+            self.assertNotIn(excluded, everything)
 
     def test_t25_only_with_list_and_run_and_a_stranger_refused(self) -> None:
         nine = [plain("nine", f"test_n{i}.py") for i in range(9)]

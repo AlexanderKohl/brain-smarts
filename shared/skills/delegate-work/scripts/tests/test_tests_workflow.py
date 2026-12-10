@@ -35,7 +35,8 @@ CONTRACT_JOBS = 2
 REQUIRED = ["cryptography", "cffi", "pycparser", "keyring", "jaraco.classes", "jaraco.context",
             "jaraco.functools", "more-itertools", "six", "PyYAML", "pypdf"]
 WINDOWS_ONLY = ["pillow", "pystray", "pywin32-ctypes"]
-LINUX_ONLY = ["secretstorage", "jeepney"]
+# keyring's Linux-only dependencies, at the versions pip freeze showed on the first runner run.
+LINUX_ONLY = {"jeepney": "0.9.0", "secretstorage": "3.5.0"}
 PIN = re.compile(r'^([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9.+!-]+)\s*(?:;\s*(.+?))?\s*'
                  r'(\s--hash=\S+(?:\s+--hash=\S+)*)?$')
 
@@ -204,10 +205,11 @@ class TestsWorkflow(unittest.TestCase):
         for name in WINDOWS_ONLY:
             self.assertEqual(pins.get(name), 'sys_platform == "win32"', name)
 
-    def test_linux_only_dependencies_are_not_listed(self):
-        text = REQUIREMENTS.read_text(encoding="utf-8").lower()
-        for name in LINUX_ONLY:
-            self.assertNotIn(name, text)
+    def test_linux_only_packages_carry_the_linux_marker(self):
+        pins = {normal(PIN.match(line).group(1)): (PIN.match(line).group(2), PIN.match(line).group(3))
+                for line in requirement_lines()}
+        for name, version in LINUX_ONLY.items():
+            self.assertEqual(pins.get(name), (version, 'sys_platform == "linux"'), name)
 
     def test_preflight_workflow_is_unchanged(self):
         try:

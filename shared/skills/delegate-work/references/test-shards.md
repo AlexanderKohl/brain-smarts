@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-11T00:24:19+10:00
-updated: 2026-12-11T00:24:19+10:00
+updated: 2026-12-11T01:19:26+10:00
 owner: brain-owner
 ---
 
@@ -29,9 +29,14 @@ The mechanics' full suite runs in shards, with the same command on GitHub's runn
 - **The config** `config/test-shards.json`: `runner_shards` 16, `runner_jobs` 2, `runner_python`
   3.13, `contained`, `serial` (files that fail under load and pass alone:
   `test_secret_store_cli.py`, `test_secret_store_restore_cli.py`), `runner_excluded` (file to the
-  reason it cannot run on the runner; first `test_secret_store_round9.py`, whose tray tests import
-  `vault_tray`), `shard_cost_mb`, `rerun_limit` 5, `file_timeout_seconds` 1800,
+  reason it cannot run on the runner, in the form `N of M tests need Windows: <why>`; first
+  `test_secret_store_round9.py`, whose tray tests import `vault_tray`, then the seventeen credential
+  files whose every failure on the first runner run, commit 1f00357, needed Windows: Windows paths and
+  commands, `ctypes.windll`, `icacls`, `USERPROFILE`, and `start.py`, which refuses off Windows),
+  `shard_cost_mb`, `rerun_limit` 5, `file_timeout_seconds` 1800,
   `shard_margin_seconds` 300 and `weights` (seconds per file, written only by `weigh`).
+- **Held back from the runner.** Whole-file exclusion holds 359 tests in those 17 files back from the
+  runner; they run on the computer through `--remainder`. Per-test skips in those files are the follow-up.
 - **The split** is deterministic from the config: with N of 2 or more the `serial` files are shard
   N, run one after another (its result records `jobs` 1, whatever `--jobs` was); the rest go longest-processing-time-first by weight to shards 1 to N-1
   (a file without a weight gets the median). With one shard, every file, the serial ones last.

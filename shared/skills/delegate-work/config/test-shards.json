@@ -10,6 +10,23 @@
     "shared/skills/manage-credentials/tests/test_secret_store_restore_cli.py"
   ],
   "runner_excluded": {
+    "shared/skills/manage-credentials/tests/test_admin_page_failure_paths.py": "1 of 11 tests need Windows: expects the copy line in Windows form (python, backslashes), the page writes python3 and slashes off Windows",
+    "shared/skills/manage-credentials/tests/test_admin_page_forms.py": "1 of 14 tests need Windows: expects the copy line in Windows form (python, backslashes), the page writes python3 and slashes off Windows",
+    "shared/skills/manage-credentials/tests/test_agent_connections.py": "1 of 9 tests need Windows: the Windows runtime folder test builds a WindowsPath, which cannot be made on Linux",
+    "shared/skills/manage-credentials/tests/test_credential_paths_runtime.py": "1 of 6 tests need Windows: the tray-dialog scenario uses ctypes.windll",
+    "shared/skills/manage-credentials/tests/test_install_4a_unit.py": "1 of 29 tests need Windows: the ACL repair row reads the user SID through ctypes.WinDLL (advapi32)",
+    "shared/skills/manage-credentials/tests/test_install_4b_unit.py": "4 of 34 tests need Windows: icacls, and start.py refuses off Windows (decision 6)",
+    "shared/skills/manage-credentials/tests/test_install_4c_unit.py": "1 of 42 tests need Windows: the admitted git is a Windows path (C:\\Git\\cmd\\git.exe) whose folder Linux cannot split",
+    "shared/skills/manage-credentials/tests/test_install_migrate_unit.py": "4 of 24 tests need Windows: the installed root follows USERPROFILE only on Windows (HOME elsewhere), and start.py refuses off Windows",
+    "shared/skills/manage-credentials/tests/test_r1_a_recovery.py": "4 of 19 tests need Windows: start.py refuses off Windows (decision 6)",
+    "shared/skills/manage-credentials/tests/test_r1_a_start.py": "7 of 16 tests need Windows: start.py refuses off Windows (decision 6)",
+    "shared/skills/manage-credentials/tests/test_r2_m_migrate.py": "5 of 27 tests need Windows: the installed root follows USERPROFILE only on Windows (HOME elsewhere)",
+    "shared/skills/manage-credentials/tests/test_r2_r_rollback.py": "9 of 18 tests need Windows: start.py refuses off Windows (decision 6), and subprocess.CREATE_NO_WINDOW",
+    "shared/skills/manage-credentials/tests/test_r3_t_recovery.py": "1 of 49 tests need Windows: start.py refuses off Windows (decision 6)",
+    "shared/skills/manage-credentials/tests/test_r4_w_migrate.py": "1 of 18 tests need Windows: a relative PORTABLE_VAULT_PATH is joined with a backslash, read as part of the file name on Linux",
+    "shared/skills/manage-credentials/tests/test_r7_z_fixes.py": "2 of 19 tests need Windows: repair rows expect Windows paths (backslashes, C:\\Users above the profile)",
+    "shared/skills/manage-credentials/tests/test_r8_aa_fixes.py": "2 of 14 tests need Windows: repair rows expect Windows paths with backslashes",
+    "shared/skills/manage-credentials/tests/test_secret_store_repo.py": "1 of 10 tests need Windows: removing a refused clone sets every path to read-write 0600, which on Linux takes the execute bit from its folders, so the clone stays",
     "shared/skills/manage-credentials/tests/test_secret_store_round9.py": "two OneBuilder tests import vault_tray, which binds ctypes.windll at import, without a skip"
   },
   "shard_cost_mb": 558,
