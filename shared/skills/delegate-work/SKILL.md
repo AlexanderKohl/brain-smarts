@@ -11,8 +11,16 @@ script_paths:
   - /shared/skills/delegate-work/scripts/results.py
   - /shared/skills/delegate-work/scripts/full_run.py
   - /shared/skills/delegate-work/scripts/machine_check.py
+  - /shared/skills/delegate-work/scripts/cards.py
+  - /shared/skills/delegate-work/scripts/packet_text.py
+  - /shared/skills/delegate-work/scripts/slices.py
+  - /shared/skills/delegate-work/scripts/waves.py
+  - /shared/skills/delegate-work/scripts/run_metrics.py
+  - /shared/skills/delegate-work/scripts/test_shards.py
+  - /shared/skills/delegate-work/scripts/test_shards_local.py
+  - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-09T18:24:25+10:00
+updated: 2026-12-11T03:39:04+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -76,8 +84,10 @@ state.
 - close a run, recording the host and whether packets actually ran in parallel
 - refuse a run or packet past the context guard or after a compaction, and clear a compaction
   marker once the handover checkpoint is committed (`checkpoint-done`)
+- create, check, record the paper check of and print briefs from a development card; record the
+  conductor's answers to a worker's questions (`answer`)
 
-The script writes only inside `/temp/delegation/runs/` and `/temp/conductor/compacted/`. Workers write only their result file
+The script writes only inside `/temp/delegation/runs/`, `/temp/delegation/cards/` and `/temp/conductor/compacted/`. Workers write only their result file
 and artifacts inside the run folder unless a packet explicitly widens `writes`.
 
 ## Required inputs
@@ -126,6 +136,22 @@ python shared/skills/delegate-work/scripts/delegation.py new-packet \
   --acceptance "one row per skill naming each missing section" --context-tokens 133000
 #    a packet that changes code (--check-level small, ordinary or whole-build) also takes
 #    --test-command "<the project's affected-tests command, worker mode and base included>"
+#    at ordinary or whole-build also --card PATH [--card-role build|test-writer]
+#    [--tests-first RUN/PACKET] [--card-slice S<n> --card-wave N], or --no-card REASON
+#    (see "Development cards"); next-wave writes the slice packets
+
+# development cards (see "Development cards")
+python shared/skills/delegate-work/scripts/delegation.py new-card --title T --run RUN [--parent ID]
+python shared/skills/delegate-work/scripts/delegation.py check-card --card PATH
+python shared/skills/delegate-work/scripts/delegation.py paper-check --card PATH --model NAME \
+  --verdict pass|fail --result PATH
+python shared/skills/delegate-work/scripts/delegation.py card-brief --card PATH --for paper|review
+python shared/skills/delegate-work/scripts/delegation.py next-wave --run RUN --card PATH \
+  [--tests-first RUN/PACKET] [--done S<n> ...] [--dry-run] --context-tokens N
+
+# a worker's result with status question: record the answers, then resume that worker
+python shared/skills/delegate-work/scripts/delegation.py answer --run RUN --packet W01 \
+  --answer "1=TEXT" [--answer ...] [--owner-override REASON]
 
 # 3. hand each packet to the host's subagent facility (see hosts/)
 python shared/skills/delegate-work/scripts/delegation.py dispatch-prompt \
@@ -146,6 +172,11 @@ python shared/skills/delegate-work/scripts/delegation.py checkpoint-done --sessi
 # the conductor's full suite, one run per machine (a worker never starts one)
 python shared/skills/delegate-work/scripts/full_run.py run --repo <project-repo> [--name LABEL]   [--timeout 3600] [--poll 2] -- <full-suite command...>
 python shared/skills/delegate-work/scripts/full_run.py latest --repo <project-repo>
+
+# the suite in shards
+python shared/skills/delegate-work/scripts/test_shards.py run --shard K --shards N
+python shared/skills/delegate-work/scripts/test_shards_local.py [--remainder]
+python shared/skills/delegate-work/scripts/test_shards_read.py --commit SHA
 
 # tests
 python -m unittest discover -s shared/skills/delegate-work/scripts/tests
@@ -183,6 +214,11 @@ run covered the same tree; `125` for a shared result of a different tree (never 
 caller's change); `124` when the wait timed out. `full_run.py latest` prints the last result,
 with `same_tree` against the caller's tree, and runs nothing (exit `1` when there is none).
 
+## The test shards
+
+Runner and computer:
+[`references/test-shards.md`](references/test-shards.md).
+
 ## Packet fields
 
 | Field | Values | Meaning |
@@ -195,9 +231,12 @@ with `same_tree` against the caller's tree, and runs nothing (exit `1` when ther
 | `model` | `inherit` (default) or a name | Honoured only where the host allows a model choice. The result records what actually ran. `--model-reason` is required on every packet, `inherit` included (7 Nov 2026). |
 | `max_tool_calls`, `max_output_words` | integers | Soft budgets the worker is told to respect. |
 | `context_refs` | repository-root paths | What the worker reads. References, never copied prose. Each must exist. |
+| `card`, `card_hash`, `card_role` | path, hash, `build` or `test-writer` | Written by `--card` at `ordinary` or `whole-build`: the frozen development card, its `checked_hash`, and the role (`--card-role`, default `build`). |
+| `no_card_reason` | text | Written by `--no-card REASON` instead of a card: the conductor's reason in words. |
+| `tests_first`, `tests_first_hash` | path, hash | Written by `--tests-first RUN/PACKET` on a build packet from an examples-first card: the test-writer result and its file hash. |
 | `--fact LABEL=COMMAND` | repeatable | Runs the command at packet time and pastes its output into the packet. A packet quotes only facts the conductor verified by a command in the same session; a count typed from memory is a hint, and the packet says so. |
 
-Budget: a run holds at most four packets (`max_workers`, `SMART-RULE-0024`). A run opened with `--plan PATH --max-workers N` may hold up to eight, when `PATH` names an approved build plan that gives each packet its own write paths, no two packets sharing one, and fixes every interface between the packets; the conductor approves the plan before the run opens, RUN.md records it as `plan:`, and `close-run` and `summarise` print it. The machine limit of `SMART-RULE-0037` still applies, and the lower number wins. `--trial-workers N --trial-reason TEXT` stays, unchanged (five to eight today), as the mechanism for a measured trial beyond eight, which `SMART-RULE-0024` asks for before eight is raised (such a trial also raises its cap); it may not be combined with `--plan`, and `close-run` and `summarise` print its `trial` fields.
+Budget: a run holds at most four packets (`max_workers`, `SMART-RULE-0024`). A run opened with `--plan PATH --max-workers N` may hold up to eight, when `PATH` names an approved build plan that gives each packet its own write paths, no two packets sharing one, and fixes every interface between the packets; the conductor approves the plan before the run opens, RUN.md records it as `plan:`, and `close-run` and `summarise` print it. The machine limit of `SMART-RULE-0037` still applies, and the lower number wins. A development card whose Slices pass `check-card` is such a plan (`--plan <card>`): five to eight only for a card whose slices all have `waits: none`; a card with waits runs inside four. `--trial-workers N --trial-reason TEXT` stays, unchanged (five to eight today), as the mechanism for a measured trial beyond eight, which `SMART-RULE-0024` asks for before eight is raised (such a trial also raises its cap); it may not be combined with `--plan`, and `close-run` and `summarise` print its `trial` fields.
 
 ### Choosing a worker's model and effort
 
@@ -269,14 +308,56 @@ is the entry test for work that runs without that review.
   example of that mistake is added, the version is raised, and the models that use that kind are
   marked again.
 
+## Development cards
+
+A **development card** is the frozen specification a build packet at check level `ordinary` or
+`whole-build` is made from. It is the approved plan `SMART-RULE-0024` asks for: `new-packet
+--card` puts it first in `context_refs` and records its hash, so the worker builds what was
+checked and nothing later. A card of `SMART-RULE-0043` (a task record with a `team`) is a **task
+card**; the two are different things.
+
+Who writes what:
+
+- the conductor writes the intent: the outcome, for whom, and what must not change;
+- the design worker (`design-worker`) writes the card from it and runs `check-card` until PASS;
+- another model checks it on paper, from `card-brief --for paper`; the conductor records the
+  verdict with `paper-check`;
+- for a risky card (`examples_first: true`), a test writer (`test-writer`) turns its examples into
+  failing tests before any build packet.
+
+The normal order:
+
+1. `new-run` (design), `new-card`, then a `none` packet for the design worker with the card as
+   its write path; the worker runs `check-card` until PASS;
+2. the conductor runs `check-card` (idempotent) and `card-brief --for paper`, sends a review
+   packet to another model, and records `paper-check --verdict pass`;
+3. examples-first only: in a run of its own, `next-wave` writes the test-writer packet with the
+   test paths of the card's Slices; the worker, `validate-result`;
+4. `new-run` (build) with `--max-workers` equal to the slices, then `next-wave --run RUN --card
+   PATH [--tests-first RUN/PACKET]` writes each ready wave and prints its dispatch lines; run it
+   again as each wave validates, until `all <n> slices done`. The Slices grammar, `project_root`, checks, waves
+   and `next-wave`'s order are in `references/slices.md`;
+5. the workers, with `question`, `answer` and resume at most twice; `validate-result` checks the
+   frozen hashes and the Definition of Done;
+6. `card-brief --for review`, the review of the diff, the merge.
+
+An edit to a card after its packet was written fails that packet's `validate-result`; the
+conductor re-creates the packet or reverts the edit. The one recorded exception is `--no-card
+REASON`: the conductor says in words why this build at `ordinary` or `whole-build` has no card,
+and the packet keeps the reason for review.
+
 ## Outputs
 
 - `RUN.md`: run manifest with the reason for parallel work and, after synthesis, what was
-  routed where
-- `WNN.md`: one packet per worker
+  routed where; after `close-run`, `parallel_metrics` (packets, widest wave, elapsed minutes),
+  which `summarise` prints
+- `WNN.md`: one packet per worker; a slice packet also carries `card_slice` and `card_wave`
 - `WNN.result.md`: the worker's report with `status`, `host`, `model`, `changed_paths`,
   `validation`, `artifacts`, and the sections Summary, Conclusion, Verified, Assumed or
-  unverified, Negative findings, Sources, Facts to route, Open questions, Suggested tasks
+  unverified, Negative findings, Sources, Facts to route, Open questions, Suggested tasks;
+  a card-bound result also has `## Definition of Done`. `status` may be `question`; `answer` adds
+  `rounds` (absent means 0) and, past two rounds, `owner_override`
+- `/temp/delegation/cards/CARD-<YYYYMMDD>-<HHMMSS>-<slug>.md`: a development card
 - artifacts the worker wrote inside the run folder
 - the `summarise` output the conductor uses for synthesis
 
@@ -319,30 +400,18 @@ is handing over the lossy copy and keeping the original. When several packets bu
 page that way, what ships is several people's reading of a description of a picture, and
 the first person to notice is the owner.
 
-**So, for any packet whose output is something a person looks at:**
-
-1. **Name the artefact by path, in the packet.** The mockup, the screenshot, the page it
-   must match. `/library/skills/ui-mockup/` builds these against the product's own
-   stylesheet; they live under `temp/ui-mockup/` and are gitignored, so a path in a task
-   record is not a path in a packet. **The packet must carry it.**
-2. **Say the artefact is the target and the prose is the commentary.** Then say what
-   happens when they disagree: the thing the owner approved wins, and the worker says so
-   in its report rather than silently choosing.
-3. **Ask for the difference list as the deliverable.** *Open the mockup, open the built
-   page, list every way they differ* - that list is the work, and it is the part a worker
-   cannot produce from prose.
-4. **Require the check that would have caught it.** See below.
-
-**A page with no harness goes unseen.** When every other page has something that opens it
-in a real browser and measures what it drew, the one page without it is the one whose
-defects survive. So a packet that builds or changes a screen **states which harness will
-measure it**, and when none exists, writing it is part of the packet rather than a follow-up.
-A page with no harness is a page whose only check is the owner.
+**So the card's Screen states section names, for each state a person sees, the artefact it must
+match by path** (a mockup from `/library/skills/ui-mockup/`, under the gitignored
+`temp/ui-mockup/`, so the packet must carry the path), and the packet carries the card. The
+artefact is the target and the prose the commentary; where they disagree the approved artefact
+wins and the worker says so. The deliverable is the list of every difference between artefact
+and built page, and the packet states which harness measures the page, writing one when none
+exists: a page with no harness is a page whose only check is the owner.
 
 ## Permissions
 
 - read access to the repository
-- write access only under `/temp/delegation/runs/`
+- write access only under `/temp/delegation/runs/` and `/temp/delegation/cards/`
 - no Git operations, no credentials, no external systems
 
 ## What a packet must ask for, when a fix has already failed once
@@ -354,16 +423,9 @@ fix is one more theory, and the symptom can survive all of them.
   **evidence before a change**: what the code saw, in the words it will print, in the place the owner
   can read it. A worker that refutes the conductor's diagnosis and stops has finished the job; say
   that in the packet, so refuting is not read as failing.
-- **Require the cost, measured.** *A walk that cannot state its own cost is not finished.* Ask for
-  the number on the user's own data or capture - latency in milliseconds, items processed, frame
-  cost under load - and the packet says which capture. A design settled on a guess about scale is
-  settled twice.
-- **Name what the packet does not cover.** The worker reports what the change still cannot do, and
-  whether anybody has seen it work on the real system. *Nobody has seen this on a real user's data* is a
-  sentence a report should be able to contain.
-- **Say what a report must contain that nobody hopes for.** The number that did not move, the
-  expectation that did not hold, the defect the worker introduced and fixed on the way. A report of
-  successes only is a report that has to be read twice.
+- **Require the cost measured on the user's own data, what was not seen working, and what nobody
+  hopes for:** a card-bound result answers these as Definition of Done items D7 and D8; a packet
+  without a card asks for them in its acceptance, naming the capture.
 
 ## Failure behaviour
 
@@ -398,9 +460,40 @@ fix is one more theory, and the symptom can survive all of them.
   warning rather than an error: reporting real files as missing teaches the conductor to read
   past the validator, which is worse than the noise it was trying to prevent. A
   worker may list either form; absolute paths resolve and read plainly in a report.
-- A worker that needs an owner decision stops with `status: blocked` and the question. The
-  conductor asks the owner; workers never guess at targets, tenants or permissions
-  (`SMART-RULE-0021`).
+- A worker asks the conductor through a result with `status: question`: numbered questions under
+  Open questions, each with a `Proposed answer:` line. `validate-result` announces it (`QUESTION`
+  line, exit 0) only when the result is otherwise valid. The conductor answers from the card, the
+  design worker or another result, runs `answer` (the answers go under `## Answers` in the packet,
+  the result returns to `pending`, the resume prompt is printed) and resumes the same worker. At
+  most two rounds; then the question goes to the owner or the packet is rewritten
+  (`--owner-override REASON` continues). `answer` refuses a result not asking, a missing packet or
+  result, an `--answer` that is not `N=TEXT`, a question answered twice, an unknown or unanswered
+  question and an invalid `rounds`. A decision only the owner can take – a target, a tenant, a
+  permission – is `status: blocked` with the question; workers never guess (`SMART-RULE-0021`).
+- `new-packet` at `ordinary` or `whole-build` refuses a packet without exactly one of `--card` and
+  `--no-card`, a blank `--no-card` reason, `--card-role` or `--tests-first` without `--card`, and
+  a card that has not passed `check-card` and `paper-check` at its current hash. The hash covers
+  the body and the steering fields `check_level`, `examples_first`, `risk_areas` and
+  `design_model`. A build packet from an examples-first card needs `--tests-first RUN/PACKET`
+  naming, inside the runs folder, a test-writer packet of the same card and hash whose result
+  validates, is `completed`, and changed at least one path outside its run folder, all inside its
+  write paths. At `none` and `small`, `--card` and `--no-card` are refused.
+- `paper-check` refuses the card's own `design_model` as reviewer, a card changed since
+  `check-card`, and a `--result` naming no file. `check-card` clears a paper check whose hash no
+  longer matches, with a warning. Card and `answer` writes replace a file whole or leave it as it
+  was.
+- `validate-result` on a completed card-bound result fails an unticked Definition of Done item, an
+  item without evidence, and `[-]` (not applicable) anywhere but D2 of a packet without
+  `tests_first`; and a card or `tests_first` result changed or missing since the packet.
+- `check-card` fails Slices outside the fixed form (findings K16 to K30): prose, a faulty block,
+  slices sharing or nesting a write path, unknown or cyclic waits, an interface used without a
+  wait or a Contract id, a changed Surface file no slice writes, more slices than a run holds. A
+  passing card prints its waves before PASS. `next-wave` refuses a closed run, a card
+  `cards.prepare` refuses, slice findings, an unknown `--done`, a run holding the card at another
+  hash, too small a budget (naming the `--max-workers` to open with) and an incomplete packet; a
+  refused `new-packet` stops the wave and keeps the packets already written. `new-run --plan
+  <card>` refuses an unchecked, changed or failing card, and more than four workers when its
+  slices wait. Every message is in `references/slices.md`.
 - On a host with no parallel subagent facility, the conductor runs packets in sequence in its
   own session and records `parallel: no`. It never claims parallel execution that did not happen.
 
@@ -412,7 +505,8 @@ logger.
 
 ## State, knowledge and task update behaviour
 
-The script updates nothing outside the run folder. The conductor routes outcomes. A worker's
+The script updates nothing outside the run folder and `/temp/delegation/cards/`, where `new-card`,
+`check-card` and `paper-check` write development cards. The conductor routes outcomes. A worker's
 `Suggested tasks` become `/memory/tasks/` records only when the conductor decides they represent
 outstanding work under CONTRACT section 9.3.
 
@@ -457,10 +551,8 @@ handing work over, not only before committing.
 - **A run refuses a write path an earlier packet of the same run named**, even after that worker
   has finished, and a folder path overlaps every file under it. Open a new run for the next
   batch, and give parallel workers their own test folders, moving the tests together after review.
-- **Set the tool-call budget on a build packet.** The default (`max_tool_calls`, 15) suits a
-  read-only question; a careful worker on a build stops `blocked` at the cap before writing
-  anything. Allow about 35 calls per module built with fail-first tests, raise
-  `--max-output-words`, and keep a packet to two or three modules.
+- **Set the tool-call budget on a build packet** from the card's Slices (`tool_calls`; the default of 15 suits
+  a read-only question; about 35 calls per module built with fail-first tests).
 - **Do not put counts in acceptance criteria unless verified at packet time.** An expected
   count typed from memory is often stale. Workers can handle it, but a stale number invites a
   worker to force the data to fit.
@@ -480,6 +572,8 @@ handing work over, not only before committing.
   STATE-HISTORY.md, entry "Checkpoint of 27 October 2026, 08:50".
 
 ## Lessons for the conductor role
+
+- **A runner pass is the full run** of its commit (`test_shards_read.py`).
 
 - **Facts are computed, not remembered.** Use `--fact` for every count or identifier the
   objective relies on. A stale number in a packet is the conductor's error, not the worker's.
@@ -526,10 +620,8 @@ sitting idle waiting on an answer the design thread could have had an hour earli
 owner ends up answering the same question twice, to two agents, from two framings, which is how
 a decision drifts without anybody noticing.
 
-**Asking.** Put the decisions as one numbered set, each with a concrete recommendation, so the
-owner can answer with numbers (`SMART-RULE-0010`). Ask them all at once, at the end, rather than
-one at a time through the design: a decision made early against a half-drawn design is often
-re-opened by the finished one.
+**Asking.** Ask all decisions at once, at the end, in the format of a card's Open questions
+(numbered, each with `Recommended:`; `SMART-RULE-0010`).
 
 **Recording.** The answers go in the canonical specification, in its own decisions section,
 with the date and the word *accepted*. The proposal or artifact is updated to match, so the

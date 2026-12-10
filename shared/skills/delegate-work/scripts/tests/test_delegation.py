@@ -87,6 +87,10 @@ class DelegationTestCase(unittest.TestCase):
         if ("--check-level" in extra and extra[extra.index("--check-level") + 1] in ("small", "ordinary", "whole-build")
                 and "--test-command" not in extra):
             reason = (*reason, "--test-command", TEST_COMMAND)
+        # Ordinary and whole-build need a development card; a test about cards passes its own flag.
+        if ("--check-level" in extra and extra[extra.index("--check-level") + 1] in ("ordinary", "whole-build")
+                and "--card" not in extra and "--no-card" not in extra):
+            reason = (*reason, "--no-card", "test fixture")
         return run_cli(*self.common, "new-packet", "--context-tokens", "1000", "--run", run,
                        "--title", "Audit skills", "--objective", "Check every SKILL.md.", *reason, *extra)
 

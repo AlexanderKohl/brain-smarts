@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[5]
 SCRIPT = ROOT / "shared/skills/tasks/scripts/scheduled_review.py"
@@ -166,7 +167,18 @@ class ScheduledReviewTest(unittest.TestCase):
             # the Vault Agent's timer found the team package folder unwritable
             (other / "state" / "brain-team-secrets-alec.package.upkeep-error").write_text(
                 "the recovery package could not be written (PermissionError)", encoding="utf-8")
-            problem = scheduled_review.secrets_package(root)
+            # On a computer where the Vault is installed, load_config reads the installed config\ and
+            # ignores brain_root by design (no checkout fallback), so the check would read this
+            # computer's real store instead of the fixture. Hide the installed layout, as the
+            # manage-credentials tests do; nothing about how the check reads a package changes.
+            scripts = str(SCRIPT.parent.parent.parent / "manage-credentials" / "scripts")
+            if scripts not in sys.path:
+                sys.path.insert(0, scripts)
+            from secret_store import store_ops
+            with mock.patch.object(store_ops, "installed_layout", return_value=None):
+                problem = scheduled_review.secrets_package(root)
+            self.assertIsNotNone(problem, "secrets_package found no problem: the fixture's team package "
+                                          "upkeep error was not read (is another configuration in use?)")
             self.assertIn("team store", problem)
             self.assertIn("upkeep failed", problem)
             self.assertIn("PermissionError", problem)

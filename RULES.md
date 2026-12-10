@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-12-09T08:47:22+10:00
+updated: 2026-12-10T17:56:43+10:00
 owner: brain-owner
 ---
 
@@ -427,7 +427,7 @@ Contract sections and when to read them, in section order:
 ## SMART-RULE-0024 – Delegated parallel work
 
 - Delegate to another agent only work that is independent, bounded and consumable as a
-  compressed result: one clear outcome, no back-and-forth with sibling workers, and a result
+  compressed result: one clear outcome, no running conversation with sibling workers, and a result
   the conductor can use without the worker's reasoning. Before dispatching, state in one line
   why parallel workers beat doing the work in sequence. Tightly coupled reasoning, sequential
   implementation and work that needs constant shared state stay with one agent.
@@ -449,15 +449,21 @@ Contract sections and when to read them, in section order:
   task-list updates the work needs and the commit. A session that wants work done in parallel,
   or kept apart, uses a packet.
 - Workers start isolated by default. A packet that forks the conductor's context states why.
-- **A build that carries risk starts from an approved plan.** Before a worker builds anything
-  that touches stored data, logins or permissions, money, or more than one module, a short plan
-  is written: the data flow, what happens when each read or write fails, the tests, and the
-  checks that will be run. The conductor approves the plan before the build starts. The plan is
-  the result of its own packet, or written by the conductor, and the build packet names it in its
-  context references; a build packet that needs a plan and names none is not dispatched. A
-  worker that finds, while building, that its work reaches one of these areas and its packet
-  names no approved plan stops with status `blocked`. The approved build plan of a run of more
-  than four workers serves as this plan when it covers these four points for each packet.
+- **A build starts from a card.** A packet at check level `ordinary` or `whole-build` builds
+  from a development card: the surface, the contract, examples, what happens when each read or
+  write fails, the sequences, the tests and what is out of scope. The conductor writes only the
+  intent; a design worker who has read the code writes the card; a model other than its author
+  checks it on paper, asking what fails if it is built exactly as written, before anything is
+  built. A card that touches stored data, logins or permissions, money, credentials or personal
+  data is built examples first: another worker turns its examples into failing tests before the
+  build starts. The delegation skill holds the card's form and the Definition of Done a build
+  result answers; its script refuses a build packet without a checked card and a build result
+  without those answers, and a packet built without a card carries the reason. A `small` packet
+  in one of those areas carries a short plan in the packet itself – what happens when each read
+  or write fails, and the test – that the conductor approves; a worker whose work reaches one of
+  them with neither a card nor a plan stops with status `blocked`. A card whose slices name each
+  packet's write paths and fix every interface between them serves as the approved build plan of
+  the budget below.
 - Workers do not commit, and do not write the files every task shares – logs, state, task lists,
   indexes, version fields, build output. A worker writes only the paths its packet names, in the
   conductor's copy and branch (`SMART-RULE-0038`), and returns findings, artifacts inside its run
@@ -471,6 +477,12 @@ Contract sections and when to read them, in section order:
 - Workers use no credentials and take no external side effect unless the packet names a target
   the owner confirmed for this operation under CONTRACT §10.5. The default is none. A worker
   that needs an owner decision stops with status `blocked` and the question; it does not guess.
+- **A worker asks the conductor; the owner is asked last.** A worker that meets something its
+  packet or card leaves undecided does not choose silently: it returns status `question`, its
+  questions numbered, each with the answer it would choose. The conductor answers from the card,
+  from the design worker or from another worker's result, and resumes the same worker. The
+  conductor decides whatever it can, and puts to the owner only what stays unclear after that.
+  Nothing in this rule limits what threads working on the same or related work tell each other.
 - Budget: depth one (workers do not delegate) and at most four workers per run. A run may hold
   up to eight workers when an approved build plan splits the work first: the plan names each
   packet's write paths, no two packets share a path, and the plan fixes every interface between

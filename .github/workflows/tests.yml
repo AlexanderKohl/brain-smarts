@@ -1,0 +1,59 @@
+name: tests
+# The mechanics' full test suite in shards (SMART-RULE-0049): the same command as on the computer,
+# python shared/skills/delegate-work/scripts/test_shards.py run. Memory and library are absent here.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4
+        id: pip
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ runner.arch }}-${{ steps.python.outputs.python-version }}-${{ hashFiles('.github/requirements-tests.txt') }}
+      - run: |
+          start=$(date +%s)
+          python -m pip install -r .github/requirements-tests.txt
+          echo "INSTALL_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          python -m pip freeze
+      - run: python shared/skills/delegate-work/scripts/test_shards.py run --shard ${{ matrix.shard }} --shards 16 --jobs 2 --where runner --out shard-results --cache-hit "${{ steps.pip.outputs.cache-hit || 'false' }}" --install-seconds "$INSTALL_SECONDS"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: shard-results
+  summary:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shard-results
+          merge-multiple: true
+      - run: python shared/skills/delegate-work/scripts/test_shards.py summarise shard-results --shards 16 --out summary/summary.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: summary
+          path: summary
