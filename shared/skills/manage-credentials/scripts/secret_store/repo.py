@@ -398,7 +398,7 @@ class SecretRepo:
                 raise
             if commit_result.returncode != 0:
                 self._clean(local)
-                raise SecretStoreError("nothing to commit or commit failed")
+                raise SecretStoreError("the change could not be saved in the store; run the same command again")
             new = self.head()
             push = self._git("push", "--quiet", "--porcelain", REMOTE,
                              f"refs/heads/{BRANCH}:refs/heads/{BRANCH}", check=False)

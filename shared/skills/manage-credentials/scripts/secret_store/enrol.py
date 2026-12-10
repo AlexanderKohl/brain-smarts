@@ -356,10 +356,11 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             raise Replaced(REPLACED)
 
     check_replaced()
-    if say is not None:
+    silent = expected is not None and display is None
+    if say is not None and not silent:  # the words window's title, said only where that window is shown
         say(title)
     words = transcript_words(req, ans, proof)
-    if expected is not None and display is None:
+    if silent:
         shown = True  # checked by key, computer and trust root above: no window (finding 1)
     elif display is not None:
         shown = display(title, words)

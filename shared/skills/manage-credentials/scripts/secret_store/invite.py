@@ -46,6 +46,12 @@ OWN_TEAM_WORDS = ("Your other computer shows four words too, in its own window: 
 
 REPLACED_SAY = "A newer request from {login}/{computer} replaced the one being followed; following the new one."
 
+# The new computer's lines (the rehearsal of stage 1): each one plain sentence saying the one thing to do there.
+REQUESTED = "This computer has asked to join; leave this window open until it says it is done."
+SEND_AFTER = "Send the four words in the window to the administrator who invited you; this window then waits."
+OWN_AFTER = "Check that your other computer shows the same four words, then press \"They match\" there."
+WAIT_FOR_GROUP = "This computer is in; leave this window open until the administrator adds you to a group."
+
 
 def _show(intro: str, compare: bool, still_open: Callable[[], bool] | None = None) -> Callable[[str, list[str]], bool]:
     def show(title: str, words: list[str]) -> bool:
@@ -281,19 +287,28 @@ def enrol_expected(store, login: str, expected: enrol.Expected, *, display: Call
 def _admit(store, login: str, groups: list[str], say: Callable[[str], None]) -> None:
     held = groups_of(store, login)
     if held:  # a second computer of a member: their groups stay as they are
-        say(f"{login} is already in {', '.join(held)}; their groups are unchanged.")
+        # A personal store's one group is not something its person chose: name it only in a team store.
+        say(f"{login} is already in {', '.join(held)}; nothing more to do for them." if store.team else
+            "Your computers all read the same entries; nothing more to do here.")
         return
     team_ops.admit(store, login, groups)
     say(f"Admitted {login} to {', '.join(groups)}.")
 
 
 def join_team(store, fingerprint: str | None, display: Callable | None = None, *, root: bool = False,
+              after_words: str | None = SEND_AFTER,
               say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
               clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> list[str]:
     """New member: request enrolment (pinning the trust root by fingerprint at the first open), show
-    the four words once the administrator has answered, and wait until this computer is enrolled and
-    its person admitted. A request that expires or ends is replaced by a new one. root names the trust root in
-    each request (enrol.request root=): only for a request your own other computer checks by key. Returns the groups."""
+    the four words once the administrator has answered, and wait until this computer is enrolled and,
+    for a new person, admitted. A request that expires or ends is replaced by a new one. root names the trust root in
+    each request (enrol.request root=): only for a request your own other computer checks by key. after_words is
+    the line said once the words are shown (None where no window is shown). Returns the groups.
+
+    A person the policy already names with another computer is finished once this computer is enrolled: no
+    approver admits them to a group then (invite_member leaves their groups as they are, enrol_expected admits
+    none), so an administrator in no group returns no group rather than waiting for ever (the rehearsal of stage
+    1). Only a person whose one computer this is waits for their first group."""
     display = display or _show(SEND_WORDS, False)
     me = (store.config["person"], store.config["computer"])
     deadline = clock() + wait
@@ -304,13 +319,16 @@ def join_team(store, fingerprint: str | None, display: Callable | None = None, *
             if _enrolled(store, me):  # enrolled earlier: request refuses, and the open was made
                 break
             raise
-        say("Enrolment requested; waiting for the administrator's computer to answer.")
-        _follow(store, rid, me, display, say, (poll, deadline, wait), clock, sleep)
-    say("This computer is enrolled in the team store; waiting to be admitted to a group.")
+        say(REQUESTED)
+        _follow(store, rid, me, display, say, (poll, deadline, wait), clock, sleep, after_words)
+    said = False
     while True:
         groups = groups_of(store, me[0])
-        if groups:
+        if groups or set(store.policy.doc["people"].get(me[0], {}).get("computers", {})) - {me[1]}:
             return groups
+        if not said:
+            say(WAIT_FOR_GROUP)
+            said = True
         _tick(deadline, wait, clock, sleep, poll)
         store.open()
 
@@ -327,7 +345,8 @@ def _tick(deadline: float, wait: float, clock: Callable, sleep: Callable, poll: 
 
 
 def _follow(store, rid: str, me: tuple[str, str], display: Callable, say: Callable[[str], None],
-            timing: tuple[float, float, float], clock: Callable, sleep: Callable) -> None:
+            timing: tuple[float, float, float], clock: Callable, sleep: Callable,
+            after_words: str | None = SEND_AFTER) -> None:
     """Wait on one request until this computer is enrolled, or the request ends or expires."""
     poll, deadline, wait = timing
     request, shown = _read(store, rid), False
@@ -343,4 +362,5 @@ def _follow(store, rid: str, me: tuple[str, str], display: Callable, say: Callab
         if not shown and _request_path(store, rid, ".answer").exists():
             enrol.prove(store, rid, display, now)
             shown = True
-            say("Send the four words from the window to the administrator; waiting for their approval.")
+            if after_words:
+                say(after_words)

@@ -715,7 +715,9 @@ above; they are listed so that the next reader of this file finds them. Modules:
   the pip command the person can run themselves;
   `_install` writes the restricted lock into a temporary folder and runs pip there (`--require-hashes --no-deps
   --only-binary=:all:`) with the installed interpreter only; prints item lines (`main`), never a value.
-- **`brain_vault_join.py`:** `main(words, setup=None, platform=sys.platform)`, `parse`, `USAGE`, `FLAGS`; refuses a
+- **`brain_vault_join.py`:** `main(words, setup=None, platform=sys.platform)`, `parse`, `USAGE`, `FLAGS`,
+  `FINGERPRINTS`, `_fingerprint` (a fingerprint given as one word or several, with or without quotes, made one
+  word as `enrol.root_of` compares it; a public trust-root name, no secret); refuses a
   stdin that is not a console before any store opens; prints its usage and "Join stopped: ..." (`main`), never a
   value. `setup_store.py` gains `Setup.add_this_computer(repository, fingerprint=None)` (no prompt when the
   fingerprint is given) and `Setup.join_own(url, fingerprint, words=False, by_key=False)`, `TEAM_WORDS_NOT_SHOWN`;
@@ -736,7 +738,12 @@ above; they are listed so that the next reader of this file finds them. Modules:
   2.1.x field set, and a request without it enrols through the words window as before), `approve(expected=)`
   (with a display too, the words window in addition to the key check) and the hash of the answer issued kept in
   the pending state; `secret_store/invite.py` gains `enrol_expected(display=)`, `open_request(expected=)`,
-  `join_team(root=)`, `OWN_TEAM_CHECK` and `OWN_TEAM_WORDS`.
+  `join_team(root=)`, `OWN_TEAM_CHECK` and `OWN_TEAM_WORDS`. After the stage 1 rehearsal: `add_computer` prints
+  each fingerprint as one word (`enrol.root_of`); `join_team(after_words=)` with `REQUESTED`, `SEND_AFTER`,
+  `OWN_AFTER` and `WAIT_FOR_GROUP` (lines said, no value), and a person the policy already names with another
+  computer finishes once this computer is enrolled, without waiting for a group; `enrol.approve` says the words
+  window's title only where that window is shown; `team_relay/join.py leave_enrolment` reads the enrolment file
+  already in the team clone (a public key, signed) and writes nothing when it is the same bytes.
 
 ### The limit
 

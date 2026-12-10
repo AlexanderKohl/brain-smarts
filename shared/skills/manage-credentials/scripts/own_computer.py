@@ -196,9 +196,10 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
             _drop_record(opened)
             record, stale = None, True
     waiting_here = _personal_not_team(opened, team_opened) if record is None else []
-    command = f"{JOIN} --personal-fingerprint {opened._pinned}"
+    # Each fingerprint as one word (enrol.root_of), so the line pastes into PowerShell 5.1 and zsh as it is printed.
+    command = f"{JOIN} --personal-fingerprint {enrol.root_of(opened._pinned)}"
     if team_opened is not None and team_admin:
-        command += f" --team {team_opened._remote_url()} --team-fingerprint {team_opened._pinned}"
+        command += f" --team {team_opened._remote_url()} --team-fingerprint {enrol.root_of(team_opened._pinned)}"
         if waiting_here:  # checked by key and by words: the new computer shows the words too (review finding 1)
             command += " --team-words"
     say("On your new computer, in a terminal, run:")

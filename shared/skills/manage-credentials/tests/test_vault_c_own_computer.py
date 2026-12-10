@@ -105,8 +105,8 @@ class AddComputerTest(OwnComputerCase):
         self.assertEqual(len(TYPED), 1)  # the typed login is still asked for the team store
         self.assertIsNone(self.record())  # finished: the continuation record is gone
         command = next(line for line in self.said if "brain-vault join" in line)
-        self.assertIn(f"--personal-fingerprint {self.pinned}", command)
-        self.assertIn(f"--team-fingerprint {self.team_pin}", command)
+        self.assertIn(f"--personal-fingerprint {enrol.root_of(self.pinned)}", command)
+        self.assertIn(f"--team-fingerprint {enrol.root_of(self.team_pin)}", command)
 
     def test_no_relay_here_is_said_and_the_steps_done_are_recorded(self):
         clock = Clock(self.play())

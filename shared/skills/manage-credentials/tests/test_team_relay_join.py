@@ -61,6 +61,24 @@ class JoinTests(TeamCase):
         self.assertEqual(fake.doc["computers"], {"bob": {"desktop": public}})
         self.assertFalse((self.admin.open().clone / path).exists())
 
+    def test_leaving_the_same_enrolment_again_is_done_not_an_error(self):
+        # The rehearsal of stage 1: brain-vault join leaves it before the team wait and join_relay leaves it again.
+        path = join.leave_enrolment(self.member)
+        head = self.member.open().repo.head()
+        self.assertEqual(join.leave_enrolment(self.member), path)
+        self.assertEqual(self.member.open().repo.head(), head)  # nothing written the second time
+
+    def test_another_enrolment_at_that_path_is_not_taken_as_done(self):
+        path = join.leave_enrolment(self.member)
+        me = self.member.open()._identity()
+        mine = canonical.dumps(keys.enrolment(self.member.policy.repository, "bob", "desktop",
+                                              keys.load("bob", "desktop"), me.ed25519))
+        other = keys.enrolment(self.member.policy.repository, "bob", "desktop", self._other_key(), me.ed25519)
+        self.member._write(lambda: ({path: other}, "update"))  # another relay key's enrolment, committed there
+        self.assertNotEqual((self.member.open().clone / path).read_bytes(), mine)
+        self.assertEqual(join.leave_enrolment(self.member), path)  # written over: this computer's own enrolment
+        self.assertEqual((self.member.open().clone / path).read_bytes(), mine)
+
     def test_a_relay_document_that_does_not_verify_is_not_signed(self):
         path = join.leave_enrolment(self.member)
         fake = FakeDocument()

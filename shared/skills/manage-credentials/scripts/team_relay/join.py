@@ -52,7 +52,10 @@ def _clone(repository: str, clone: Path) -> None:
 
 def leave_enrolment(team: Any) -> str:
     """Make this computer's relay key (when it has none) and leave its signed enrolment in the team
-    repository; returns the file's path. Nothing changes when relay.json already names the key."""
+    repository; returns the file's path. Nothing changes when relay.json already names the key. The same
+    enrolment already in the repository, as the team store just pulled it, is done: brain-vault join leaves it
+    before the team wait and join_relay leaves it again (signing is deterministic, so the bytes are equal and a
+    second commit would have nothing in it). Another enrolment at that path is written over, as before."""
     from . import keys
     team.open()
     me = team._identity()
@@ -62,6 +65,9 @@ def leave_enrolment(team: Any) -> str:
         relay_key = keys.create_relay_key(me.person, me.computer)
     doc = keys.enrolment(team.policy.repository, me.person, me.computer, relay_key, me.ed25519)
     path = request_path(me.person, me.computer)
+    there = Path(team.clone) / path
+    if there.is_file() and there.read_bytes() == canonical.dumps(doc):
+        return path
     team._write(lambda: ({path: doc}, "update"))
     return path
 

@@ -452,7 +452,7 @@ class Setup:
                     raise SetupError("no fingerprint was given; nothing was requested")
             if self.vault().exists():
                 self.mark_vault_left()  # before enrolment can finish: a stop after it never moves the old vault
-            invite.join_team(personal, fingerprint, invite._show(invite.OWN_WORDS, False),
+            invite.join_team(personal, fingerprint, invite._show(invite.OWN_WORDS, False), after_words=invite.OWN_AFTER,
                              say=lambda text: self.say("    " + text))
 
     def mark_vault_left(self) -> None:
@@ -564,16 +564,20 @@ class Setup:
             with self.step("Joining the team store" + (" (a words window opens)" if words else
                                                        " (no words: your other computer checks this request by key)")):
                 relay_join.leave_enrolment(team)
+                after = invite.SEND_AFTER
                 if not words:
                     say(TEAM_WORDS_NOT_SHOWN)
-                    display = lambda _title, _words: True  # noqa: E731
+                    display, after = (lambda _title, _words: True), None  # no window, so no line about its words
                 elif by_key:
                     say(invite.OWN_TEAM_WORDS)
-                    display = invite._show(invite.OWN_TEAM_WORDS, False)
+                    display, after = invite._show(invite.OWN_TEAM_WORDS, False), invite.OWN_AFTER
                 else:
                     display = None
-                groups = invite.join_team(team, fingerprint, display, root=not words or by_key, say=say)
-        self.say(f"    You are in: {', '.join(groups)}")
+                groups = invite.join_team(team, fingerprint, display, root=not words or by_key, after_words=after,
+                                          say=say)
+        # An administrator in no group is in the team store all the same (the rehearsal of stage 1).
+        self.say(f"    You are in: {', '.join(groups)}" if groups else
+                 "    This computer is in the team store; to see team entries, an administrator adds you to a group.")
         with self.step("Joining the team credential relay (nothing to do: your other computer adds you)"):
             relay_join.join_relay(team, self.github, url, self.relay_clone(), say=say)
         return groups

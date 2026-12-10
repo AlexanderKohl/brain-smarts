@@ -30,14 +30,33 @@ ENDED = "ended without enrolling this computer"  # invite.join_team's sentence f
 TIMED_OUT = "did not finish within"  # invite._tick's sentence when the wait runs out
 
 
+FINGERPRINTS = ("--personal-fingerprint", "--team-fingerprint")
+
+
+def _fingerprint(parts: list[str]) -> str | None:
+    """A fingerprint as given: one word, or several (pasted with its spaces), with or without quotes; normalised as
+    enrol.root_of compares it (no spaces, lower case). None when nothing is left."""
+    from secret_store.enrol import root_of
+    found = root_of(" ".join(parts).replace('"', " ").replace("'", " "))
+    return found or None
+
+
 def parse(words: list[str]) -> dict | None:
-    """The three valued flags and --team-words; None when the words are not that."""
+    """The three valued flags and --team-words; None when the words are not that. A fingerprint takes every word up
+    to the next flag, so one pasted with spaces is the same fingerprint."""
     found: dict = {"--team-words": False}
     rest = list(words)
     while rest:
         word = rest.pop(0)
         if word == "--team-words":
             found[word] = True
+        elif word in FINGERPRINTS:
+            parts = []
+            while rest and not rest[0].startswith("--"):
+                parts.append(rest.pop(0))
+            found[word] = _fingerprint(parts)
+            if found[word] is None:
+                return None
         elif word in FLAGS and rest and not rest[0].startswith("--"):
             found[word] = rest.pop(0)
         else:
