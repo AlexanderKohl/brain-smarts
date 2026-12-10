@@ -42,6 +42,7 @@ DOD_LINE_RE = re.compile(r"^- ([A-Z]\d+) (.+)$")
 DOD_TICK_RE = re.compile(r"^\s*- \[(.)\] ([A-Z]\d+)\b")
 TESTS_FIRST_RE = re.compile(r"^(RUN-[A-Za-z0-9-]+)/(W\d\d)$")
 ANSWER_RE = re.compile(r"^(\d+)=(.*)$", re.DOTALL)
+PROPOSED_RE = re.compile(r"Proposed answer:[*_ \t]*[^\s*_]")  # text after it on the same line, past bold marks
 DOD_SECTIONS = {"build": "Build", "test-writer": "Test-writer"}
 PAPER_FIELDS = ("paper_at", "paper_model", "paper_verdict", "paper_result", "paper_hash")
 UNKNOWN_MODELS = {"", "unknown", "inherit"}
@@ -505,12 +506,8 @@ def validate_questions(text: str) -> list[str]:
     if [number for number, _ in items] != list(range(1, len(items) + 1)):
         errors.append(f"question numbers are not 1..{len(items)}")
     for number, block in items:
-        answered = False
-        for line in block.splitlines()[1:]:
-            stripped = line.strip().lstrip("-*> ").strip()
-            if stripped.startswith("Proposed answer:") and stripped[len("Proposed answer:"):].strip():
-                answered = True
-        if not answered:
+        # Anywhere in the question's own text: its own line or inside the paragraph, with text after it.
+        if not PROPOSED_RE.search(block):
             errors.append(f"question {number} has no 'Proposed answer:' line")
     return errors
 

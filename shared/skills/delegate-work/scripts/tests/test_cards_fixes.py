@@ -190,5 +190,51 @@ class ReviewFixesTestCase(unittest.TestCase):
         self.assertFalse((self.root / "temp/delegation/cards").exists())
 
 
+class ProposedAnswerPlacementTestCase(unittest.TestCase):
+    """A proposed answer counts anywhere in its own question's text, never in another question's."""
+
+    MISSING = "question {} has no 'Proposed answer:' line"
+
+    def errors(self, text: str) -> list[str]:
+        return wiring.cards.validate_questions(text)
+
+    def test_inline_in_the_numbered_line_is_accepted(self) -> None:
+        self.assertEqual(self.errors("1. Does E7 apply to folders too? Proposed answer: yes, a folder overlaps"), [])
+
+    def test_inline_in_the_paragraph_is_accepted(self) -> None:
+        text = "1. Does E7 apply to folders too?\n   The card is silent. Proposed answer: yes, it overlaps"
+        self.assertEqual(self.errors(text), [])
+
+    def test_own_line_is_accepted_as_before(self) -> None:
+        self.assertEqual(self.errors("1. Files too?\nProposed answer: yes"), [])
+        self.assertEqual(self.errors("1. Files too?\n- **Proposed answer:** yes"), [])
+
+    def test_missing_is_refused(self) -> None:
+        self.assertEqual(self.errors("1. Files too?\n   I would say yes."), [self.MISSING.format(1)])
+
+    def test_empty_is_refused(self) -> None:
+        for text in ("1. Files too?\nProposed answer:", "1. Files too? Proposed answer:   \n",
+                     "1. Files too?\n**Proposed answer:**"):
+            self.assertEqual(self.errors(text), [self.MISSING.format(1)], text)
+
+    def test_an_answer_under_question_2_does_not_satisfy_question_1(self) -> None:
+        for second in ("2. Folders too?\nProposed answer: yes", "2. Folders too? Proposed answer: yes"):
+            text = "1. Files too?\n   No answer here.\n" + second
+            self.assertEqual(self.errors(text), [self.MISSING.format(1)], text)
+
+    def test_inline_answer_is_accepted_by_validate_result_and_answer(self) -> None:
+        w = wiring.CardWiringTestCase("test_delegation_py_stays_at_or_under_800_lines_and_packet_text_is_used")
+        w.setUp()
+        self.addCleanup(w.doCleanups)
+        self.addCleanup(w.tearDown)
+        w.new_run()
+        w.packet()
+        w.question_result("W01", "1. Files too? Proposed answer: yes")
+        code, out = w.validate("--packet", "W01")
+        self.assertEqual(code, 0, out)
+        code, out = w.answer("1=yes")
+        self.assertEqual(code, 0, out)
+
+
 if __name__ == "__main__":
     unittest.main()
