@@ -15,6 +15,15 @@ CHECK_LEVEL_TEXT = {
 }
 
 
+def project_root_sentence(fields: dict) -> str:
+    """The fixed sentence of card C4, with a trailing space, when the packet holds project_root; else ""."""
+    value = fields.get("project_root")
+    if not value:
+        return ""
+    return (f"Paths that begin with `{value}` are absolute and are used as written; only the other paths "
+            "that begin with `/` are relative to the brain root. ")
+
+
 def worker_instructions(fields: dict, result_ref: str) -> str:
     if fields["writes"] == "none":
         bootstrap = ("This packet allows no durable writes, so the scoped bootstrap tier applies: "
@@ -37,7 +46,7 @@ def worker_instructions(fields: dict, result_ref: str) -> str:
     }[fields["external"]]
     lines = [
         f"1. Bootstrap: read `/CONTRACT.md` section 1. {bootstrap}",
-        f"2. {write_rule}",
+        f"2. {write_rule}" + (" " + project_root_sentence(fields).rstrip() if fields.get("project_root") else ""),
         ("3. Do not commit, stage or push, in your worktree or anywhere else; leave your changes "
          "uncommitted there and give the commit message in your result. Never touch the shared "
          "worktree. The conductor commits and merges (`SMART-RULE-0024`, `SMART-RULE-0014`)."

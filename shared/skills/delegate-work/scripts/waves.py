@@ -5,7 +5,9 @@ run, `next-wave` reads everything first (the run, the card, the run's packets an
 budget and the machine), then writes one `new-packet` per ready slice through `delegation.main`
 and prints the dispatch lines, what is dispatched, what waits and why, and what is done. An
 examples-first card gets its test-writer packet first, alone. Nothing is written before a
-refusal, except N08, which stops the wave after the packets already written.
+refusal, except N08, which stops the wave after the packets already written. A card with a
+`project_root` gets its paths under that folder, a test command that starts there and
+`--project-root` on every packet; `--dry-run` makes the checks of the real call and stops at N11.
 
 This module imports `delegation`, `cards`, `results`, `slices` and `machine_check` at module top;
 it is imported late, inside `cards.add_parsers`, so the cycle with `delegation` is the one `cards`
@@ -132,8 +134,37 @@ def _dispatch(args, root: Path, shorts: list[str]) -> None:
         delegation.main(head + ["dispatch-prompt", "--run", args.run, "--packet", short])
 
 
+def _under(value: str | None, paths: list[str]) -> list[str]:
+    """C8: a card's slash paths under its project_root; unchanged when the card has none."""
+    return [slices.under_root(value, p) for p in paths]
+
+
+def _in_root(value: str | None, command: str) -> str:
+    """C8: the test command run in the project root; verbatim when the card has none."""
+    return command if value is None else f'cd "{value}" && {command}'
+
+
+def _dry_check(root: Path, run: Path, label: str, paths: list[str], refs: list[str],
+               earlier: list[tuple[str, list[str]]]) -> None:
+    """C9: the checks new-packet makes in the real call, re-raised as N11; `earlier` is (planned short, paths)."""
+    try:
+        delegation.check_write_overlap(root, delegation.packet_files(run), paths)
+        for short, named in earlier:
+            for mine, theirs in ((m, t) for m in paths for t in named):
+                a, b = delegation.resolve(root, mine).resolve(), delegation.resolve(root, theirs).resolve()
+                if delegation.within(a, b) or delegation.within(b, a):
+                    raise SystemExit(f"error: {mine} overlaps {theirs}, already named by {short}; split the work so "
+                                     "no two packets change the same file, or give one worker its own worktree")
+        delegation.check_context_refs(root, refs)
+    except SystemExit as exc:
+        message = exc.code if isinstance(exc.code, str) else f"exit code {exc.code}"
+        raise SystemExit(f"error: next-wave --dry-run would stop at {label}: {message}")
+
+
 def _base_argv(args, fields: dict, card_path: str, title: str, objective: str, paths: list[str],
-               test_command: str, model: str, reason: str, tool_calls: int, reads: list[str]) -> list[str]:
+               test_command: str, model: str, reason: str, tool_calls: int, reads: list[str],
+               value: str | None = None) -> list[str]:
+    """`paths` and `reads` already under the root (C8); `value` adds --project-root when the card has one."""
     argv = ["new-packet", "--run", args.run, "--title", title, "--objective", objective, "--context", card_path]
     for ref in reads:
         argv += ["--context", ref]
@@ -142,6 +173,8 @@ def _base_argv(args, fields: dict, card_path: str, title: str, objective: str, p
         argv += ["--path", path]
     argv += ["--check-level", str(fields.get("check_level")), "--test-command", test_command, "--model", model,
              "--model-reason", reason, "--max-tool-calls", str(tool_calls)]
+    if value is not None:
+        argv += ["--project-root", value]
     return argv
 
 
@@ -155,6 +188,7 @@ def cmd_next_wave(args) -> int:
     fields, body, path = cards.load_card(root, args.card)  # step 2
     card_path = root_path(path, root)
     card_id = fields.get("id")
+    value = cards.project_root(fields)  # C8: None keeps every argument exactly today's
     examples_first = fields.get("examples_first") == "true"
     tester = examples_first and args.tests_first is None
     cards.prepare(root, run, argparse.Namespace(card=args.card, card_role="test-writer" if tester else "build",
@@ -210,14 +244,16 @@ def cmd_next_wave(args) -> int:
             print(f"{written_word}: none")
             print(f"waiting: test-writer ({why})")
             return 0
-        if not args.dry_run:
-            tests = slices.write_paths({"writes": [], "tests": [t for s in parsed for t in s["tests"]]})
-            commands = list(dict.fromkeys(s["test_command"] for s in parsed))
-            reads = list(dict.fromkeys(r for s in parsed for r in s["reads"]))
+        tests = _under(value, slices.write_paths({"writes": [], "tests": [t for s in parsed for t in s["tests"]]}))
+        commands = list(dict.fromkeys(s["test_command"] for s in parsed))
+        reads = _under(value, list(dict.fromkeys(r for s in parsed for r in s["reads"])))
+        if args.dry_run:
+            _dry_check(root, run, "test-writer", tests, [card_path] + reads, [])
+        else:
             argv = _base_argv(args, fields, card_path, f"Tests first: {fields.get('title')}", TEST_WRITER_OBJECTIVE,
-                              tests, " ; ".join(commands), "test-writer",
+                              tests, " ; ".join(_in_root(value, c) for c in commands), "test-writer",
                               f"card {card_id}: test-writer wave before the build (examples_first)",
-                              sum(s["tool_calls"] for s in parsed), reads)
+                              sum(s["tool_calls"] for s in parsed), reads, value)
             _issue(args, root, "test-writer",
                    argv + ["--card", card_path, "--card-role", "test-writer"] + _context_argv(args))
         print(f"{written_word}: {short} test-writer")
@@ -248,15 +284,19 @@ def cmd_next_wave(args) -> int:
                                 or "none"))
 
     planned: dict[int, dict] = {}  # step 9
+    earlier: list[tuple[str, list[str]]] = []  # C9 step 2: the dry run's planned shorts and their paths
     for n, sid in enumerate(chosen, 1):
         s = by_id[sid]
         planned[sid] = {"short": f"W{numbered + n:02d}", "status": "pending", "valid": False}
-        if args.dry_run:
+        paths, reads = _under(value, slices.write_paths(s)), _under(value, s["reads"])
+        if args.dry_run:  # C9: the checks of the real call, before `would write:` is printed
+            _dry_check(root, run, f"S{sid}", paths, [card_path] + reads, earlier)
+            earlier.append((planned[sid]["short"], paths))
             continue
-        argv = _base_argv(args, fields, card_path, f"S{sid} {s['title']}", s["objective"], slices.write_paths(s),
-                          s["test_command"], f"worker-{s['rung']}",
+        argv = _base_argv(args, fields, card_path, f"S{sid} {s['title']}", s["objective"], paths,
+                          _in_root(value, s["test_command"]), f"worker-{s['rung']}",
                           f"card {card_id} slice S{sid}: rung {s['rung']}, fixed by the design worker and "
-                          "approved with the card", s["tool_calls"], s["reads"])
+                          "approved with the card", s["tool_calls"], reads, value)
         argv += ["--acceptance", f"Every Definition of Done item answered; the tests of S{sid} pass under its test "
                  "command", "--exclude", "The write paths of every other slice of the card", "--card", card_path,
                  "--card-role", "build", "--card-slice", f"S{sid}", "--card-wave", str(wave_of[sid])]

@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-10T21:56:10+10:00
-updated: 2026-12-10T22:39:33+10:00
+updated: 2026-12-11T03:39:04+10:00
 owner: brain-owner
 ---
 
@@ -59,11 +59,135 @@ tool_calls: 35
 - A slice's packet write paths are its `writes` then its `tests`, in order, without repeats.
 - In `## Surface`, `- changes /path` names a file the card changes and `- reads /path` one it
   only reads, one path per line; the path runs from the slash to the next space or backtick.
+- In a card that sets `project_root`, every one of these slash paths lies under that folder
+  (next section).
 
-## The checks (check-card findings K16 to K30)
+## A card about a project repository
+
+A card says once which folder its slash paths belong to. Without `project_root` (absent, `null`
+or empty) they are brain paths, and nothing below applies: such a card hashes, checks, briefs and
+becomes packets exactly as before. A card about a project repository sets `project_root` in its
+front matter to the absolute folder of that repository's checkout or worktree; its `writes`,
+`tests`, `reads` and Surface `- changes` and `- reads` paths are then slash paths under that
+folder. The card itself stays a brain path under `/temp/`, never committed, so the absolute folder
+it carries never reaches a repository.
+
+The root has one accepted form:
+
+- absolute, with forward slashes only and no trailing slash;
+- on Windows the drive-letter form `C:/code/widget-shop`: never `/c/code/widget-shop`, never
+  backslashes (`C:\code\widget-shop`);
+- on Linux a leading `/`, as `/srv/code/widget-shop`;
+- none of the characters `"`, `'`, `` ` ``, `$`, `&`, `|`, `;`, `<`, `>` or a newline;
+- spaces are allowed (`C:/code/my shop`); the value is then a quoted YAML string, as for a colon.
+
+`check-card` checks the root each time it runs (K31) and the `reads` paths under it (K32).
+`writes` and `tests` need not exist, because a slice may create them; every `reads` path must
+exist under the root. The field is part of the card's hash: editing it after `check-card` brings
+the usual refusals, "changed since check-card", then, once `check-card` has run again, "has not
+passed paper-check". `card-brief` prints `project_root: <root>` as its second line, for the paper
+and the review brief alike.
+
+For such a card `next-wave` writes each packet with:
+
+- `write_paths`: each `writes` and `tests` path joined under the root, as an absolute path;
+- `context_refs`: the card (a brain path), then each `reads` path joined under the root;
+- `project_root`: the root, after the card fields; the test-writer packet carries it too;
+- `test_command`: `cd "<root>" && <test_command>`; the test-writer packet joins one
+  `cd "<root>" && <command>` per distinct slice command with ` ; `. A command's own quotes or `&&`
+  are kept verbatim after the prefix; a command that cannot be chained is fixed in the card.
+
+The test command is made for a POSIX-style shell (Git Bash, bash, zsh) or PowerShell 7. Windows
+PowerShell 5.1 has no `&&`, and cmd.exe is not supported for a root on another drive than the
+current one, because its `cd` does not change drive; a host whose shell lacks `&&` says so in its
+host note, and the conductor rewrites the command by hand.
+
+A packet that holds `project_root` gains one fixed sentence in two places: in the dispatch prompt,
+directly after "Paths that begin with `/` are relative to that root.", and at the end of item 2 of
+its Worker instructions, after "Nothing else outside the run folder.":
+
+> Paths that begin with `<root>` are absolute and are used as written; only the other paths that
+> begin with `/` are relative to the brain root.
+
+A packet without the field has neither sentence. By hand, `new-packet --project-root <root>`
+writes the same field and sentence; the root must be an existing folder in the accepted form
+(P08). Without the flag, `new-packet --card` with absolute paths works as before.
+
+K22 compares two slice paths without regard to case where the computer's file system does so
+(`os.path.normcase`), for every card: on Windows `/backend/src/Routes.js` and
+`/backend/src/routes.js` are one path; on Linux they stay two. The message quotes the paths as
+the card writes them.
+
+`next-wave --dry-run` makes every check the real call makes, for each chosen slice in id order
+and for the test-writer packet: the overlap with the run's packets, the overlap with the earlier
+slices of the same call (named by the short the real call would give them), and the existence of
+the card and each `reads` path. A refusal is N11 and writes nothing; the real call meets the same
+inner message as N08. So a dry run that passes is followed by a real call that passes, unless a
+file changed in between: a `reads` file deleted, or a worktree removed.
+
+### Worked example
+
+Every path is invented. The card `/temp/delegation/cards/CARD-20261212-090000-widget-routes.md`
+holds:
+
+```yaml
+project_root: /srv/code/widget-shop
+```
+
+and one slice:
+
+````text
+### S1 Routes
+
+```slice
+objective: Add the widget routes as C1 fixes them, with their tests.
+writes: /backend/src/routes.js
+tests: /backend/tests/routes.test.js
+test_command: npm test -- routes
+waits: none
+provides: C1
+uses: none
+rung: bounded-judgement
+reads: /backend/src/app.js
+tool_calls: 35
+```
+````
+
+`check-card` passes when `/srv/code/widget-shop/backend/src/app.js` exists;
+`routes.js` and `routes.test.js` need not. `next-wave --run RUN-20261212-090500 --card <card>`
+writes `W01.md` with these fields (the others as for any packet):
+
+```text
+write_paths:
+  - /srv/code/widget-shop/backend/src/routes.js
+  - /srv/code/widget-shop/backend/tests/routes.test.js
+test_command: cd "/srv/code/widget-shop" && npm test -- routes
+context_refs:
+  - /temp/delegation/cards/CARD-20261212-090000-widget-routes.md
+  - /srv/code/widget-shop/backend/src/app.js
+card_slice: S1
+card_wave: 1
+project_root: /srv/code/widget-shop
+```
+
+Item 2 of its Worker instructions ends: "Nothing else outside the run folder. Paths that begin
+with `/srv/code/widget-shop` are absolute and are used as written; only the other paths
+that begin with `/` are relative to the brain root." Its dispatch prompt, for a brain at
+`/srv/brain`, begins:
+
+```text
+You are a worker agent for the Portable AI Brain at repository root `/srv/brain`. Paths that begin with `/` are relative to that root. Paths that begin with `/srv/code/widget-shop` are absolute and are used as written; only the other paths that begin with `/` are relative to the brain root. Read the work packet at `/temp/delegation/runs/RUN-20261212-090500/W01.md` and execute it exactly as written, ...
+```
+
+On Windows the same card would carry `project_root: C:/code/widget-shop`, and the paths would
+begin `C:/code/widget-shop/backend/...`.
+
+## The checks (check-card findings K16 to K32)
 
 `check-card` adds these findings to its own, in this order; each prints as `ERROR <finding>` and
-the card fails as any other.
+the card fails as any other. K31 and K32 come after the slice findings and only for a card that
+sets `project_root`; the three K31 forms are exclusive, the first that applies is the finding,
+and K32 is skipped when K31 fired.
 
 | Id | Condition | Message |
 |---|---|---|
@@ -82,6 +206,10 @@ the card fails as any other.
 | K28 | more than four slices and one waits | `card has <n> slices and S<k> waits for another: a run holds four packets, eight only when no slice waits (SMART-RULE-0024); cut it into two cards or remove the waits` |
 | K29 | more than eight slices | `card has <n> slices; a run holds at most eight (SMART-RULE-0024): cut it into two cards` |
 | K30 | a bad id token in `waits`, `provides` or `uses` | `slice S<n> has an invalid id '<token>' in <key> (ids are S<n>)`, or `(ids are C<n>)` for `provides` and `uses` |
+| K31 | `project_root` is not in the accepted form, or not absolute on the running platform | `` project_root <value> is not in the accepted form: an absolute folder with forward slashes and no trailing slash, C:/code/widget-shop on Windows or /srv/code/widget-shop on Linux, without " ' ` $ & \| ; < > or a newline `` |
+| K31 | in the form, but not an existing folder | `project_root <value> does not exist or is not a folder` |
+| K31 | an existing folder inside the brain root | `project_root <value> lies inside the brain root; leave the field out for brain paths` |
+| K32 | a slice's `reads` path does not exist under the root (one finding per path, in card order) | `slice S<n> reads <path>, which does not exist under project_root <value>` |
 
 K22 covers every pair, not only slices of one wave, because `new-packet` refuses a path any
 earlier packet of the same run named, and a card's waves all go into one run. K28 and K29 exist
@@ -176,6 +304,7 @@ figure, and before it `WARN metrics: <path> could not be read` for each unreadab
 | N08 | next-wave | `error: next-wave stopped at S<n>: <new-packet's message>` |
 | N09 | next-wave | `error: run <RUN> has room for <r> more packet(s) but card <id> still needs <needed>: open the run with --max-workers <n>` |
 | N10 | next-wave | `error: run <RUN> has an incomplete packet <short> (<reason>): delete <packet path> and <result path>, then run next-wave again; when <short> is not the highest-numbered packet, open a new run instead (new-packet numbers packets by counting files)` |
+| N11 | next-wave --dry-run | `error: next-wave --dry-run would stop at S<n>: <message>` (`test-writer` in place of `S<n>` for the test-writer packet) |
 | P01 | new-run | `error: --plan names card <id>, which has not passed check-card` |
 | P02 | new-run | `error: --plan names card <id>, which changed since check-card (hash <checked> vs <now>): run check-card again` |
 | P03 | new-packet | `error: --card-slice and --card-wave need --card` |
@@ -183,5 +312,6 @@ figure, and before it `WARN metrics: <path> could not be read` for each unreadab
 | P05 | new-packet | `error: --card-slice and --card-wave go together` |
 | P06 | new-run | `error: --plan names card <id>, whose slices wait for one another; SMART-RULE-0024 grants more than four workers only to slices that need no other's result: --max-workers 4 at most, or cut the card` |
 | P07 | new-run | `error: --plan names card <id>, whose Slices fail check-card: <finding>` |
+| P08 | new-packet | `error: --project-root <value> is not an existing folder in the accepted form (see check-card K31)` |
 
 Every refusal exits 1 and writes nothing, except N08, which keeps the packets written before it.

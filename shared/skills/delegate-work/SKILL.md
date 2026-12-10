@@ -20,7 +20,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/test_shards_local.py
   - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-11T00:24:19+10:00
+updated: 2026-12-11T03:39:04+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -335,7 +335,7 @@ The normal order:
    test paths of the card's Slices; the worker, `validate-result`;
 4. `new-run` (build) with `--max-workers` equal to the slices, then `next-wave --run RUN --card
    PATH [--tests-first RUN/PACKET]` writes each ready wave and prints its dispatch lines; run it
-   again as each wave validates, until `all <n> slices done`. The Slices grammar, checks, waves
+   again as each wave validates, until `all <n> slices done`. The Slices grammar, `project_root`, checks, waves
    and `next-wave`'s order are in `references/slices.md`;
 5. the workers, with `question`, `answer` and resume at most twice; `validate-result` checks the
    frozen hashes and the Definition of Done;

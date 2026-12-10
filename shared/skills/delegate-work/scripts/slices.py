@@ -12,13 +12,19 @@ Standard library only; this module imports nothing from the skill, so `cards`, `
 `cards.card_sections` and path nesting repeats `delegation.within` on repository-root paths,
 for that reason. Parsing never raises: faults are kept on each slice and `check_slices` turns
 them into findings.
+
+`under_root` places a card's slash path under its `project_root` (the absolute folder of a
+project repository's checkout), for `cards.check` (K32) and `waves.py`. `_within` compares two
+slash paths through `os.path.normcase`, so K22 and K24 ignore case where the file system does
+(Windows) and keep it where it does not (Linux); findings quote the paths as the card writes them.
 """
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
-from pathlib import PurePosixPath
+from pathlib import PurePath, PurePosixPath
 
 RUNGS = ("no-judgement", "bounded-judgement", "open-judgement")
 SLICE_KEYS = ("objective", "writes", "tests", "test_command", "waits", "provides", "uses", "rung", "reads",
@@ -68,10 +74,29 @@ def _pure(path: str) -> PurePosixPath:
     return PurePosixPath(posixpath.normpath("/" + path.strip("/")))
 
 
+def _fold(path: str) -> str:
+    """`os.path.normcase` of a slash path, with the separator it may introduce turned back into '/'.
+
+    On Windows normcase lowers the case and turns '/' into '\\'; the slashes are restored so that
+    `_pure` still sees the folders and nesting is judged as before. On Linux both steps change nothing.
+    """
+    return os.path.normcase(path).replace(os.sep, "/")
+
+
 def _within(path: str, scope: str) -> bool:
-    """`delegation.within` on repository-root paths: `path` is `scope` or lies inside it."""
-    inner, outer = _pure(path), _pure(scope)
+    """`delegation.within` on repository-root paths: `path` is `scope` or lies inside it.
+
+    Compared through `os.path.normcase` (C7): one path where the file system ignores case.
+    """
+    inner, outer = _pure(_fold(path)), _pure(_fold(scope))
     return inner == outer or outer in inner.parents
+
+
+def under_root(project_root: str | None, path: str) -> str:
+    """A card's slash path under its project_root (C7); the path unchanged when there is no root."""
+    if project_root is None:
+        return path
+    return PurePath(project_root).joinpath(path.lstrip("/")).as_posix()
 
 
 def _nest(a: str, b: str) -> bool:

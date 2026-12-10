@@ -20,6 +20,7 @@ Commands
                    [--acceptance TEXT ...] [--exclude TEXT ...]
                    [--card PATH] [--card-role build|test-writer] [--no-card REASON] [--tests-first RUN/PACKET]
                    [--card-slice S<n> --card-wave N]  (the card's slice and its wave; both need --card)
+                   [--project-root PATH]  (the project repository folder the absolute paths belong to)
                    (ordinary and whole-build need --card or --no-card; see cards.py)
   new-card         --title T --run RUN [--parent ID]
   check-card       --card PATH
@@ -67,6 +68,7 @@ WRITE_MODES = {"none", "worktree", "paths"}
 EXTERNAL_MODES = {"none", "read", "write"}
 # The check level travels in the packet (SMART-RULE-0024); the owner layer defines the levels.
 CHECK_LEVELS = {"none", "small", "ordinary", "whole-build"}
+PROJECT_ROOT_RE = re.compile(r'^(?:[A-Za-z]:)?/(?:[^"\'`$&|;<>\n\\]*[^"\'`$&|;<>\n\\/])?$')
 REQUIRED_RESULT_SECTIONS = [
     "Summary",
     "Conclusion",
@@ -337,11 +339,33 @@ def verify_facts(specs, root: Path, stamp: str) -> tuple[list[dict], str]:
     return records, "\n\n".join(blocks)
 
 
+def _anchored_outside(path: Path) -> bool:  # C1: its nearest existing ancestor is not the filesystem root
+    return next((p != Path(path.anchor) for p in path.parents if p.exists()), False)
+
+
 def resolve(root: Path, ref: str) -> Path:
     path = Path(ref)
-    if path.is_absolute() and path.exists():
+    if path.is_absolute() and (path.exists() or _anchored_outside(path)):
         return path
     return root / ref.lstrip("/")
+
+
+def check_write_overlap(root: Path, existing: list[Path], paths: list[str]) -> None:
+    """C2, reads only: workers share one copy, so no two packets name one file; a folder overlaps its files."""
+    for other in existing:
+        other_meta, _ = load(other)
+        named = (other_meta.get("write_paths") or []) if other_meta.get("writes") == "paths" else []
+        for mine, theirs in ((m, t) for m in paths for t in named):
+            a, b = resolve(root, mine).resolve(), resolve(root, theirs).resolve()
+            if within(a, b) or within(b, a):
+                raise SystemExit(f"error: {mine} overlaps {theirs}, already named by {other.stem}; split the work "
+                                 "so no two packets change the same file, or give one worker its own worktree")
+
+
+def check_context_refs(root: Path, refs: list[str]) -> None:  # C2, reads only
+    for ref in refs:
+        if not resolve(root, ref).exists():
+            raise SystemExit(f"error: context reference {ref} does not exist")
 
 
 # ---------------------------------------------------------------- commands
@@ -491,19 +515,7 @@ def cmd_new_packet(args) -> int:
                          "exact affected-tests command, worker mode and comparison base included, written into "
                          "the packet by this script (SMART-RULE-0049)")
     if args.writes == "paths":
-        # Workers of one run share the conductor's copy, so no two may name the same file
-        # (SMART-RULE-0038). A folder overlaps every file inside it.
-        for other in existing:
-            other_meta, _ = load(other)
-            if other_meta.get("writes") != "paths":
-                continue
-            for mine in args.path:
-                for theirs in other_meta.get("write_paths") or []:
-                    a, b = resolve(root, mine).resolve(), resolve(root, theirs).resolve()
-                    if within(a, b) or within(b, a):
-                        raise SystemExit(f"error: {mine} overlaps {theirs}, already named by {other.stem}; "
-                                         "split the work so no two packets change the same file, or give "
-                                         "one worker its own worktree")
+        check_write_overlap(root, existing, args.path)
     if args.external not in EXTERNAL_MODES:
         raise SystemExit(f"error: external must be one of {sorted(EXTERNAL_MODES)}")
     if not (args.model_reason or "").strip():
@@ -513,9 +525,10 @@ def cmd_new_packet(args) -> int:
     if args.external == "write" and not args.target:
         raise SystemExit("error: --target (owner-confirmed, CONTRACT section 10.5) is required "
                          "when --external write")
-    for ref in args.context or []:
-        if not resolve(root, ref).exists():
-            raise SystemExit(f"error: context reference {ref} does not exist")
+    check_context_refs(root, args.context or [])
+    proj = args.project_root  # P08
+    if proj is not None and not (PROJECT_ROOT_RE.fullmatch(proj) and Path(proj).is_dir()):
+        raise SystemExit(f"error: --project-root {proj} is not an existing folder in the accepted form (see check-card K31)")
     import cards  # late: cards imports this module (C2)
     card_fields = cards.prepare(root, run, args, stamp)  # reads only; a refusal leaves no file changed
     card_fields.update(card_slice_fields(args, card_fields))  # after the card fields (C6)
@@ -548,6 +561,7 @@ def cmd_new_packet(args) -> int:
         "context_refs": refs,
         "facts_verified": [f["label"] for f in facts],
         **card_fields,
+        **({"project_root": args.project_root} if args.project_root is not None else {}),  # C4
         **({"owner_override": override} if override else {}),
         "created": stamp,
         "updated": stamp,
@@ -609,7 +623,7 @@ def cmd_dispatch_prompt(args) -> int:
     result = root_path(run / (args.packet + ".result.md"), root)
     print(
         f"You are a worker agent for the Portable AI Brain at repository root `{root}`. "
-        f"Paths that begin with `/` are relative to that root. "
+        f"Paths that begin with `/` are relative to that root. {packet_text.project_root_sentence(fields)}"
         f"Read the work packet at `{root_path(packet, root)}` and execute it exactly as written, "
         f"following its Worker instructions. Write your report into the result file it names "
         f"(`{result}`) and reply with only the result file path and its status. "
@@ -708,7 +722,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run", required=True)
     p.add_argument("--title", required=True)
     p.add_argument("--objective", required=True)
-    p.add_argument("--context", action="append", help="repository-root path the worker should read")
+    p.add_argument("--context", action="append", help="repository-root path the worker should read, or an "
+                                                      "absolute path in a project repository")
     p.add_argument("--fact", action="append", metavar="LABEL=COMMAND",
                    help="run COMMAND now and paste its output into the packet as a verified fact")
     p.add_argument("--exclude", action="append")
@@ -716,7 +731,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--context-mode", default="isolated")
     p.add_argument("--fork-reason")
     p.add_argument("--writes", default="none")
-    p.add_argument("--path", action="append")
+    p.add_argument("--path", action="append", help="repository-root path, or an absolute path in a project repository")
     p.add_argument("--check-level", default=None,
                    help="none|small|ordinary|whole-build; required unless --writes none (SMART-RULE-0024)")
     p.add_argument("--test-command", help="the worker's exact affected-tests command, worker mode and "
@@ -735,6 +750,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tests-first", default=None, metavar="RUN/PACKET", help="the test-writer packet of the card")
     p.add_argument("--card-slice", default=None, metavar="S<n>", help="the card's slice this packet builds (C6)")
     p.add_argument("--card-wave", type=int, default=None, metavar="N", help="the slice's wave; with --card-slice")
+    p.add_argument("--project-root", default=None, metavar="PATH", help="the project repository folder the "
+                   "packet's absolute paths belong to; written as project_root")
     context_guard.add_context_arguments(p)
     p.set_defaults(func=cmd_new_packet)
 

@@ -42,6 +42,10 @@ DOD_LINE_RE = re.compile(r"^- ([A-Z]\d+) (.+)$")
 DOD_TICK_RE = re.compile(r"^\s*- \[(.)\] ([A-Z]\d+)\b")
 TESTS_FIRST_RE = re.compile(r"^(RUN-[A-Za-z0-9-]+)/(W\d\d)$")
 ANSWER_RE = re.compile(r"^(\d+)=(.*)$", re.DOTALL)
+PROJECT_ROOT_RE = re.compile(r'^(?:[A-Za-z]:)?/(?:[^"\'`$&|;<>\n\\]*[^"\'`$&|;<>\n\\/])?$')
+K31_FORM = ("project_root {} is not in the accepted form: an absolute folder with forward slashes and no trailing "
+            "slash, C:/code/widget-shop on Windows or /srv/code/widget-shop on Linux, without \" ' ` $ & "
+            "| ; < > or a newline")
 PROPOSED_RE = re.compile(r"Proposed answer:[*_ \t]*[^\s*_]")  # text after it on the same line, past bold marks
 DOD_SECTIONS = {"build": "Build", "test-writer": "Test-writer"}
 PAPER_FIELDS = ("paper_at", "paper_model", "paper_verdict", "paper_result", "paper_hash")
@@ -88,12 +92,21 @@ def _risks(fields: dict) -> list[str]:
     return [str(value)] if str(value).strip() else []
 
 
+def project_root(fields: dict) -> str | None:
+    """The card's project_root stripped (C3), or None when it is absent, null or blank: the brain root."""
+    text = _flat(fields.get("project_root")).strip()
+    return None if text in ("", "null") else text
+
+
 def spec_hash(fields: dict, body: str) -> str:
-    """SHA-256 (16 hex digits) over the four steering fields and the normalised body (X1)."""
+    """SHA-256 (16 hex digits) over the steering fields (project_root only when set, C5) and the body (X1)."""
     header = (f"check_level={_flat(fields.get('check_level'))}\n"
               f"examples_first={_flat(fields.get('examples_first'))}\n"
               f"risk_areas={','.join(sorted(_risks(fields)))}\n"
               f"design_model={_flat(fields.get('design_model'))}\n")
+    value = project_root(fields)
+    if value is not None:
+        header += f"project_root={value}\n"
     return _digest(header + _normalise(body))
 
 
@@ -267,7 +280,7 @@ def _numbered(text: str) -> list[tuple[int, str]]:
 
 
 def check(root: Path, card_path) -> list[str]:
-    """Every check-card finding (K01-K30) for the card; an empty list means it passes."""
+    """Every check-card finding (K01-K32) for the card; an empty list means it passes."""
     fields, body, _ = load_card(root, str(card_path))
     defaults = card_sections(_card_template_body(root))
     found = card_sections(body)
@@ -328,8 +341,23 @@ def check(root: Path, card_path) -> list[str]:
         if "Recommended:" not in block:
             errors.append(f"open question {number} has no 'Recommended:'")
     import slices  # late, like waves: the slice checks K16-K30 (slices.py imports nothing from the skill)
-    errors.extend(slices.check_slices(fields, body))
-    return errors
+    return errors + slices.check_slices(fields, body) + _root_findings(root, fields, body, slices)  # K31, K32 last
+
+
+def _root_findings(root: Path, fields: dict, body: str, slices) -> list[str]:
+    """C3: the first K31 form that applies, else K32 per missing `reads` path (`writes`, `tests` never checked)."""
+    value = project_root(fields)
+    if value is None:
+        return []
+    if PROJECT_ROOT_RE.fullmatch(value) is None or not Path(value).is_absolute():
+        return [K31_FORM.format(value)]
+    if not Path(value).is_dir():
+        return [f"project_root {value} does not exist or is not a folder"]
+    if within(Path(value).resolve(), Path(root).resolve()):
+        return [f"project_root {value} lies inside the brain root; leave the field out for brain paths"]
+    return [f"slice S{s['id']} reads {path}, which does not exist under project_root {value}"
+            for s in slices.parse_slices(body) for path in s["reads"]
+            if not Path(slices.under_root(value, path)).exists()]
 
 
 # ---------------------------------------------------------------- new-packet hook (C4)
@@ -661,7 +689,9 @@ def cmd_card_brief(args) -> int:
     root = discover_root(args.root)
     fields, body, _ = load_card(root, args.card)
     found = card_sections(body)
-    lines = [f"# {fields.get('title')} ({fields.get('id')}, hash {spec_hash(fields, body)})", ""]
+    value = project_root(fields)  # C6: the root line, only when the card sets one
+    lines = [f"# {fields.get('title')} ({fields.get('id')}, hash {spec_hash(fields, body)})",
+             *([f"project_root: {value}"] if value is not None else []), ""]
     for name in PAPER_BRIEF if args.for_ == "paper" else REVIEW_BRIEF:
         lines += [f"## {name}", "", found.get(name, ""), ""]
     if args.for_ == "paper":

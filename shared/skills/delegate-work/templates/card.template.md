@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-10T15:31:42+10:00
-updated: 2026-12-10T21:56:10+10:00
+updated: 2026-12-11T03:39:04+10:00
 owner: brain-owner
 ---
 
@@ -20,6 +20,7 @@ status: draft
 run: {{RUN}}
 parent: {{PARENT}}
 design_model: unknown
+project_root: null
 check_level: ordinary
 risk_areas: []
 examples_first: false
@@ -77,7 +78,7 @@ What this card does not do.
 
 ## Slices
 
-How the work is cut, then one slice per heading `### S<n> <title>` with a ```` ```slice ```` block (objective, writes, tests, test_command, waits, provides, uses, rung, reads, tool_calls; see /shared/skills/delegate-work/references/slices.md). Cut by write path; fix every interface in the Contract first, by id, so no slice needs another's result; a slice's tests ride with it; the widest first wave that is honest; work that is truly sequential says so here in one line instead of being cut for show. A run holds every slice as a packet: at most four slices when any slice waits, eight when none does (SMART-RULE-0024). `check-card` checks the slices and prints the waves; `next-wave` writes the packets.
+How the work is cut, then one slice per heading `### S<n> <title>` with a ```` ```slice ```` block (objective, writes, tests, test_command, waits, provides, uses, rung, reads, tool_calls; see /shared/skills/delegate-work/references/slices.md). Cut by write path; fix every interface in the Contract first, by id, so no slice needs another's result; a slice's tests ride with it; the widest first wave that is honest; work that is truly sequential says so here in one line instead of being cut for show. A run holds every slice as a packet: at most four slices when any slice waits, eight when none does (SMART-RULE-0024). `check-card` checks the slices and prints the waves; `next-wave` writes the packets. A card about a project repository sets `project_root` in its front matter to the absolute folder of that repository's checkout or worktree; its `writes`, `tests`, `reads` and Surface paths are then slash paths under that folder, and `next-wave` writes absolute paths and a test command that starts there (see the reference).
 
 ## Risk
 
