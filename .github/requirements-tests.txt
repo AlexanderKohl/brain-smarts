@@ -1,0 +1,19 @@
+# Requirements of the tests workflow (.github/workflows/tests.yml). The pins are the names and exact
+# versions of shared/skills/manage-credentials/requirements.lock (cryptography, keyring and their
+# dependencies), the Windows-only ones marked so pip skips them on Linux, plus PyYAML and pypdf.
+# No hashes: the lock's hashes are for win32 wheels only. keyring's two Linux-only dependencies are
+# left to pip at install; the install step prints pip freeze so they can be pinned from its log.
+cffi==2.1.1
+cryptography==46.0.7
+jaraco.classes==3.4.0
+jaraco.context==6.1.2
+jaraco.functools==4.6.0
+keyring==25.7.0
+more-itertools==11.2.1
+pillow==11.3.0; sys_platform == "win32"
+pycparser==3.12
+pypdf==6.8.0
+pystray==0.19.5; sys_platform == "win32"
+pywin32-ctypes==0.2.3; sys_platform == "win32"
+PyYAML==6.0.3
+six==1.17.0

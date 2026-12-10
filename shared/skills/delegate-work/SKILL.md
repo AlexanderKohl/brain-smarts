@@ -16,8 +16,11 @@ script_paths:
   - /shared/skills/delegate-work/scripts/slices.py
   - /shared/skills/delegate-work/scripts/waves.py
   - /shared/skills/delegate-work/scripts/run_metrics.py
+  - /shared/skills/delegate-work/scripts/test_shards.py
+  - /shared/skills/delegate-work/scripts/test_shards_local.py
+  - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-10T21:56:10+10:00
+updated: 2026-12-11T00:24:19+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -170,6 +173,11 @@ python shared/skills/delegate-work/scripts/delegation.py checkpoint-done --sessi
 python shared/skills/delegate-work/scripts/full_run.py run --repo <project-repo> [--name LABEL]   [--timeout 3600] [--poll 2] -- <full-suite command...>
 python shared/skills/delegate-work/scripts/full_run.py latest --repo <project-repo>
 
+# the suite in shards
+python shared/skills/delegate-work/scripts/test_shards.py run --shard K --shards N
+python shared/skills/delegate-work/scripts/test_shards_local.py [--remainder]
+python shared/skills/delegate-work/scripts/test_shards_read.py --commit SHA
+
 # tests
 python -m unittest discover -s shared/skills/delegate-work/scripts/tests
 ```
@@ -205,6 +213,11 @@ taken over with a warning. Exit codes: the command's own when this caller ran it
 run covered the same tree; `125` for a shared result of a different tree (never a pass for the
 caller's change); `124` when the wait timed out. `full_run.py latest` prints the last result,
 with `same_tree` against the caller's tree, and runs nothing (exit `1` when there is none).
+
+## The test shards
+
+Runner and computer:
+[`references/test-shards.md`](references/test-shards.md).
 
 ## Packet fields
 
@@ -559,6 +572,8 @@ handing work over, not only before committing.
   STATE-HISTORY.md, entry "Checkpoint of 27 October 2026, 08:50".
 
 ## Lessons for the conductor role
+
+- **A runner pass is the full run** of its commit (`test_shards_read.py`).
 
 - **Facts are computed, not remembered.** Use `--fact` for every count or identifier the
   objective relies on. A stale number in a packet is the conductor's error, not the worker's.

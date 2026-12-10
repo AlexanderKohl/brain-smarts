@@ -8,6 +8,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -114,6 +115,34 @@ class RunAllTests(unittest.TestCase):
         code, text = _run(self.folder)
         self.assertEqual(code, 1, text)
         self.assertIn("FAIL  test_empty.py", text)
+
+
+class RunFileCommandTests(unittest.TestCase):
+    """T19: run_file's command, today's byte for byte without the keyword, -v after unittest with it."""
+
+    def _command(self, **keyword) -> list[str]:
+        seen: list[list[str]] = []
+
+        class Done:
+            stdout, returncode = "Ran 1 test in 0.001s\n\nOK\n", 0
+
+        def fake_run(command, **_options):
+            seen.append(command)
+            return Done()
+
+        with mock.patch.object(run_all.subprocess, "run", fake_run):
+            result = run_all.run_file(Path("."), "test_x.py", 5.0, None, **keyword)
+        self.assertTrue(result.passed)
+        return seen[0]
+
+    def test_without_the_keyword_the_command_is_unchanged(self) -> None:
+        self.assertEqual(self._command(), [sys.executable, "-m", "unittest", "test_x"])
+
+    def test_verbose_false_is_the_same_command(self) -> None:
+        self.assertEqual(self._command(verbose=False), [sys.executable, "-m", "unittest", "test_x"])
+
+    def test_verbose_adds_v_after_unittest(self) -> None:
+        self.assertEqual(self._command(verbose=True), [sys.executable, "-m", "unittest", "-v", "test_x"])
 
 
 if __name__ == "__main__":
