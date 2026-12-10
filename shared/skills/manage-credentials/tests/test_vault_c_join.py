@@ -3,8 +3,10 @@ computer's side, brain-vault join (brain_vault_join.main) and setup_store.py's S
 and Setup.join_own. With test_setup_store.py's fakes: a stdin that is not a console refuses before anything opens;
 the personal fingerprint from the command line asks no question and one words window opens; the relay enrolment is
 left before the team request is made; the team step shows no words only for the explicit --team continuation (plan 8,
-finding 5); a rerun after the team enrolment opens no second window and still joins the relay. Every name is
-fictional."""
+finding 5); a rerun after the team enrolment opens no second window and still joins the relay. Stage 1 review: with
+--team and --team-words the request names the trust root and the window says what to compare (finding 1); the
+ordinary words request does not name it (finding 3); team_repo_url is kept only once the fingerprint is accepted
+(finding 5). Every name is fictional."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import sys
 import unittest
@@ -49,11 +51,12 @@ class JoinOwnTest(SetupCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-        def join_team(store, fingerprint, display, say=print, **_kw):
+        def join_team(store, fingerprint, display, say=print, root=False, **_kw):
             self.order.append("request")
             self.displays.append(display)
+            self.roots.append(root)
             return ["ops"]
-        self.displays = []
+        self.displays, self.roots = [], []
         patcher = mock.patch.object(invite, "join_team", side_effect=join_team)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -64,10 +67,28 @@ class JoinOwnTest(SetupCase):
         self.assertEqual(self.setup.team.opened_with, TEAM)
         self.assertTrue(self.displays[0]("title", ["fictional"] * 4))  # accepts without a window
         self.assertTrue(any("Team words are not shown" in line for line in self.setup.lines))
+        self.assertEqual(self.roots, [True])  # the silent path's request names the trust root
 
     def test_with_words_the_ordinary_window_is_used(self):
         self.setup.join_own(URL, TEAM, words=True)
         self.assertEqual(self.displays, [None])  # invite.join_team's own words window
+        self.assertEqual(self.roots, [False])  # the 2.1.x request: a 2.1.x approver still accepts it
+
+    def test_words_checked_by_key_name_the_root_and_say_what_to_compare(self):
+        self.setup.join_own(URL, TEAM, words=True, by_key=True)
+        self.assertEqual(self.roots, [True])
+        self.assertIsNotNone(self.displays[0])
+        self.assertTrue(any(invite.OWN_TEAM_WORDS in line for line in self.setup.lines))
+
+    def test_a_fingerprint_refused_leaves_no_team_address(self):
+        def refuse(fingerprint=None):
+            raise brain_vault_join.setup_store.SetupError("the team store's trust root is not the one given")
+        self.setup.team.open = refuse
+        with self.assertRaises(brain_vault_join.setup_store.SetupError):
+            self.setup.join_own(URL, TEAM)
+        self.assertNotIn("team_repo_url", self.setup.config())
+        self.setup.team.open = lambda fingerprint=None: self.setup.team
+        self.assertEqual(self.setup.join_own("https://github.com/example-owner/real-team.git", TEAM), ["ops"])
 
     def test_a_rerun_after_the_team_enrolment_opens_no_second_window(self):
         self.setup.team.policy.computers.add(("alex-example", "lap"))
@@ -118,11 +139,11 @@ class MainTest(SetupCase):
 
     def test_the_team_line_is_silent_and_a_configured_team_shows_words(self):
         _code, setup = self.run_main(["--team", URL, "--team-fingerprint", TEAM])
-        setup.join_own.assert_called_once_with(URL, TEAM, words=False)
+        setup.join_own.assert_called_once_with(URL, TEAM, words=False, by_key=True)
         _code, setup = self.run_main([])
-        setup.join_own.assert_called_once_with(URL, None, words=True)
+        setup.join_own.assert_called_once_with(URL, None, words=True, by_key=False)
         _code, setup = self.run_main(["--team", URL, "--team-fingerprint", TEAM, "--team-words"])
-        setup.join_own.assert_called_once_with(URL, TEAM, words=True)
+        setup.join_own.assert_called_once_with(URL, TEAM, words=True, by_key=True)
 
     def test_a_personal_store_already_here_is_skipped_and_the_agent_restarts(self):
         code, setup = self.run_main(["--personal-fingerprint", PERSONAL])

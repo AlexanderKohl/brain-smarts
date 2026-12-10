@@ -1,7 +1,9 @@
 """Packet C fix-up (plan credential-one-command-join-stage1-plan.md, section 8): brain-vault add-computer run again
 without a continuation record once the new computer is already in the personal store, and the mixed-version sentence
-of brain-vault join. The rerun skips the personal step, says so, and runs the team step as the ordinary invitation
-with its words window, never the silent path; several such computers are listed and chosen by number. A join whose
+of brain-vault join. The rerun skips the personal step, says so, and runs the team step through the key filter
+(enrol_expected: login, computer, keys from the signed personal policy, the team pin) with the words window in
+addition, never the words window alone (stage 1 review, finding 1): another computer's request for the same login,
+with other keys, is never enrolled. Several such computers are listed and chosen by number. A join whose
 request ends unanswered or whose wait runs out names the older Vault version on the other computer. Real throwaway
 stores for the rerun (test_vault_c_own_computer.py's case); every name and value is fictional, and no window is
 shown."""
@@ -23,11 +25,22 @@ from secret_store import SecretStoreError, enrol, invite  # noqa: E402
 
 
 class RerunWithoutRecordTest(OwnComputerCase):
-    def team_only(self):
-        """The new computer, already in the personal store: its team request, then its proof with the words."""
+    def team_only(self, intruder=False):
+        """The new computer, already in the personal store: its team request, then its proof with the words. With
+        intruder, a request for the same login from another computer with other keys comes first."""
         def step(_clock):
+            if intruder and "lap" not in self.rids:
+                self.lap = self.member("c", PERSON, "lap")
+                self.rids["lap"] = enrol.request(self.lap, self.team_pin, root=True)
+                return
+            if intruder and "lap-proved" not in self.rids:
+                try:  # it answers back if it is ever answered, so a wrong choice would be enrolled
+                    enrol.prove(self.lap, self.rids["lap"], display=match)
+                    self.rids["lap-proved"] = True
+                except SecretStoreError:
+                    pass
             if "team" not in self.rids:
-                self.rids["team"] = enrol.request(self.new_team, self.team_pin)
+                self.rids["team"] = enrol.request(self.new_team, self.team_pin, root=True)
             elif "team-proved" not in self.rids:
                 try:
                     enrol.prove(self.new_team, self.rids["team"], display=match)
@@ -39,22 +52,30 @@ class RerunWithoutRecordTest(OwnComputerCase):
     def test_the_personal_step_is_skipped_and_the_team_step_shows_words(self):
         self.enrol(self.personal, self.new_personal, self.pinned)
         self.assertIsNone(self.record())
-        with mock.patch.object(invite, "enrol_expected", side_effect=AssertionError("the silent path")) as silent:
-            self.assertEqual(self.add(Clock(self.team_only())), 1)  # 1: no relay document here
-        silent.assert_not_called()
-        self.assertEqual(len(self.windows), 1)  # the team step's ordinary words window, and no personal one
+        with mock.patch.object(invite, "enrol_expected", wraps=invite.enrol_expected) as by_key, \
+                mock.patch.object(invite, "invite_member", side_effect=AssertionError("the words window alone")):
+            self.assertEqual(self.add(Clock(self.team_only(intruder=True))), 1)  # 1: no relay document here
+        expected = by_key.call_args.args[2]
+        self.assertEqual((expected.computer, expected.keys, expected.root),
+                         (NEW, self.keys_of(self.personal), self.team_pin))
+        self.assertIsNotNone(by_key.call_args.kwargs["display"])  # the words window, in addition to the filter
+        self.assertEqual(len(self.windows), 1)  # the team step's words window, and no personal one
         self.assertIn((PERSON, NEW), self.team.open().policy.computers)
+        self.assertNotIn((PERSON, "lap"), self.team.open().policy.computers)  # same login, other computer and keys
+        self.assertFalse((self.team.clone / "requests" / f"{self.rids['lap']}.answer.json").exists())
+        self.assertIn(invite.OWN_TEAM_CHECK, self.said)
         command = next(line for line in self.said if "brain-vault join" in line)
         self.assertIn("--team-words", command)  # the new computer shows the words too
         skipped = [line for line in self.said if "already in your personal store" in line]
         self.assertEqual(len(skipped), 1)
-        self.assertIn("ordinary invitation", skipped[0])
+        self.assertIn("words window too", skipped[0])
         self.assertEqual(self.record()["steps"], ["personal", "team"])
 
     def test_the_relay_step_follows_in_the_same_call(self):
         self.enrol(self.personal, self.new_personal, self.pinned)
         with mock.patch.object(own_computer, "_relay_here", return_value=self.root), \
                 mock.patch.object(own_computer, "_relay_admin", return_value=True), \
+                mock.patch.object(own_computer, "_relay_admitted", return_value=True), \
                 mock.patch("team_relay.join.admit_waiting") as admit:
             self.assertEqual(self.add(Clock(self.team_only())), 0)
         self.assertEqual(admit.call_args.args[1:3], (PERSON, NEW))
@@ -75,7 +96,7 @@ class RerunWithoutRecordTest(OwnComputerCase):
 
 
 class OlderVersionTest(unittest.TestCase):
-    def run_main(self, join_own):
+    def run_main(self, join_own, extra=()):
         setup = mock.MagicMock()
         setup.tray = False
         setup.own_store_ready.return_value = True
@@ -86,7 +107,7 @@ class OlderVersionTest(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.object(console_check, "console_stdin", return_value=True), contextlib.redirect_stderr(err):
             code = brain_vault_join.main(["--team", "https://example.invalid/team.git", "--team-fingerprint",
-                                          "b" * 64], setup=setup)
+                                          "b" * 64, *extra], setup=setup)
         return code, lines, err.getvalue()
 
     def test_a_request_ended_by_the_approver_names_the_older_version_once(self):
@@ -108,6 +129,14 @@ class OlderVersionTest(unittest.TestCase):
         self.assertIn(brain_vault_join.OLDER_VERSION, err)
         self.assertEqual(brain_vault_join.OLDER_VERSION, "If the other computer runs an older Vault version, update "
                          "it there first (the tray offers the update), then run this again.")
+
+    def test_a_words_window_join_does_not_name_it(self):  # finding 3: its request has the 2.1.x shape
+        def join_own(setup):
+            setup.say("    The enrolment request ended without enrolling this computer; making a new one (new words).")
+            raise SecretStoreError("the team enrolment did not finish within 120 minutes; run the setup again")
+        _code, lines, err = self.run_main(join_own, ["--team-words"])
+        self.assertNotIn(brain_vault_join.OLDER_VERSION, err)
+        self.assertFalse(any(brain_vault_join.OLDER_VERSION in line for line in lines))
 
     def test_another_stop_does_not_name_it(self):
         def join_own(_setup):

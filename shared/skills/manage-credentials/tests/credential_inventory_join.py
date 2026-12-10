@@ -7,7 +7,7 @@ of tables. Data only: no import, no value."""
 JOIN_EXTERNAL_MODULES = frozenset({"winreg"})  # brain_vault_check.py: the user's Path in HKCU\Environment
 JOIN_EXTERNAL_SYMBOLS = {
     ("subprocess", "brain_vault.py"): ("run",),  # the installed start.py run in this console: an argument list
-    ("shutil", "brain_vault_check.py"): ("which",),  # the connectors' Python on the PATH, resolved by the child
+    ("shutil", "brain_vault_check.py"): ("which",),  # a Python on the PATH: an information line only, never used
     ("tempfile", "brain_vault_check.py"): ("TemporaryDirectory",),  # the lock restricted to the missing names
 }
 JOIN_NO_CREDENTIAL_EXTERNAL = {
@@ -51,8 +51,8 @@ JOIN_CREDENTIAL = {
                            "through setup_store.py's steps, its keys made in the keychain; prints step lines, never "
                            "a value",
     "own_computer.py": "brain-vault add-computer: the personal and team stores opened (keychain) to enrol the "
-                       "person's new computer, its team request approved by key or by the ordinary invitation and "
-                       "its relay key admitted; prints names and the public fingerprints, never a value",
+                       "person's new computer, its team request approved by key (with the words window too when "
+                       "rerun without a record) and its relay key admitted; prints names and the public fingerprints, never a value",
 }
 JOIN_NO_CREDENTIAL = {
     "console_check.py": "whether standard input is a console, and the refusal sentence",

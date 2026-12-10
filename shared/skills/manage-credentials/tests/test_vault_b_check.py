@@ -1,7 +1,10 @@
 """Packet B of the one-command join (plan credential-one-command-join-stage1-plan.md 5): brain-vault check reads each
 item as yes, no or cannot be read from a throwaway root and fake stores; --fix clones only when the clone is
 absent, installs only the missing locked names with --require-hashes and rewrites a stale launcher; no fixture
-key, fingerprint or token appears in the output; exit codes 0, 1 and 2."""
+key, fingerprint or token appears in the output; exit codes 0, 1 and 2. The connectors' Python is chosen by the real
+code from a throwaway installed root (current.json, the version's MANIFEST.json, python.exe) with a Python on the
+PATH beside it (stage 1 review, finding 2): pip runs only with the installed interpreter, the PATH one is information
+only, and without an installed copy or its interpreter file the item is no and --fix runs no pip."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import io
 import json
@@ -20,10 +23,11 @@ sys.path.insert(0, str(SCRIPTS))
 
 import brain_vault_check as check  # noqa: E402
 import setup_store  # noqa: E402
-from install import deps  # noqa: E402
+from install import deps, manifest  # noqa: E402
 from secret_store import SecretStoreError  # noqa: E402
 
-PYTHON = r"C:\Fixture\Python313\python.exe"
+PATH_PYTHON = r"C:\Elsewhere\Python312\python.exe"  # a Python on the PATH: reported, never used
+VERSION_NAME = "2.2.0-0123456789ab"
 SECRETS = ("ed25519-PRIVATE-fixture-key-material", "FINGERPRINT-aa11bb22cc33dd44", "ghp_fixtureTokenValue0123456789")
 LOCKED = sorted(deps.locked_names(deps.LOCK))
 
@@ -47,7 +51,7 @@ class Store:
 class World:
     """A throwaway root, fake stores and a fake connectors' Python; records every command run."""
 
-    def __init__(self, test, missing=(), team=True, installed=False):
+    def __init__(self, test, missing=(), team=True, installed=True, path_python=True):
         self.folder = Path(tempfile.mkdtemp(prefix="vault-b-"))
         test.addCleanup(shutil.rmtree, self.folder, True)
         self.personal, self.team = Store(self.folder), Store(self.folder)
@@ -56,7 +60,16 @@ class World:
         self.config = {"team_repo_url": "https://github.com/acme/brain-team"} if team else {}
         self.admitted, self.python_ok, self.config_error = True, True, False
         self.installed = self.folder / "vault" if installed else None
-        self.user_path, self.stale = "C:\\Tools", None
+        self.python = self.folder / "vault" / "python" / "py313" / "python.exe"
+        if installed:  # the layout switch.python_of reads: current.json, the version's manifest, the interpreter
+            (self.installed / "versions" / VERSION_NAME).mkdir(parents=True)
+            (self.installed / "current.json").write_text(json.dumps({"current": VERSION_NAME}), "utf-8")
+            (self.installed / "versions" / VERSION_NAME / "MANIFEST.json").write_text(
+                json.dumps({"format": manifest.FORMAT, "files": {}, "python": {"name": "py313"}}), "utf-8")
+            self.python.parent.mkdir(parents=True)
+            self.python.write_bytes(b"")
+        self.path_python = path_python
+        self.user_path, self.stale = f"C:\\Tools;{self.installed}", None
         self.launcher_writes = []
 
     def setup(self, root, environ):
@@ -81,7 +94,9 @@ class World:
     def run(self, args):
         self.runs.append(list(args))
         if check.PROBE in args:
-            return (0, f"{PYTHON}\n3.13.1\n", "") if self.python_ok else (9, "", "not found")
+            if args[0] == PATH_PYTHON:  # it even claims to be the installed one: never adopted
+                return 0, "3.12.4\n", ""
+            return (0, "3.13.1\n", "") if self.python_ok else (9, "", "not found")
         if check.MISSING in args:
             return 0, json.dumps([name for name in args[args.index(check.MISSING) + 1:] if name in self.missing]), ""
         if "pip" in args:
@@ -96,7 +111,9 @@ class World:
 
     def patches(self):
         return [mock.patch.object(check, "_setup", self.setup), mock.patch.object(check, "_run", self.run),
-                mock.patch.object(check, "_candidates", lambda: [[PYTHON]]),
+                mock.patch.object(check.shutil, "which",
+                                  lambda name: PATH_PYTHON if name in ("python", "python3") and self.path_python
+                                  else None),
                 mock.patch.object(check, "_relay_public", lambda person, computer: "relay-public-text"),
                 mock.patch.object(check, "_admitted", lambda *a: self.admitted),
                 mock.patch.object(check, "_clone", self.do_clone),
@@ -135,25 +152,38 @@ class CheckItems(unittest.TestCase):
         (world.clone / ".git").mkdir(parents=True)
         code, text = world.main(self)
         self.assertEqual(code, 0, text)
-        self.assertIn(f"Connectors' Python: yes. {PYTHON}, 3.13.1", text)
+        self.assertIn(f"Connectors' Python: yes. {world.python}, 3.13.1", text)
         for name in ("Locked packages there", "Personal store", "Team store", "relay.json names this key",
-                     "Relay clone in the layout"):
+                     "Relay clone in the layout", "Launcher current", "Root on PATH"):
             self.assertIn(f"{name}: yes", text)
-        self.assertNotIn("Launcher current", text)  # no installed copy: no launcher item
+        self.assertIn(f"{check.PATH_INFO}: {PATH_PYTHON}, 3.12.4. To give it the locked packages yourself, run: "
+                      f"{PATH_PYTHON} -m pip install --require-hashes", text)
 
     def test_python_runs_as_an_argument_list_with_isolation(self):
         world = World(self)
         world.main(self)
         probe = [run for run in world.runs if check.PROBE in run][0]
-        self.assertEqual(probe[:3], [PYTHON, "-I", "-c"])
+        self.assertEqual(probe[:3], [str(world.python), "-I", "-c"])
 
     def test_no_python_is_no_and_exits_1(self):
         world = World(self)
         world.python_ok = False
         code, text = world.main(self)
         self.assertEqual(code, 1)
-        self.assertIn("Connectors' Python: no. No Python answered", text)
+        self.assertIn(f"Connectors' Python: no. {check.NO_INTERPRETER.format(python=world.python)}", text)
         self.assertIn("Locked packages there: no", text)
+
+    def test_a_python_on_the_path_is_information_only(self):
+        world = World(self, path_python=False)
+        (world.clone / ".git").mkdir(parents=True)
+        code, text = world.main(self)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn(check.PATH_INFO, text)
+        world = World(self)
+        world.python_ok = False
+        code, text = world.main(self)
+        self.assertEqual(code, 1)  # the PATH one answering does not make the item yes
+        self.assertIn(f"{check.PATH_INFO}: {PATH_PYTHON}, 3.12.4.", text)
 
     def test_store_not_enrolled_is_no_with_the_sentence(self):
         world = World(self)
@@ -206,7 +236,7 @@ class CheckFix(unittest.TestCase):
         self.assertEqual(code, 0, text)
         pip = [run for run in world.runs if "pip" in run]
         self.assertEqual(len(pip), 1)
-        self.assertEqual(pip[0][:2], [PYTHON, "-I"])
+        self.assertEqual(pip[0][:2], [str(world.python), "-I"])
         for flag in ("--require-hashes", "--no-deps", "--only-binary=:all:"):
             self.assertIn(flag, pip[0])
         restricted = world.restricted[0]
@@ -214,6 +244,35 @@ class CheckFix(unittest.TestCase):
         self.assertIn("--hash=sha256:", restricted)
         for other in LOCKED[1:]:
             self.assertNotIn(f"\n{other}==", "\n" + restricted.lower())
+
+    def test_fix_never_installs_into_or_asks_a_python_from_the_path(self):
+        world = World(self, missing=[LOCKED[0]])
+        (world.clone / ".git").mkdir(parents=True)
+        code, text = world.main(self, ["--fix"])
+        self.assertEqual(code, 0, text)
+        self.assertEqual([run[0] for run in world.runs if "pip" in run], [str(world.python)])
+        self.assertEqual([run for run in world.runs if run[0] == PATH_PYTHON and check.PROBE not in run], [])
+
+    def test_without_an_installed_copy_the_item_is_no_and_fix_runs_no_pip(self):
+        world = World(self, missing=[LOCKED[0]], installed=False)
+        (world.clone / ".git").mkdir(parents=True)
+        code, text = world.main(self, ["--fix"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"Connectors' Python: no. {check.NO_INSTALLED}", text)
+        self.assertIn("Locked packages there: no", text)
+        self.assertNotIn("Launcher current", text)  # no installed copy: no launcher item
+        self.assertFalse([run for run in world.runs if "pip" in run])
+        self.assertIn(f"{check.PATH_INFO}: {PATH_PYTHON}", text)
+
+    def test_a_missing_interpreter_file_is_no_and_fix_runs_no_pip(self):
+        world = World(self, missing=[LOCKED[0]])
+        (world.clone / ".git").mkdir(parents=True)
+        world.python.unlink()
+        code, text = world.main(self, ["--fix"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"Connectors' Python: no. {check.NO_INTERPRETER.format(python=world.python)}", text)
+        self.assertFalse([run for run in world.runs if "pip" in run])
+        self.assertFalse([run for run in world.runs if run[0] == str(world.python)])
 
     def test_no_missing_package_runs_no_pip(self):
         world = World(self)
@@ -234,6 +293,7 @@ class CheckFix(unittest.TestCase):
     def test_fix_rewrites_a_stale_launcher_and_puts_the_root_on_path(self):
         world = World(self, installed=True)
         (world.clone / ".git").mkdir(parents=True)
+        world.user_path = "C:\\Tools"
         world.stale = "C:\\x\\brain-vault.cmd does not exist."
         code, text = world.main(self)
         self.assertEqual(code, 1)

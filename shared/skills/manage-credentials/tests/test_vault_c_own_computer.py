@@ -5,8 +5,9 @@ the other computer's steps are played in the approver's sleep. One test per find
 without the trust root (skill 2.1.x) still enrols with words and is refused on the silent path; a request naming
 another trust root is refused; the answer issued is the one approved; another computer's or another key's request is
 never answered on the silent path; resume from the continuation record, and a record of another team store is set
-aside; a computer that is not an administrator gets the ordinary words and says which authority is missing. Every
-name and value is fictional, and no window is shown."""
+aside; a computer that is not an administrator gets the ordinary words and says which authority is missing. Stage 1
+review: only the request checked by key names the trust root (finding 3), and a record whose steps say done is not
+enough for the last sentence (finding 4). Every name and value is fictional, and no window is shown."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import json
 import sys
@@ -67,7 +68,7 @@ class OwnComputerCase(SecondComputerCase):
                 if side not in self.rids:
                     if side == "team" and (PERSON, NEW) not in self.personal.open().policy.computers:
                         return
-                    self.rids[side] = enrol.request(store, pin)
+                    self.rids[side] = enrol.request(store, pin, root=side == "team")
                     return
                 if side + "-proved" not in self.rids:
                     try:
@@ -95,6 +96,7 @@ class AddComputerTest(OwnComputerCase):
         clock = Clock(self.play())
         with mock.patch.object(own_computer, "_relay_here", return_value=self.root), \
                 mock.patch.object(own_computer, "_relay_admin", return_value=True), \
+                mock.patch.object(own_computer, "_relay_admitted", return_value=True), \
                 mock.patch("team_relay.join.admit_waiting") as admit:
             self.assertEqual(self.add(clock), 0)
         self.assertEqual(len(self.windows), 1)  # the personal words window only
@@ -157,6 +159,57 @@ class AddComputerTest(OwnComputerCase):
         self.assertEqual(self.record()["steps"], ["personal"])
 
 
+class StepsShownTest(OwnComputerCase):
+    """Finding 4: a record whose steps say personal, team and relay, with neither store showing them."""
+    def test_a_record_saying_every_step_is_done_is_checked_against_the_stores(self):
+        self.enrol(self.personal, self.new_personal, self.pinned)
+        own_computer._save_record(self.personal.open(), {
+            "login": PERSON, "computer": NEW, "keys": self.keys_of(self.personal), "team_fingerprint": self.team_pin,
+            "steps": ["personal", "team", "relay"]})
+        self.assertEqual(self.add(Clock()), 1)
+        self.assertFalse(any(line.startswith("Done:") and "the relay" in line for line in self.said))
+        self.assertIn(own_computer.NOT_CONFIRMED.format(missing="team, relay"), self.said)
+        self.assertEqual(self.record()["steps"], ["personal"])  # the rerun does the team step again
+        self.assertNotIn((PERSON, NEW), self.team.open().policy.computers)
+
+    def test_the_team_keys_alone_are_not_the_relay(self):
+        clock = Clock(self.play())
+        with mock.patch.object(own_computer, "_relay_here", return_value=self.root), \
+                mock.patch.object(own_computer, "_relay_admin", return_value=True), \
+                mock.patch("team_relay.join.admit_waiting"):
+            self.assertEqual(self.add(clock), 1)  # admit_waiting returned, but relay.json does not name the key
+        self.assertIn(own_computer.NOT_CONFIRMED.format(missing="relay"), self.said)
+        self.assertEqual(self.record()["steps"], ["personal", "team"])
+
+
+class RequestShapeTest(OwnComputerCase):
+    """Finding 3: only the team request checked by key names the trust root; the rest keep the 2.1.x field set."""
+    def fields(self, store, rid):
+        return set(enrol._read(store, f"requests/{rid}.json"))
+
+    def test_only_the_request_checked_by_key_names_the_root(self):
+        personal = enrol.request(self.new_personal, self.pinned)
+        self.assertEqual(self.fields(self.new_personal, personal), set(enrol.REQUEST_FIELDS))
+        ordinary = enrol.request(self.new_team, self.team_pin)
+        self.assertEqual(self.fields(self.new_team, ordinary), set(enrol.REQUEST_FIELDS))
+        by_key = enrol.request(self.new_team, self.team_pin, root=True)
+        self.assertEqual(self.fields(self.new_team, by_key), set(enrol.REQUEST_FIELDS) | {enrol.ROOT})
+
+    def test_join_team_names_the_root_only_when_asked(self):
+        made = []
+        real = enrol.request
+
+        def request(store, fingerprint=None, now=None, root=False):
+            made.append(root)
+            raise SecretStoreError("stop here")
+        with mock.patch.object(enrol, "request", request):
+            for root in (False, True):
+                with self.assertRaisesRegex(SecretStoreError, "stop here"):
+                    invite.join_team(self.new_team, self.team_pin, match, root=root, say=self.said.append)
+        self.assertEqual(made, [False, True])
+        self.assertIs(enrol.request, real)
+
+
 class EnrolmentRuleTest(OwnComputerCase):
     def enrolled_personally(self):
         self.enrol(self.personal, self.new_personal, self.pinned)
@@ -179,14 +232,14 @@ class EnrolmentRuleTest(OwnComputerCase):
     def test_a_request_naming_another_trust_root_is_refused(self):
         self.enrolled_personally()
         with signed_with("0" * 64):
-            rid = enrol.request(self.new_team, self.team_pin)
+            rid = enrol.request(self.new_team, self.team_pin, root=True)
         with self.assertRaisesRegex(SecretStoreError, enrol.WRONG_ROOT):
             enrol.approve_step(self.team, rid)
         self.assertFalse((self.team.clone / "requests" / f"{rid}.answer.json").exists())
 
     def test_the_answer_approved_is_the_one_issued(self):
         expected = self.enrolled_personally()
-        rid = enrol.request(self.new_team, self.team_pin)
+        rid = enrol.request(self.new_team, self.team_pin, root=True)
         enrol.answer(self.team, rid)
         enrol.prove(self.new_team, rid, display=match)
         pending = enrol._load_pending(self.team, rid)
@@ -198,7 +251,7 @@ class EnrolmentRuleTest(OwnComputerCase):
     def test_another_computers_or_another_keys_request_is_never_answered_silently(self):
         self.enrolled_personally()
         lap = self.member("c", PERSON, "lap")
-        rids = [enrol.request(self.new_team, self.team_pin), enrol.request(lap, self.team_pin)]
+        rids = [enrol.request(self.new_team, self.team_pin, root=True), enrol.request(lap, self.team_pin, root=True)]
         other_keys = self.team.open().policy.doc["people"][PERSON]["computers"]["laptop"]
         for expected in (enrol.Expected(NEW, other_keys, self.team_pin),
                          enrol.Expected("lap", self.keys_of(self.personal), self.team_pin)):
@@ -213,7 +266,7 @@ class EnrolmentRuleTest(OwnComputerCase):
     def test_silent_approval_checks_the_computer_again_and_counts_a_mismatch(self):
         self.enrolled_personally()
         lap = self.member("c", PERSON, "lap")
-        rid = enrol.request(lap, self.team_pin)
+        rid = enrol.request(lap, self.team_pin, root=True)
         enrol.answer(self.team, rid)
         enrol.prove(lap, rid, display=match)
         expected = enrol.Expected(NEW, self.keys_of(self.personal), self.team_pin)

@@ -7,8 +7,11 @@ configuration cannot be read.
 
 No secret is read into the output: the relay key is loaded only to compare its public text with relay.json, and
 the lines carry names, paths, versions and yes or no. The connectors' Python (design section 10, finding 7, as far
-as stage 1 goes) is reported by its resolved absolute path and version, run only as an argument list with -I, and
---fix installs into it nothing but the locked packages it lacks, by hash; the manifested runtime is untouched."""
+as stage 1 goes) is only the installed copy's interpreter, the file the launcher runs (switch.python_of; stage 1
+review, finding 2): never a program found on the PATH and never a path a program prints. It runs only as an argument
+list with -I, and --fix installs into it nothing but the locked packages it lacks, by hash. Without an installed
+copy (macOS), or when that file is missing, the item is no and --fix runs no pip. A Python on the PATH is reported
+as information only, labelled as not checked by the vault, with the command the person can run themselves."""
 
 from __future__ import annotations
 
@@ -27,7 +30,13 @@ import child_process  # noqa: E402
 
 NO_STORE = "Run brain-vault add-computer on a computer already in your store, then brain-vault join here."
 NOT_ADMITTED = "Ask an administrator for brain-vault add-computer (own) or relay-admit --waiting {login}/{computer}."
-PROBE = "import sys; print(sys.executable); print('%d.%d.%d' % sys.version_info[:3])"
+PROBE = "import sys; print('%d.%d.%d' % sys.version_info[:3])"  # the version only: no path is adopted from it
+NO_INSTALLED = ("This computer has no installed copy of the Vault, whose Python is the only one brain-vault check "
+                "installs into; install the Vault (on macOS, use the information line below), then run brain-vault "
+                "check again.")
+NO_INTERPRETER = ("{python} is missing or does not answer; reinstall the Vault from its setup, then run brain-vault "
+                  "check again.")
+PATH_INFO = "Python on the PATH (information only, not checked by the vault)"
 MISSING = ("import json, sys\nfrom importlib import metadata\nmissing = []\nfor name in sys.argv[1:]:\n"
            "    try:\n        metadata.version(name)\n    except metadata.PackageNotFoundError:\n"
            "        missing.append(name)\nprint(json.dumps(missing))")
@@ -44,8 +53,11 @@ class Item:
     ok: bool | None  # None: cannot be read
     sentence: str = ""
     fix: Callable[[], None] | None = None
+    info: bool = False  # an information line: never yes or no, never counted, never fixed
 
     def line(self) -> str:
+        if self.info:
+            return f"{self.name}: {self.sentence}"
         if self.ok is None:
             return f"{self.name}: cannot be read: {self.sentence}"
         word = "yes" if self.ok else "no"
@@ -65,7 +77,8 @@ def _run(args: list[str]) -> tuple[int, str, str]:
 
 
 def _candidates(platform: str = sys.platform) -> list[list[str]]:
-    """The connectors' Python, in order: python on the PATH, py -3.13 (Windows), python3 (elsewhere)."""
+    """A Python on the PATH, in order: python, py -3.13 (Windows), python3 (elsewhere). For the information line
+    only (finding 2): nothing found here is installed into or trusted."""
     found: list[list[str]] = []
     if platform == "win32":
         for name, extra in (("python", []), ("py", ["-3.13"])):
@@ -136,18 +149,46 @@ def _lock() -> Path:
     return deps.LOCK
 
 
-def _python_item() -> tuple[Item, list[str] | None]:
-    tried = []
+def _version(command: list[str]) -> str | None:
+    code, out, _err = _run([*command, "-I", "-c", PROBE])
+    lines = out.strip().splitlines()
+    return lines[0] if code == 0 and len(lines) == 1 and lines[0].count(".") == 2 else None
+
+
+def _installed_python(installed: Path | None) -> Path | None:
+    """The installed copy's python.exe, the file the launcher runs (setup_store.installed_command); None without
+    an installed copy or when current.json or the version's MANIFEST.json names none."""
+    if installed is None:
+        return None
+    from install import switch
+
+    try:
+        return switch.python_of(installed, switch.current_name(installed, required=True)) / "python.exe"
+    except switch.SwitchError:
+        return None
+
+
+def _python_item(installed: Path | None) -> tuple[Item, list[str] | None]:
+    name = "Connectors' Python"
+    python = _installed_python(installed)
+    if python is None:
+        return Item(name, False, NO_INSTALLED), None
+    version = _version([str(python)]) if python.is_file() else None
+    if version is None:
+        return Item(name, False, NO_INTERPRETER.format(python=python)), None
+    return Item(name, True, f"{python}, {version}"), [str(python)]
+
+
+def _path_info() -> Item | None:
+    """The first Python on the PATH that answers, reported by the path the PATH gives and its version, with the
+    command to give it the locked packages; information only, never used by the vault."""
     for command in _candidates():
-        code, out, _err = _run([*command, "-I", "-c", PROBE])
-        lines = out.strip().splitlines()
-        if code == 0 and len(lines) == 2 and os.path.isabs(lines[0]):
-            executable, version = lines
-            return Item("Connectors' Python", True, f"{executable}, {version}"), [executable]
-        tried.append(" ".join(command))
-    sentence = ("No Python answered" + (f" ({', '.join(tried)} tried)" if tried else " (none on the PATH)")
-                + "; install Python 3.13 from python.org, then run brain-vault check again.")
-    return Item("Connectors' Python", False, sentence), None
+        version = _version(command)
+        if version is not None:
+            run = " ".join(f'"{part}"' if " " in part else part for part in command)
+            return Item(PATH_INFO, True, f"{run}, {version}. To give it the locked packages yourself, run: {run} -m "
+                        f"pip install --require-hashes --no-deps -r \"{_lock()}\"", info=True)
+    return None
 
 
 def _lock_blocks(lock: Path) -> dict[str, str]:
@@ -291,8 +332,11 @@ def items(root: str | os.PathLike, environ: Mapping[str, str]) -> list[Item]:
     from secret_store import SecretStoreError
 
     setup = _setup(Path(root), environ)
-    python_item, python = _python_item()
+    python_item, python = _python_item(Path(setup.installed) if setup.installed is not None else None)
     found = [python_item, _packages_item(python, environ)]
+    info = _path_info()
+    if info is not None:
+        found.append(info)
     try:
         url = setup.config().get("team_repo_url")
         personal, team = setup.stores(force_on=True)
@@ -339,7 +383,7 @@ def main(words: list[str] | None = None, environ: Mapping[str, str] | None = Non
         return 2
     for item in found:
         print(item.line())
-    return 0 if all(item.ok for item in found) else 1
+    return 0 if all(item.ok for item in found if not item.info) else 1
 
 
 if __name__ == "__main__":

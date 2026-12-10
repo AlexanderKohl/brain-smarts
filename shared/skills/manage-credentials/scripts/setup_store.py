@@ -288,8 +288,9 @@ class Setup:
             raise SetupError(f"{self.config_path} is not a JSON object; fix or remove it, then run again")
         return data
 
-    def set_config(self, **values: Any) -> None:
-        data = {**self.config(), **values}
+    def set_config(self, *, remove: tuple[str, ...] = (), **values: Any) -> None:
+        """values merged into the configuration; each key in remove taken out of it."""
+        data = {key: value for key, value in {**self.config(), **values}.items() if key not in remove}
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         self.config_path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")  # UTF-8 without a BOM
 
@@ -511,25 +512,34 @@ class Setup:
                                   say=lambda text: self.say("    " + text))
         return groups
 
-    def join_own(self, url: str, fingerprint: str | None, words: bool = False) -> list[str]:
+    def join_own(self, url: str, fingerprint: str | None, words: bool = False, by_key: bool = False) -> list[str]:
         """Your own second computer joins the team store (plan 1, step 4, and 8): the trust root pinned by
         fingerprint, the relay enrolment left before the wait (finding 5: it authorises nothing until an
         administrator signs relay.json), then the request, answered by your other computer by key, so no words
-        are shown unless words is True (it uses the ordinary words window); then the relay. Returns the groups."""
+        are shown unless words is True; then the relay. With words, by_key says your other computer still checks
+        the request by key (the add-computer line with --team-words, stage 1 review finding 1): the request names
+        the trust root and the window says what to compare with it; without by_key it is the ordinary words window
+        and the 2.1.x request (finding 3). team_repo_url is kept only once the team store opens with the
+        fingerprint (finding 5); a run that added it and then fails removes it again. Returns the groups."""
         known = self.config().get("team_repo_url")
         if known and known != url:
             raise SetupError(f"this brain is already joined to {known}; one team store per brain")
         if not known:
-            self.set_config(team_repo_url=url)
-        _personal, team = self.stores()
-        if not team.pin_path.exists() and not fingerprint:
-            fingerprint = self.ask("Paste the team fingerprint from the add-computer line: ").strip()
-            if not fingerprint:
-                raise SetupError("no fingerprint was given; nothing was requested")
+            self.set_config(team_repo_url=url)  # the team store reads its address from the configuration
+        try:
+            _personal, team = self.stores()
+            if not team.pin_path.exists() and not fingerprint:
+                fingerprint = self.ask("Paste the team fingerprint from the add-computer line: ").strip()
+                if not fingerprint:
+                    raise SetupError("no fingerprint was given; nothing was requested")
+            opened = team.open(fingerprint)
+        except BaseException:
+            if not known:
+                self.set_config(remove=("team_repo_url",))
+            raise
         from secret_store import invite
         from team_relay import join as relay_join
         say = lambda text: self.say("    " + text)  # noqa: E731
-        opened = team.open(fingerprint)
         me = (opened.config["person"], opened.config["computer"])
         if me in opened.policy.computers:
             self.skip("Joining the team store")
@@ -540,8 +550,13 @@ class Setup:
                 relay_join.leave_enrolment(team)
                 if not words:
                     say(TEAM_WORDS_NOT_SHOWN)
-                display = None if words else (lambda _title, _words: True)
-                groups = invite.join_team(team, fingerprint, display, say=say)
+                    display = lambda _title, _words: True  # noqa: E731
+                elif by_key:
+                    say(invite.OWN_TEAM_WORDS)
+                    display = invite._show(invite.OWN_TEAM_WORDS, False)
+                else:
+                    display = None
+                groups = invite.join_team(team, fingerprint, display, root=not words or by_key, say=say)
         self.say(f"    You are in: {', '.join(groups)}")
         with self.step("Joining the team credential relay (nothing to do: your other computer adds you)"):
             relay_join.join_relay(team, self.github, url, self.relay_clone(), say=say)

@@ -6,8 +6,8 @@ stage1-plan.md 1, 8).
 Run on the new computer, with the line brain-vault add-computer printed on your other computer. Composed from
 setup_store.py's steps, each skipped when the stores show it done, so the command can be run again after a stop:
 requirements, the GitHub login, the store switched on, this computer in your personal store (one words window),
-in the team store (with --team, no window: your other computer checks the request by key; without --team, or with
---team-words, the ordinary words window), and in the relay. The relay enrolment is left before the team wait
+in the team store (with --team, no window: your other computer checks the request by key; with --team and
+--team-words, checked by key and compared by words; without --team, the ordinary words window), and in the relay. The relay enrolment is left before the team wait
 (finding 5: it grants nothing until an administrator signs relay.json). No secret value is printed."""
 
 from __future__ import annotations
@@ -22,7 +22,8 @@ import setup_store  # noqa: E402
 USAGE = "Usage: brain-vault join [--personal-fingerprint P] [--team URL --team-fingerprint F] [--team-words]"
 FLAGS = ("--personal-fingerprint", "--team", "--team-fingerprint")
 # A 2.1.x approver refuses a request that carries the trust root (plan 8, finding 1) and cannot be changed, so the
-# joining side says it when its request is ended unanswered or its wait runs out.
+# joining side says it when its request is ended unanswered or its wait runs out: on the silent path only, the one
+# request a 2.1.x approver could be asked to answer with the root in it (stage 1 review, finding 3).
 OLDER_VERSION = ("If the other computer runs an older Vault version, update it there first (the tray offers the "
                  "update), then run this again.")
 ENDED = "ended without enrolling this computer"  # invite.join_team's sentence for a request ended or expired
@@ -62,12 +63,13 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
         setup = setup_store.Setup(installed if setup_store._from_copy(installed) else setup_store._brain_root(),
                                   installed=installed, platform=platform)
     errors: tuple = (setup_store.SetupError, team_github.GitHubError)
+    silent = "--team" in args and not args["--team-words"]
     said = {"older": False}
     plain_say = setup.say
 
     def say(text: str) -> None:
         plain_say(text)
-        if ENDED in text and not said["older"]:  # the first request ended unanswered: once, after its sentence
+        if silent and ENDED in text and not said["older"]:  # the first request ended unanswered: once, after its sentence
             said["older"] = True
             plain_say("    " + OLDER_VERSION)
     setup.say = say
@@ -87,14 +89,16 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
         url = args.get("--team") or setup.config().get("team_repo_url")
         # Silent only for the explicit continuation: the --team line add-computer prints when it can approve by
         # key (plan 8, finding 5). A team store known only from the configuration, or --team-words, shows words.
+        # With --team and --team-words your other computer checks by key and by words (stage 1 review, finding 1).
         words = args["--team-words"] or "--team" not in args
-        groups = setup.join_own(url, args.get("--team-fingerprint"), words=words) if url else []
+        groups = (setup.join_own(url, args.get("--team-fingerprint"), words=words, by_key="--team" in args)
+                  if url else [])
         setup.restart_agent(team=bool(url))
         setup.entries(groups)
     except Exception as error:  # noqa: BLE001 - only the expected kinds are reported plainly
         if not isinstance(error, errors):
             raise
-        older = said["older"] or TIMED_OUT in str(error)
+        older = said["older"] or (silent and TIMED_OUT in str(error))
         print(f"Join stopped: {error}" + (f" {OLDER_VERSION}" if older else ""), file=sys.stderr)
         return 1
     return 0

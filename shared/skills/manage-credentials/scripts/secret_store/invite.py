@@ -36,6 +36,13 @@ CHECK_WORDS = ("Compare these four words with the four words of the new computer
 OWN_WORDS = ("Your other computer shows four words too, in its own window. They must be the same, in the same "
              "order; press \"They match\" there. Press Done here.")
 
+# Your own computer joining the team store after a rerun without a continuation record (stage 1 review, finding 1):
+# checked by key and compared by words. One sentence on each side says what to compare.
+OWN_TEAM_CHECK = ("Your new computer shows four words in its own window: press \"They match\" here only when all "
+                  "four are the same, in the same order, and the login and computer named above are your new one.")
+OWN_TEAM_WORDS = ("Your other computer shows four words too, in its own window: they must be the same four, in the "
+                  "same order; press \"They match\" there, then Done here.")
+
 
 REPLACED_SAY = "A newer request from {login}/{computer} replaced the one being followed; following the new one."
 
@@ -204,14 +211,16 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
         pulled[0] = clock()
 
 
-def enrol_expected(store, login: str, expected: enrol.Expected, *, confirm: Callable[[str], str] | None = None,
+def enrol_expected(store, login: str, expected: enrol.Expected, *, display: Callable | None = None,
+                   confirm: Callable[[str], str] | None = None,
                    say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
                    clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> str:
     """The approver's own second computer in the team store (plan 8, finding 4): wait for login's request
     that carries exactly the expected computer, keys and trust root, answer it, and approve it without a
     words window (enrol.approve expected=); the typed login (confirm) stays. Apart from invite_member: no
     group admission, no existing-person shortcut, and the computer is returned only after the policy names it
-    with the expected keys. The approver must be an administrator of this store (finding 5)."""
+    with the expected keys. The approver must be an administrator of this store (finding 5). display, when
+    given, is a words window shown in addition to the key check (stage 1 review, finding 1), never instead."""
     store.open()
     team_ops._require_admin(store)
     me = store.config["person"]
@@ -241,7 +250,9 @@ def enrol_expected(store, login: str, expected: enrol.Expected, *, confirm: Call
                 else:
                     rid = chosen[0]
                     say(f"Request from {login}/{expected.computer} answered by key; waiting for the computer to "
-                        "answer back (no words window: it carries the keys just enrolled).")
+                        "answer back" + (" (it carries the keys just enrolled; the words window follows)."
+                                         if display is not None else
+                                         " (no words window: it carries the keys just enrolled)."))
         else:
             request = _read(store, rid)
             if request is None or now > request["expires"]:
@@ -250,7 +261,7 @@ def enrol_expected(store, login: str, expected: enrol.Expected, *, confirm: Call
                 rid = None
             elif _request_path(store, rid, ".proof").exists():
                 try:
-                    enrol.approve(store, rid, clock=clock, confirm=confirm, say=say, expected=expected)
+                    enrol.approve(store, rid, display, clock=clock, confirm=confirm, say=say, expected=expected)
                 except SecretStoreError as error:
                     say(f"Not enrolled: {error}.")
                     if enrol._load_pending(store, rid) is None:
@@ -276,18 +287,19 @@ def _admit(store, login: str, groups: list[str], say: Callable[[str], None]) -> 
     say(f"Admitted {login} to {', '.join(groups)}.")
 
 
-def join_team(store, fingerprint: str | None, display: Callable | None = None, *,
+def join_team(store, fingerprint: str | None, display: Callable | None = None, *, root: bool = False,
               say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
               clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> list[str]:
     """New member: request enrolment (pinning the trust root by fingerprint at the first open), show
     the four words once the administrator has answered, and wait until this computer is enrolled and
-    its person admitted. A request that expires or ends is replaced by a new one. Returns the groups."""
+    its person admitted. A request that expires or ends is replaced by a new one. root names the trust root in
+    each request (enrol.request root=): only for a request your own other computer checks by key. Returns the groups."""
     display = display or _show(SEND_WORDS, False)
     me = (store.config["person"], store.config["computer"])
     deadline = clock() + wait
     while not _enrolled(store, me):
         try:
-            rid = enrol.request(store, fingerprint, clock())
+            rid = enrol.request(store, fingerprint, clock(), root=root)
         except SecretStoreError:
             if _enrolled(store, me):  # enrolled earlier: request refuses, and the open was made
                 break

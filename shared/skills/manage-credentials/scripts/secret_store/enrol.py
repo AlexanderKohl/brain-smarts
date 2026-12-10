@@ -49,9 +49,10 @@ _INFO = b"brain-secrets enrolment challenge v1"
 _ID = re.compile(r"[0-9a-f]{16}")
 REQUEST_FIELDS = frozenset({"schema", "type", "protocol", "repository", "login", "computer", "keys",
                             "challenge", "expires", "writer", "signature"})
-# Since skill 2.2.0 a request also names the trust root it was made against (plan credential-one-command-join-
-# stage1-plan.md 8, finding 1): "root", the pinned fingerprint. A request from a 2.1.x computer has no such
-# field and enrols through the words window as before; the silent path (approve with expected=) requires it.
+# Since skill 2.2.0 a team request checked by key also names the trust root it was made against (plan credential-one-
+# command-join-stage1-plan.md 8, finding 1): "root", the pinned fingerprint. Only that request carries it (stage 1
+# review, finding 3): personal requests and ordinary words-window requests keep the 2.1.x field set, which a 2.1.x
+# approver still accepts; a request without it enrols through the words window, and approve with expected= requires it.
 ROOT = "root"
 WRONG_ROOT = "enrolment request names another trust root than the one pinned here"
 NO_ROOT = "the request does not name the store's trust root, so it cannot be checked by key; it needs the words window"
@@ -171,9 +172,10 @@ def _end(store, rid: str) -> None:
 
 
 # -- new computer -----------------------------------------------------------------------------------
-def request(store, fingerprint: str | None = None, now: float | None = None) -> str:
+def request(store, fingerprint: str | None = None, now: float | None = None, root: bool = False) -> str:
     """New computer: make (or reuse) its keys, open the repository pinning the trust root, and
-    commit a signed request. Returns the request id (not secret)."""
+    commit a signed request. root: name the pinned trust root in it, only for a request an approver
+    checks by key (enrol_expected); otherwise the 2.1.x field set. Returns the request id (not secret)."""
     now = time.time() if now is None else now
     store._require_enabled()
     person, computer = store.config["person"], store.config["computer"]
@@ -191,7 +193,7 @@ def request(store, fingerprint: str | None = None, now: float | None = None) -> 
             "login": person, "computer": computer,
             "keys": public_entry(ident.x25519.public_key(), ident.ed25519.public_key()),
             "challenge": _b64(os.urandom(32)), "expires": int(now) + LIFETIME, "writer": _my_sign_id(store)}
-    if store._pinned:  # the trust root this request was made against (finding 1)
+    if root and store._pinned:  # the trust root this request was made against (finding 1; review finding 3)
         body[ROOT] = root_of(store._pinned)
     signed = signing.sign(body, ident.ed25519)
     store._write(lambda: ({_paths(rid)[0]: signed}, "update"))
@@ -304,9 +306,10 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     says whether a newer request of the same login and computer has come: asked before the window,
     after it and before the commit, a True ends the attempt with Replaced, enrols nothing and counts
     no mismatch, so a window never approves a request other than the one it was opened for.
-    expected, when given (the approver's own second computer, plan 8): no words window; the request
-    must be from the approver's own login and carry exactly the expected computer, keys and trust
-    root, else one mismatch and nothing enrolled; the typed login (confirm) stays."""
+    expected, when given (the approver's own second computer, plan 8): the request must be from the
+    approver's own login and carry exactly the expected computer, keys and trust root, else one
+    mismatch and nothing enrolled; the typed login (confirm) stays. With expected and no display there
+    is no words window; with both, the words window is shown in addition to that check, never instead."""
     clock = clock or (time.time if now is None else (lambda: now))
     now = clock()
     paths = _paths(rid)
@@ -356,7 +359,7 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if say is not None:
         say(title)
     words = transcript_words(req, ans, proof)
-    if expected is not None:
+    if expected is not None and display is None:
         shown = True  # checked by key, computer and trust root above: no window (finding 1)
     elif display is not None:
         shown = display(title, words)

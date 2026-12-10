@@ -9,8 +9,11 @@ adds its relay key to relay.json when the relay document is checked out here.
 A continuation record (login, computer, both public keys, the team fingerprint, the steps done; no secret) is kept
 in the store's own state folder, beside the open enrolments, so that a rerun after a stop resumes where it stopped.
 Without a record, when the personal store already names a computer of this login that the team store does
-not, the personal step is skipped and the team step is the ordinary invitation with its words window. Nothing here prints a key, a
-challenge or a value; the fingerprints it prints name trust roots and are not secrets."""
+not, the personal step is skipped and the team step is checked by key (that computer's keys in the signed personal
+policy and the team pin) and by the words window in addition (stage 1 review, finding 1). Before the last sentence
+says the computer is in every store, the team policy and the signed relay.json are read again (finding 4): the
+record's step list alone never says it. Nothing here prints a key, a challenge or a value; the fingerprints it prints
+name trust roots and are not secrets."""
 
 from __future__ import annotations
 
@@ -33,6 +36,8 @@ NOT_RELAY_ADMIN = ("Missing here: administrator of the relay. relay.json does no
 NO_RELAY = ("No relay document is checked out on this computer, so relay.json is not signed here. When the team has "
             "a relay, an administrator with it runs brain_secrets.py relay-admit --waiting {login}/{computer}.")
 STEPS = ("personal", "team", "relay")
+NOT_CONFIRMED = ("The continuation record says these steps are done, but the stores do not show it: {missing}. The "
+                 "record now keeps only what they show; run brain-vault add-computer again.")
 
 
 # ---------------------------------------------------------------- the continuation record (finding 2)
@@ -117,6 +122,34 @@ def _personal_not_team(opened: Any, team_opened: Any) -> list[str]:
                   if name != here and (person, name) not in team_opened.policy.computers)
 
 
+def _relay_admitted(clone: Path | None, person: str, computer: str, policy: Any) -> bool:
+    """relay.json, verified against the team policy by team_relay.join.admitted, names a relay key for this
+    computer (the key it names is the one checked; this computer never holds the other computer's relay key)."""
+    from secret_store import SecretStoreError
+    from team_relay import document as relay_document, join as relay_join
+    if clone is None:
+        return False
+    try:
+        doc = relay_document.read(clone)
+    except SecretStoreError:
+        return False
+    public = (doc or {}).get("computers", {}).get(person, {}).get(computer) if isinstance(doc, dict) else None
+    return isinstance(public, str) and relay_join.admitted(clone, person, computer, public, policy)
+
+
+def _confirmed(team: Any, record: dict, relay_clone: Path | None) -> list[str]:
+    """The steps the stores themselves show (finding 4): the team policy holds the record's keys for its computer,
+    and relay.json, signed by a team administrator, names its relay key."""
+    person, computer = record["login"], record["computer"]
+    policy = team.open().policy
+    steps = ["personal"]
+    if policy.doc["people"].get(person, {}).get("computers", {}).get(computer) == record["keys"]:
+        steps.append("team")
+        if _relay_admitted(_relay_here(relay_clone), person, computer, policy):
+            steps.append("relay")
+    return steps
+
+
 def _pick(computers: list[str], person: str, ask: Callable | None, say: Callable[[str], None]) -> str:
     """The one computer, or the one the person chooses by number when there are several."""
     from secret_store import SecretStoreError
@@ -138,7 +171,7 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     (words window), then in the team store by key (an explicit continuation and an administrator here: no window;
     otherwise the ordinary invitation with its words), then admit its relay key. Returns 0 when every step that
     applies is done, 1 when a step was left to someone else (not an administrator; no relay document here)."""
-    from secret_store import SecretStoreError, invite, enrol
+    from secret_store import invite, enrol
     from secret_store.store_ops import GROUP
     from team_relay import join as relay_join
     waiting: dict = {"clock": clock, "sleep": sleep, **({"wait": wait} if wait is not None else {})}
@@ -166,7 +199,7 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     command = f"{JOIN} --personal-fingerprint {opened._pinned}"
     if team_opened is not None and team_admin:
         command += f" --team {team_opened._remote_url()} --team-fingerprint {team_opened._pinned}"
-        if waiting_here:  # the ordinary invitation, never the silent path (plan 8, finding 2)
+        if waiting_here:  # checked by key and by words: the new computer shows the words too (review finding 1)
             command += " --team-words"
     say("On your new computer, in a terminal, run:")
     say("  " + command)
@@ -181,8 +214,9 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     ordinary = False
     if record is None and waiting_here:
         computer = _pick(waiting_here, person, confirm, say)
-        say(f"{person}/{computer} is already in your personal store, so that step is skipped and the team step is "
-            "the ordinary invitation with its words window.")
+        say(f"{person}/{computer} is already in your personal store, so that step is skipped; the team step takes "
+            "only a request carrying its keys from your personal store and the team's trust root, and shows the "
+            "words window too.")
         keys = opened.policy.doc["people"][person]["computers"][computer]
         record = {"login": person, "computer": computer, "keys": keys,
                   "team_fingerprint": team_opened._pinned, "steps": ["personal"]}
@@ -207,13 +241,11 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
             say(f"{person}/{computer} is already in the team store.")
         elif not team_admin:  # finding 5: no silent step without an administrator here
             left_to_others = True
-        elif ordinary:  # already in the personal store, no record: the words window, never the silent path
-            groups = invite.groups_of(team_opened, person)
-            if not groups:
-                raise SecretStoreError(f"{person} is in no group of the team store; an administrator invites the "
-                                       "new computer with brain_secrets.py invite and its groups")
-            computer = invite.invite_member(team, person, groups, display, confirm=confirm, say=say, **waiting)
-            record["computer"] = computer
+        elif ordinary:  # no record (review finding 1): the key filter, and the words window in addition to it
+            expected = enrol.Expected(computer, record["keys"], team_opened._pinned)
+            say(invite.OWN_TEAM_CHECK)
+            invite.enrol_expected(team_opened, person, expected, display=display or invite._show(
+                invite.OWN_TEAM_CHECK, True), confirm=confirm, say=say, **waiting)
         else:
             expected = enrol.Expected(computer, record["keys"], team_opened._pinned)
             invite.enrol_expected(team_opened, person, expected, confirm=confirm, say=say, **waiting)
@@ -236,6 +268,12 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     if left_to_others:
         say("The steps done are recorded; run brain-vault add-computer again to finish the rest, or leave them to "
             "the administrator named above.")
+        return 1
+    shown = _confirmed(team, record, relay_clone)
+    if shown != list(STEPS):  # finding 4: the record's own step list is never enough for the sentence below
+        say(NOT_CONFIRMED.format(missing=", ".join(step for step in STEPS if step not in shown)))
+        record["steps"] = shown
+        _save_record(opened, record)
         return 1
     _drop_record(opened)
     say(f"Done: {person}/{computer} is in your personal store, the team store and the relay.")

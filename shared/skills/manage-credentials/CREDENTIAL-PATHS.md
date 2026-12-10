@@ -706,15 +706,20 @@ above; they are listed so that the next reader of this file finds them. Modules:
   compare it with relay.json; the keychain holds no public key alone, and only the public text leaves the
   function.
 - **`brain_vault_check.py`:** `main(words)`, `items(root, environ)`, `Item(name, ok, sentence, fix)`,
-  `ConfigurationError` (exit 2), `FixFailed`, `NO_STORE`, `NOT_ADMITTED`; the connectors' Python found by
-  `python` on the PATH, `py -3.13` (Windows) or `python3`, run with `-I -c` as an argument list and reported
-  by its resolved absolute path and version; `_install` writes the restricted lock into a temporary folder
-  and runs pip there (`--require-hashes --no-deps --only-binary=:all:`), never changing an installed version
-  and never the manifested runtime; prints item lines (`main`), never a value.
+  `ConfigurationError` (exit 2), `FixFailed`, `NO_STORE`, `NOT_ADMITTED`, `NO_INSTALLED`, `NO_INTERPRETER`,
+  `PATH_INFO`; the connectors' Python is only the installed copy's `python.exe` from `switch.python_of` (the file
+  the launcher runs), run with `-I -c` as an argument list for its version and reported by that path; no path a
+  program prints is adopted. Without an installed copy (macOS) or that file, the item is no and `--fix` runs no
+  pip. A Python on the PATH (`shutil.which`: `python`, `py -3.13` on Windows, `python3`) is an information line
+  only (`Item(info=True)`), labelled as not checked by the vault, with the pip command the person can run;
+  `_install` writes the restricted lock into a temporary folder and runs pip there (`--require-hashes --no-deps
+  --only-binary=:all:`) with the installed interpreter only; prints item lines (`main`), never a value.
 - **`brain_vault_join.py`:** `main(words, setup=None, platform=sys.platform)`, `parse`, `USAGE`, `FLAGS`; refuses a
   stdin that is not a console before any store opens; prints its usage and "Join stopped: ..." (`main`), never a
   value. `setup_store.py` gains `Setup.add_this_computer(repository, fingerprint=None)` (no prompt when the
-  fingerprint is given) and `Setup.join_own(url, fingerprint, words=False)`, `TEAM_WORDS_NOT_SHOWN`.
+  fingerprint is given) and `Setup.join_own(url, fingerprint, words=False, by_key=False)`, `TEAM_WORDS_NOT_SHOWN`;
+  `join_own` keeps `team_repo_url` only once the team store opens with the fingerprint (`Setup.set_config(remove=)`
+  takes it out again when that run added it).
 - **`console_check.py`:** `console_stdin`, `NOT_A_CONSOLE`.
 - **`install/launcher.py`:** `NAME` (`brain-vault.cmd`), `INCOMPLETE`, `text`, `write` (the file written
   through `brain-vault.cmd.partial` and `os.replace`), `stale`, `command`.
@@ -723,10 +728,14 @@ above; they are listed so that the next reader of this file finds them. Modules:
   sleep)`, `JOIN`, `NOT_ADMIN`, `NOT_RELAY_ADMIN`, `NO_RELAY`, `STEPS`; `_save_record` writes the continuation
   record (`checkpoint_dir/enrolment/own-computer-<login>.json`, as `enrol._save_pending` writes the open
   enrolments: names, public keys, a fingerprint and step names, no secret); `_relay_admin` reads relay.json's
-  administrators. `secret_store/enrol.py` gains `Expected(computer, keys, root)`, the request's optional `root`
-  field (the pinned trust root; absent from skill 2.1.x requests, which enrol through the words window as before),
-  `approve(expected=)` and the hash of the answer issued kept in the pending state; `secret_store/invite.py`
-  gains `enrol_expected` and `open_request(expected=)`.
+  administrators; `_relay_admitted` and `_confirmed` read the team policy and the verified relay.json before the
+  last sentence (`NOT_CONFIRMED`), whatever the record's steps say. `secret_store/enrol.py` gains
+  `Expected(computer, keys, root)`, the request's optional `root` field (the pinned trust root, written only with
+  `request(root=True)`, the team request checked by key; personal and ordinary words requests keep the skill
+  2.1.x field set, and a request without it enrols through the words window as before), `approve(expected=)`
+  (with a display too, the words window in addition to the key check) and the hash of the answer issued kept in
+  the pending state; `secret_store/invite.py` gains `enrol_expected(display=)`, `open_request(expected=)`,
+  `join_team(root=)`, `OWN_TEAM_CHECK` and `OWN_TEAM_WORDS`.
 
 ### The limit
 
