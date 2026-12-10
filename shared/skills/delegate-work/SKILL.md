@@ -13,8 +13,11 @@ script_paths:
   - /shared/skills/delegate-work/scripts/machine_check.py
   - /shared/skills/delegate-work/scripts/cards.py
   - /shared/skills/delegate-work/scripts/packet_text.py
+  - /shared/skills/delegate-work/scripts/slices.py
+  - /shared/skills/delegate-work/scripts/waves.py
+  - /shared/skills/delegate-work/scripts/run_metrics.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-10T15:29:55+10:00
+updated: 2026-12-10T21:56:10+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -131,7 +134,8 @@ python shared/skills/delegate-work/scripts/delegation.py new-packet \
 #    a packet that changes code (--check-level small, ordinary or whole-build) also takes
 #    --test-command "<the project's affected-tests command, worker mode and base included>"
 #    at ordinary or whole-build also --card PATH [--card-role build|test-writer]
-#    [--tests-first RUN/PACKET], or --no-card REASON (see "Development cards")
+#    [--tests-first RUN/PACKET] [--card-slice S<n> --card-wave N], or --no-card REASON
+#    (see "Development cards"); next-wave writes the slice packets
 
 # development cards (see "Development cards")
 python shared/skills/delegate-work/scripts/delegation.py new-card --title T --run RUN [--parent ID]
@@ -139,6 +143,8 @@ python shared/skills/delegate-work/scripts/delegation.py check-card --card PATH
 python shared/skills/delegate-work/scripts/delegation.py paper-check --card PATH --model NAME \
   --verdict pass|fail --result PATH
 python shared/skills/delegate-work/scripts/delegation.py card-brief --card PATH --for paper|review
+python shared/skills/delegate-work/scripts/delegation.py next-wave --run RUN --card PATH \
+  [--tests-first RUN/PACKET] [--done S<n> ...] [--dry-run] --context-tokens N
 
 # a worker's result with status question: record the answers, then resume that worker
 python shared/skills/delegate-work/scripts/delegation.py answer --run RUN --packet W01 \
@@ -217,7 +223,7 @@ with `same_tree` against the caller's tree, and runs nothing (exit `1` when ther
 | `tests_first`, `tests_first_hash` | path, hash | Written by `--tests-first RUN/PACKET` on a build packet from an examples-first card: the test-writer result and its file hash. |
 | `--fact LABEL=COMMAND` | repeatable | Runs the command at packet time and pastes its output into the packet. A packet quotes only facts the conductor verified by a command in the same session; a count typed from memory is a hint, and the packet says so. |
 
-Budget: a run holds at most four packets (`max_workers`, `SMART-RULE-0024`). A run opened with `--plan PATH --max-workers N` may hold up to eight, when `PATH` names an approved build plan that gives each packet its own write paths, no two packets sharing one, and fixes every interface between the packets; the conductor approves the plan before the run opens, RUN.md records it as `plan:`, and `close-run` and `summarise` print it. The machine limit of `SMART-RULE-0037` still applies, and the lower number wins. `--trial-workers N --trial-reason TEXT` stays, unchanged (five to eight today), as the mechanism for a measured trial beyond eight, which `SMART-RULE-0024` asks for before eight is raised (such a trial also raises its cap); it may not be combined with `--plan`, and `close-run` and `summarise` print its `trial` fields.
+Budget: a run holds at most four packets (`max_workers`, `SMART-RULE-0024`). A run opened with `--plan PATH --max-workers N` may hold up to eight, when `PATH` names an approved build plan that gives each packet its own write paths, no two packets sharing one, and fixes every interface between the packets; the conductor approves the plan before the run opens, RUN.md records it as `plan:`, and `close-run` and `summarise` print it. The machine limit of `SMART-RULE-0037` still applies, and the lower number wins. A development card whose Slices pass `check-card` is such a plan (`--plan <card>`): five to eight only for a card whose slices all have `waits: none`; a card with waits runs inside four. `--trial-workers N --trial-reason TEXT` stays, unchanged (five to eight today), as the mechanism for a measured trial beyond eight, which `SMART-RULE-0024` asks for before eight is raised (such a trial also raises its cap); it may not be combined with `--plan`, and `close-run` and `summarise` print its `trial` fields.
 
 ### Choosing a worker's model and effort
 
@@ -312,10 +318,12 @@ The normal order:
    its write path; the worker runs `check-card` until PASS;
 2. the conductor runs `check-card` (idempotent) and `card-brief --for paper`, sends a review
    packet to another model, and records `paper-check --verdict pass`;
-3. examples-first only: `new-packet --card --card-role test-writer` with the test paths of the
-   card's Slices, the worker, `validate-result`;
-4. `new-run` (build), then one `new-packet --card [--tests-first RUN/PACKET]` per slice with the
-   Slices' paths and test command;
+3. examples-first only: in a run of its own, `next-wave` writes the test-writer packet with the
+   test paths of the card's Slices; the worker, `validate-result`;
+4. `new-run` (build) with `--max-workers` equal to the slices, then `next-wave --run RUN --card
+   PATH [--tests-first RUN/PACKET]` writes each ready wave and prints its dispatch lines; run it
+   again as each wave validates, until `all <n> slices done`. The Slices grammar, checks, waves
+   and `next-wave`'s order are in `references/slices.md`;
 5. the workers, with `question`, `answer` and resume at most twice; `validate-result` checks the
    frozen hashes and the Definition of Done;
 6. `card-brief --for review`, the review of the diff, the merge.
@@ -328,8 +336,9 @@ and the packet keeps the reason for review.
 ## Outputs
 
 - `RUN.md`: run manifest with the reason for parallel work and, after synthesis, what was
-  routed where
-- `WNN.md`: one packet per worker
+  routed where; after `close-run`, `parallel_metrics` (packets, widest wave, elapsed minutes),
+  which `summarise` prints
+- `WNN.md`: one packet per worker; a slice packet also carries `card_slice` and `card_wave`
 - `WNN.result.md`: the worker's report with `status`, `host`, `model`, `changed_paths`,
   `validation`, `artifacts`, and the sections Summary, Conclusion, Verified, Assumed or
   unverified, Negative findings, Sources, Facts to route, Open questions, Suggested tasks;
@@ -463,6 +472,15 @@ fix is one more theory, and the symptom can survive all of them.
 - `validate-result` on a completed card-bound result fails an unticked Definition of Done item, an
   item without evidence, and `[-]` (not applicable) anywhere but D2 of a packet without
   `tests_first`; and a card or `tests_first` result changed or missing since the packet.
+- `check-card` fails Slices outside the fixed form (findings K16 to K30): prose, a faulty block,
+  slices sharing or nesting a write path, unknown or cyclic waits, an interface used without a
+  wait or a Contract id, a changed Surface file no slice writes, more slices than a run holds. A
+  passing card prints its waves before PASS. `next-wave` refuses a closed run, a card
+  `cards.prepare` refuses, slice findings, an unknown `--done`, a run holding the card at another
+  hash, too small a budget (naming the `--max-workers` to open with) and an incomplete packet; a
+  refused `new-packet` stops the wave and keeps the packets already written. `new-run --plan
+  <card>` refuses an unchecked, changed or failing card, and more than four workers when its
+  slices wait. Every message is in `references/slices.md`.
 - On a host with no parallel subagent facility, the conductor runs packets in sequence in its
   own session and records `parallel: no`. It never claims parallel execution that did not happen.
 
@@ -520,7 +538,7 @@ handing work over, not only before committing.
 - **A run refuses a write path an earlier packet of the same run named**, even after that worker
   has finished, and a folder path overlaps every file under it. Open a new run for the next
   batch, and give parallel workers their own test folders, moving the tests together after review.
-- **Set the tool-call budget on a build packet** from the card's Slices (the default of 15 suits
+- **Set the tool-call budget on a build packet** from the card's Slices (`tool_calls`; the default of 15 suits
   a read-only question; about 35 calls per module built with fail-first tests).
 - **Do not put counts in acceptance criteria unless verified at packet time.** An expected
   count typed from memory is often stale. Workers can handle it, but a stale number invites a

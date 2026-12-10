@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-10T15:31:42+10:00
-updated: 2026-12-10T15:31:42+10:00
+updated: 2026-12-10T21:56:10+10:00
 owner: brain-owner
 ---
 
@@ -45,7 +45,7 @@ The outcome, for whom, and what must not change. The conductor's words, quoted w
 
 ## Surface
 
-Every entry point, command, caller, file and stored field the change touches, with file and line.
+Every entry point, command, caller, file and stored field the change touches, with file and line. A file the card changes is a line `- changes /path` (one path per line); a file it only reads is `- reads /path`; `check-card` refuses a changed file no slice writes.
 
 ## Contract
 
@@ -77,7 +77,7 @@ What this card does not do.
 
 ## Slices
 
-Prose the conductor reads to write the packets: for each slice its write paths, its test paths, its test command, and the order between slices. The conductor passes these to `new-packet` by hand; nothing here is parsed.
+How the work is cut, then one slice per heading `### S<n> <title>` with a ```` ```slice ```` block (objective, writes, tests, test_command, waits, provides, uses, rung, reads, tool_calls; see /shared/skills/delegate-work/references/slices.md). Cut by write path; fix every interface in the Contract first, by id, so no slice needs another's result; a slice's tests ride with it; the widest first wave that is honest; work that is truly sequential says so here in one line instead of being cut for show. A run holds every slice as a packet: at most four slices when any slice waits, eight when none does (SMART-RULE-0024). `check-card` checks the slices and prints the waves; `next-wave` writes the packets.
 
 ## Risk
 

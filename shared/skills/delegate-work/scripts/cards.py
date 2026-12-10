@@ -46,7 +46,7 @@ DOD_SECTIONS = {"build": "Build", "test-writer": "Test-writer"}
 PAPER_FIELDS = ("paper_at", "paper_model", "paper_verdict", "paper_result", "paper_hash")
 UNKNOWN_MODELS = {"", "unknown", "inherit"}
 PAPER_BRIEF = ["Intent", "Surface", "Contract", "Examples", "Unhappy paths", "Sequences and state",
-               "Screen states", "Tests", "Risk", "Open questions"]
+               "Screen states", "Tests", "Slices", "Risk", "Open questions"]
 REVIEW_BRIEF = ["Contract", "Examples", "Unhappy paths", "Tests", "Slices"]
 PAPER_CLOSING = ("If this card is built exactly as written, what fails? Answer with numbered findings; each names "
                  "the card section and line it concerns, what fails, and the example that would catch it. Say "
@@ -266,7 +266,7 @@ def _numbered(text: str) -> list[tuple[int, str]]:
 
 
 def check(root: Path, card_path) -> list[str]:
-    """Every check-card finding (K01-K15) for the card; an empty list means it passes."""
+    """Every check-card finding (K01-K30) for the card; an empty list means it passes."""
     fields, body, _ = load_card(root, str(card_path))
     defaults = card_sections(_card_template_body(root))
     found = card_sections(body)
@@ -326,6 +326,8 @@ def check(root: Path, card_path) -> list[str]:
     for number, block in _numbered(found.get("Open questions", "")):
         if "Recommended:" not in block:
             errors.append(f"open question {number} has no 'Recommended:'")
+    import slices  # late, like waves: the slice checks K16-K30 (slices.py imports nothing from the skill)
+    errors.extend(slices.check_slices(fields, body))
     return errors
 
 
@@ -617,6 +619,8 @@ def cmd_check_card(args) -> int:
     elif not paper:
         changes["status"] = "checked"
     rewrite_front_matter(path, stamp, **changes)
+    import slices  # late, as in check
+    print(slices.waves_line(slices.parse_slices(body)))
     print(f"PASS: card {fields.get('id')} complete (hash {digest})")
     return 0
 
@@ -735,7 +739,7 @@ def cmd_answer(args) -> int:
 
 
 def add_parsers(sub) -> None:
-    """Register new-card, check-card, paper-check, card-brief and answer on delegation.py's subparsers."""
+    """Register new-card, check-card, paper-check, card-brief, answer and next-wave on delegation.py's subparsers."""
     p = sub.add_parser("new-card")
     p.add_argument("--title", required=True)
     p.add_argument("--run", required=True)
@@ -764,3 +768,5 @@ def add_parsers(sub) -> None:
     p.add_argument("--answer", action="append", required=True, metavar="N=TEXT")
     p.add_argument("--owner-override", help="continue past two rounds of questions; recorded on the result")
     p.set_defaults(func=cmd_answer)
+    import waves  # late: waves imports this module and delegation at its top, as this module imports delegation
+    waves.add_parsers(sub)

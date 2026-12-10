@@ -60,9 +60,24 @@ TESTS = """| Test | Proves | Fails without |
 | T2 `test_second_add_is_refused` | E2 | the exists branch |
 | T3 `test_missing_widget_is_reported` | E3 | the missing branch |"""
 
+SLICES = """One slice: the work is sequential.
+
+### S1 Widget commands
+
+```slice
+objective: Write /tools/widget.py with the add and show commands.
+writes: /tools/widget.py
+tests: /tools/test_widget.py
+test_command: python -m unittest tools/test_widget.py
+waits: none
+provides: none
+uses: none
+rung: bounded-judgement
+```"""
+
 SECTIONS = {
     "Intent": "Widgets for the invented example tool; nothing else changes.",
-    "Surface": "`/tools/widget.py` lines 1-40, the `add` and `show` commands.",
+    "Surface": "- changes `/tools/widget.py` lines 1-40, the `add` and `show` commands.",
     "Contract": "`widget add --name N` writes `/temp/widgets/N.md`; `widget show --name N` prints it.",
     "Examples": EXAMPLES,
     "Unhappy paths": "| read | missing | exit 1 |\n| write | exists | exit 1 |",
@@ -70,7 +85,7 @@ SECTIONS = {
     "Screen states": "no screen: a command-line tool.",
     "Tests": TESTS,
     "Out of scope": "Deleting widgets.",
-    "Slices": "One slice: `/tools/widget.py` and its tests.",
+    "Slices": SLICES,
     "Risk": "No risk areas; examples-first no; ordinary.",
     "Open questions": "none: nothing is undecided.",
     "Housekeeping": "Version note in the tool's README.",
@@ -195,7 +210,8 @@ class CardsTestCase(unittest.TestCase):
         self.assertEqual(code, 0, out)
         fields = self.meta(path)
         digest = cards.spec_hash(fields, before.decode("utf-8"))
-        self.assertEqual(out.strip(), f"PASS: card CARD-20260915-080000-fixture complete (hash {digest})")
+        self.assertEqual(out.strip(), f"waves: 1: S1 | widest: 1\nPASS: card CARD-20260915-080000-fixture complete "
+                                      f"(hash {digest})")
         self.assertEqual(fields["checked_hash"], digest)
         self.assertEqual(fields["checked_at"], NOW)
         self.assertEqual(fields["status"], "checked")
@@ -371,10 +387,52 @@ class CardsTestCase(unittest.TestCase):
             self.assertEqual(positions, sorted(positions))
             self.assertIn(closing, out)
             self.assertLess(positions[-1], out.index(closing))
-        self.assertNotIn("## Slices", cli(*self.common, "card-brief", "--card", CARD_REF, "--for", "paper")[1])
         self.assertIn("- D1 The packet's test command was run exactly as written", out)
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(path.stat().st_mtime_ns, mtime)
+
+    def test_check_card_prints_waves_before_pass(self) -> None:  # T10 of the slices card, E1
+        slices = "".join(f"### S{n} Part {n}\n\n```slice\nobjective: Build part {n}.\nwrites: /tools/part{n}.py\n"
+                         f"tests: /tools/test_part{n}.py\ntest_command: t{n}\nwaits: {waits}\nprovides: {provides}\n"
+                         f"uses: {uses}\nrung: bounded-judgement\n```\n\n"
+                         for n, waits, provides, uses in ((1, "none", "C2", "none"), (2, "none", "none", "none"),
+                                                          (3, "none", "none", "none"), (4, "S1 S3", "none", "C2")))
+        path = self.make_card(sections={"Slices": slices, "Surface": "- changes /tools/part1.py"})
+        before = body_bytes(path)
+        code, out = self.check_card()
+        self.assertEqual(code, 0, out)
+        digest = cards.spec_hash(self.meta(path), before.decode("utf-8"))
+        self.assertEqual(out.strip().splitlines(), ["waves: 1: S1 S2 S3 | 2: S4 | widest: 3",
+                                                    f"PASS: card CARD-20260915-080000-fixture complete (hash {digest})"])
+        self.assertEqual(self.meta(path)["checked_hash"], digest)
+        self.make_card(sections={"Slices": slices.replace("waits: none", "waits: S4", 1)})  # a cycle: no waves line
+        code, out = self.check_card()
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR slices wait in a cycle: S1 -> S4 -> S1", out)
+        self.assertNotIn("waves:", out)
+
+    def test_check_card_fails_prose_slices_with_k16(self) -> None:  # T11 of the slices card, E2
+        path = self.make_card(sections={"Slices": "One slice: /tools/widget.py and its tests.",  # a card from before
+                                        "Surface": "`/tools/widget.py` lines 1-40, the `add` and `show` commands."})
+        before = path.read_bytes()
+        code, out = self.check_card()
+        self.assertEqual(code, 1)
+        self.assertEqual(out.strip().splitlines(), [
+            "ERROR Slices has no slice: write each as a heading '### S<n> <title>' followed by a ```slice block with "
+            "objective, writes, tests, test_command, waits, provides, uses, rung (see "
+            "/shared/skills/delegate-work/references/slices.md)", "FAIL: 1 error(s)"])
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_paper_brief_includes_slices(self) -> None:  # T34 of the slices card, E31
+        self.make_card()
+        code, out = cli(*self.common, "card-brief", "--card", CARD_REF, "--for", "paper")
+        self.assertEqual(code, 0, out)
+        self.assertLess(out.index("\n## Tests\n"), out.index(f"\n## Slices\n\n{SLICES}\n"))
+        self.assertLess(out.index("\n## Slices\n"), out.index("\n## Risk\n"))
+        self.assertIn("### S1 Widget commands", out)
+        self.assertEqual(cards.PAPER_BRIEF[cards.PAPER_BRIEF.index("Tests") + 1:cards.PAPER_BRIEF.index("Risk")],
+                         ["Slices"])
+        self.assertEqual(cards.REVIEW_BRIEF, ["Contract", "Examples", "Unhappy paths", "Tests", "Slices"])
 
     def test_wrong_type_is_refused_by_every_command(self) -> None:  # T17, E32
         path = self.make_card(fields={"type": "delegation_packet"})

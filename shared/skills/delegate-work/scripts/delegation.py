@@ -7,7 +7,7 @@ task record. The conductor routes durable outcomes under CONTRACT sections 5 and
 
 Commands
   new-run          --title T --why-parallel TEXT [--parent ID] [--max-workers N]
-                   [--plan PATH]  (an approved build plan: --max-workers may then be 1 to 8)
+                   [--plan PATH]  (an approved build plan, or a checked card: --max-workers may then be 1 to 8)
                    [--trial-workers 5-8 --trial-reason TEXT]  (MEMORY-RULE-0005 trial run; not with --plan)
                    (measures this machine and refuses more workers than SMART-RULE-0037 allows)
   new-packet       --run RUN --title T --objective TEXT [--context PATH ...]
@@ -19,6 +19,7 @@ Commands
                    [--model NAME] [--effort LEVEL] --model-reason TEXT [--max-tool-calls N] [--max-output-words N]
                    [--acceptance TEXT ...] [--exclude TEXT ...]
                    [--card PATH] [--card-role build|test-writer] [--no-card REASON] [--tests-first RUN/PACKET]
+                   [--card-slice S<n> --card-wave N]  (the card's slice and its wave; both need --card)
                    (ordinary and whole-build need --card or --no-card; see cards.py)
   new-card         --title T --run RUN [--parent ID]
   check-card       --card PATH
@@ -346,6 +347,42 @@ def resolve(root: Path, ref: str) -> Path:
 # ---------------------------------------------------------------- commands
 
 
+def check_plan_card(plan_file: Path, max_workers: int) -> None:
+    """C7: a development card named by --plan is the plan only when checked, unchanged and, above
+    four workers, single-wave. Any other plan file passes as before. Reads only."""
+    import cards  # late: cards imports this module
+    fields, body = cards.split_front_matter(cards._read_text(plan_file))
+    if fields.get("type") != "development_card":
+        return
+    card, checked, now = fields.get("id"), fields.get("checked_hash"), cards.spec_hash(fields, body)
+    if not checked:
+        raise SystemExit(f"error: --plan names card {card}, which has not passed check-card")
+    if checked != now:
+        raise SystemExit(f"error: --plan names card {card}, which changed since check-card (hash {checked} vs "
+                         f"{now}): run check-card again")
+    import slices  # late: only a card plan needs it, so every other command runs without slices.py (C10)
+    shape = slices.plan_shape(fields, body)
+    if shape["findings"]:
+        raise SystemExit(f"error: --plan names card {card}, whose Slices fail check-card: {shape['findings'][0]}")
+    if not shape["single_wave"] and max_workers > HARD_MAX_WORKERS:
+        raise SystemExit(f"error: --plan names card {card}, whose slices wait for one another; SMART-RULE-0024 "
+                         "grants more than four workers only to slices that need no other's result: "
+                         "--max-workers 4 at most, or cut the card")
+
+
+def card_slice_fields(args, card_fields: dict) -> dict:
+    """C6: the packet fields of --card-slice and --card-wave, checked before any file is written."""
+    if args.card_slice is None and args.card_wave is None:
+        return {}
+    if not card_fields.get("card"):
+        raise SystemExit("error: --card-slice and --card-wave need --card")
+    if args.card_slice is None or args.card_wave is None:
+        raise SystemExit("error: --card-slice and --card-wave go together")
+    if not re.fullmatch(r"S[1-9]\d*", args.card_slice) or args.card_wave < 1:
+        raise SystemExit("error: --card-slice must be S<n> and --card-wave a positive integer")
+    return {"card_slice": args.card_slice, "card_wave": args.card_wave}
+
+
 def cmd_new_run(args) -> int:
     root = discover_root(args.root)
     stamp = now_stamp(args.now)
@@ -368,6 +405,7 @@ def cmd_new_run(args) -> int:
             raise SystemExit(f"error: max workers is 1 to {PLAN_MAX_WORKERS} per run with --plan "
                              "(SMART-RULE-0024 budget); more than eight needs a measured trial "
                              "(--trial-workers with --trial-reason)")
+        check_plan_card(plan_file, max_workers)
     elif args.trial_workers is not None or args.trial_reason:
         if args.trial_workers is None:
             raise SystemExit("error: --trial-reason needs --trial-workers")
@@ -480,6 +518,7 @@ def cmd_new_packet(args) -> int:
             raise SystemExit(f"error: context reference {ref} does not exist")
     import cards  # late: cards imports this module (C2)
     card_fields = cards.prepare(root, run, args, stamp)  # reads only; a refusal leaves no file changed
+    card_fields.update(card_slice_fields(args, card_fields))  # after the card fields (C6)
     dod = cards.dod_section(root, card_fields["card_role"]) if card_fields.get("card") else ""  # R27 before writes
     refs = cards.refs_first(args)
 
@@ -624,9 +663,11 @@ def cmd_close_run(args) -> int:
     run = run_dir(root, args.run)
     if args.status not in {"synthesised", "abandoned"}:
         raise SystemExit("error: status must be synthesised or abandoned")
+    import run_metrics  # late: run_metrics imports this module (C8); close-run prints nothing new
     touch_updated(run / "RUN.md", now_stamp(args.now), status=args.status, host=args.host,
                   parallel=(args.parallel == "yes"),
-                  context_tokens_at_close=context_guard.context_value(args, "close-run"))
+                  context_tokens_at_close=context_guard.context_value(args, "close-run"),
+                  parallel_metrics=run_metrics.metrics(run))
     print(root_path(run / "RUN.md", root))
     meta, _ = load(run / "RUN.md")
     line = trial_line(meta)
@@ -692,6 +733,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--card-role", default=None, help="build (default) or test-writer; needs --card")
     p.add_argument("--no-card", default=None, metavar="REASON", help="ordinary or whole-build without a card: why")
     p.add_argument("--tests-first", default=None, metavar="RUN/PACKET", help="the test-writer packet of the card")
+    p.add_argument("--card-slice", default=None, metavar="S<n>", help="the card's slice this packet builds (C6)")
+    p.add_argument("--card-wave", type=int, default=None, metavar="N", help="the slice's wave; with --card-slice")
     context_guard.add_context_arguments(p)
     p.set_defaults(func=cmd_new_packet)
 

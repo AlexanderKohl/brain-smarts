@@ -16,6 +16,7 @@ from delegation import (trial_line, discover_root, run_dir, load, packet_files, 
 import re
 
 import cards
+import run_metrics
 
 PATH_RE = re.compile(r"^(/|[A-Za-z]:[\/]|\.{1,2}[\/])\S*$")
 
@@ -169,6 +170,10 @@ def cmd_summarise(args) -> int:
           f"parallel: {run_meta.get('parallel')}; parent: {run_meta.get('parent')}")
     if trial_line(run_meta):
         print(trial_line(run_meta))
+    if isinstance(run_meta.get("parallel_metrics"), dict):  # a closed run (C8); nothing for an open one
+        for warning in run_metrics.unreadable_lines(run_meta["parallel_metrics"], root_path(run, root)):
+            print(warning)
+        print(run_metrics.metrics_line(run_meta["parallel_metrics"]))
     print()
     print("| Packet | Title | Status | Host | Model | Changed paths | Artifacts |")
     print("|---|---|---|---|---|---|---|")
@@ -180,7 +185,10 @@ def cmd_summarise(args) -> int:
         short = packet_path.stem
         packet, _ = load(packet_path)
         result_path = run / f"{short}.result.md"
-        result, body = load(result_path) if result_path.exists() else ({}, "")
+        try:
+            result, body = load(result_path) if result_path.exists() else ({}, "")
+        except (OSError, UnicodeDecodeError):  # M01 says which; the row says unreadable (answer 1)
+            result, body = {"status": "unreadable"}, ""
         found = sections(body)
         print(
             f"| {short} | {packet.get('title')} | {result.get('status', 'missing')} | "
