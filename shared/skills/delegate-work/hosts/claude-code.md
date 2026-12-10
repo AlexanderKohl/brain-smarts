@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-11-22T10:48:05+10:00
+updated: 2026-12-10T15:29:55+10:00
 owner: brain-owner
 ---
 
@@ -26,7 +26,7 @@ Verified with a trial run of several read-only workers launched in one turn.
 | `writes: none` | a read-only subagent type (for example `Explore`) or `general-purpose` with the packet's instructions |
 | `writes: worktree` | `isolation: "worktree"` so the worker gets its own git worktree; the conductor merges |
 | `model: inherit` | omit the model parameter; the subagent runs at the conductor's model and effort |
-| `model` and `effort` | the Agent tool's `model` (`haiku`, `sonnet`, `opus`, `fable`) and `effort` parameters on a `general-purpose` worker; the pinned types (`worker-no-judgement` for the ladder's first rung, `worker-bounded-judgement`, `worker-open-judgement`, the same names every host uses) remain shortcuts for their pair; the Agent tool's type and model must match the packet's `model`, so a packet that names Sonnet is never sent to a Fable type. Ladder on Claude Code: `sonnet` medium; `opus` medium; `opus` high or `inherit`; `fable` only for open judgement with its allowance healthy |
+| `model` and `effort` | the Agent tool's `model` (`haiku`, `sonnet`, `opus`, `fable`) and `effort` parameters on a `general-purpose` worker; the pinned types (`worker-no-judgement` for the ladder's first rung, `worker-bounded-judgement`, `worker-open-judgement`, the same names every host uses) remain shortcuts for their pair, and `design-worker` (Fable, medium: writes a development card) and `test-writer` (Opus, medium: turns a card's examples into failing tests) are the two card roles; the Agent tool's type and model must match the packet's `model`, so a packet that names Sonnet is never sent to a Fable type. Ladder on Claude Code: `sonnet` medium; `opus` medium; `opus` high or `inherit`; `fable` only for open judgement with its allowance healthy |
 | allowance | `get_usage` (`plan.windows`, per-model weekly percentages) before every `new-run` and `new-packet` |
 | parallel execution | launch every packet with `run_in_background: true` in the same turn, then wait for the completion notifications |
 
@@ -68,7 +68,7 @@ fails, because a failed hook can block a compaction and end the thread.
 
 - The subagent's model name is not always visible to the worker. The result may say `unknown`;
   the conductor records the model the host reported in the completion notification.
-- A worker cannot ask the owner anything. A `blocked` result is the only escalation path.
+- A worker cannot ask the owner anything. It asks the conductor through a result with status question (delegation.py answer records the answers and the conductor resumes it); a blocked result is the escalation for a decision only the owner can take.
 - Claude Code writes each subagent's transcript to `<session>/subagents/agent-*.jsonl`; if a
   transcript logger is in use, it should read those files from the first line and attribute
   each record to its agent. The Agent tool's completion notifications, which report tokens, tool uses and duration per worker,

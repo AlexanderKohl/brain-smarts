@@ -2,11 +2,11 @@
   "name": "Portable AI Brain – mechanics",
   "layer": "mechanics",
   "created": "2026-08-04T03:31:56+10:00",
-  "updated": "2026-12-06T06:39:04+10:00",
-  "validated_at": "2026-11-26T16:21:10+10:00",
+  "updated": "2026-12-10T16:15:56+10:00",
+  "validated_at": "2026-12-10T16:15:56+10:00",
   "contract_version": "3.10.0",
-  "markdown_files": 188,
-  "unique_ids": 188,
+  "markdown_files": 198,
+  "unique_ids": 198,
   "validation_errors": [],
   "validation_warnings": [
     "/shared/skills/manage-credentials/rehearsal/README.md: undocumented immediate folders: tests"

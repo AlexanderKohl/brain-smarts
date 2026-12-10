@@ -18,6 +18,13 @@ Commands
                    [--external none|read|write] [--target TEXT]
                    [--model NAME] [--effort LEVEL] --model-reason TEXT [--max-tool-calls N] [--max-output-words N]
                    [--acceptance TEXT ...] [--exclude TEXT ...]
+                   [--card PATH] [--card-role build|test-writer] [--no-card REASON] [--tests-first RUN/PACKET]
+                   (ordinary and whole-build need --card or --no-card; see cards.py)
+  new-card         --title T --run RUN [--parent ID]
+  check-card       --card PATH
+  paper-check      --card PATH --model NAME --verdict pass|fail --result PATH
+  card-brief       --card PATH --for paper|review
+  answer           --run RUN --packet W01 --answer "N=TEXT" [--answer ...] [--owner-override REASON]
   dispatch-prompt  --run RUN --packet W01
   validate-result  --run RUN [--packet W01]
   check-writes     --run RUN [--mine PATH ...]
@@ -42,6 +49,7 @@ from pathlib import Path
 
 import context_guard
 import machine_check
+import packet_text
 
 SKILL_PATH = "/shared/skills/delegate-work"
 RUNS_SUBDIR = Path("temp") / "delegation" / "runs"
@@ -52,7 +60,7 @@ PLAN_MAX_WORKERS = 8
 # A run marked as the measured trial of MEMORY-RULE-0005 may hold five to eight workers.
 TRIAL_MIN_WORKERS = 5
 TRIAL_MAX_WORKERS = 8
-RESULT_STATUSES = {"pending", "completed", "failed", "blocked"}
+RESULT_STATUSES = {"pending", "completed", "failed", "blocked", "question"}
 CONTEXT_MODES = {"isolated", "fork"}
 WRITE_MODES = {"none", "worktree", "paths"}
 EXTERNAL_MODES = {"none", "read", "write"}
@@ -151,7 +159,8 @@ def parse_front_matter(text: str) -> tuple[dict, str]:
 
 def unquote(value: str) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-        return value[1:-1]
+        # `quote` escapes a backslash and a double quote inside double quotes; reverse exactly those two.
+        return re.sub(r'\\([\\"])', r"\1", value[1:-1]) if value[0] == '"' else value[1:-1]
     return value
 
 
@@ -404,70 +413,6 @@ def cmd_new_run(args) -> int:
     return 0
 
 
-CHECK_LEVEL_TEXT = {
-    "none": "`none`: this packet changes no code.",
-    "small": "`small`: run only the project's affected-tests command (`SMART-RULE-0049`).",
-    "ordinary": "`ordinary`: run only the project's affected-tests command (`SMART-RULE-0049`); "
-                "the conductor arranges the review.",
-    "whole-build": "`whole-build`: run only the project's affected-tests command (`SMART-RULE-0049`); "
-                   "the conductor arranges the review and runs the full suite.",
-}
-
-
-def worker_instructions(fields: dict, result_ref: str) -> str:
-    if fields["writes"] == "none":
-        bootstrap = ("This packet allows no durable writes, so the scoped bootstrap tier applies: "
-                     "read only the context files listed above.")
-        write_rule = "Do not modify any file in this repository outside the run folder (writes: none)."
-    elif fields["writes"] == "paths":
-        bootstrap = "This packet allows writes, so complete the full bootstrap before changing anything."
-        write_rule = ("Modify only these paths: " + ", ".join(f"`{p}`" for p in fields["write_paths"])
-                      + ". Nothing else outside the run folder.")
-    else:
-        bootstrap = "This packet allows writes, so complete the full bootstrap before changing anything."
-        write_rule = ("Work only in an isolated worktree or branch. Do not touch the shared worktree "
-                      "outside the run folder.")
-    external = {
-        "none": "do not use any credential, vault entry, external API, email or browser session.",
-        "read": ("read-only access only, no side effects; record source system, retrieval time and "
-                 "scope for every retrieved fact (CONTRACT section 10.4)."),
-        "write": (f"side effects only against the owner-confirmed target `{fields['external_target']}`; "
-                  "nothing else."),
-    }[fields["external"]]
-    lines = [
-        f"1. Bootstrap: read `/CONTRACT.md` section 1. {bootstrap}",
-        f"2. {write_rule}",
-        ("3. Do not commit, stage or push, in your worktree or anywhere else; leave your changes "
-         "uncommitted there and give the commit message in your result. Never touch the shared "
-         "worktree. The conductor commits and merges (`SMART-RULE-0024`, `SMART-RULE-0014`)."
-         if fields["writes"] == "worktree" else
-         "3. Do not commit, stage or push. The conductor owns Git (`SMART-RULE-0014`)."),
-        f"4. External systems and credentials: {external}",
-        "5. Do not delegate further. Depth is one.",
-        f"6. Stay within about {fields['max_tool_calls']} tool calls and {fields['max_output_words']} "
-        "words of result body.",
-        f"7. Write your report into `{result_ref}` (the skeleton already exists): fill every section, "
-        "set `status` to `completed`, `failed` or `blocked`, set `host` and `model` to what actually "
-        "ran (write `unknown` rather than guessing), and list every changed path and artifact.",
-        "8. If you need an owner decision, stop, set `status: blocked` and put the question under "
-        "Open questions. Do not guess.",
-        "9. Separate what you verified from what you assumed. Record what you ruled out and the "
-        "evidence. Never include secrets, tokens or credentials.",
-    ]
-    level = fields.get("check_level") or "none"
-    if level != "none":
-        lines.append(
-            f"10. Check level: `{level}` (`SMART-RULE-0024`). Test with the project's affected-tests "
-            "command only (`SMART-RULE-0049`), never the full suite; the full suite is the conductor's. "
-            + (f"Run exactly `{fields['test_command']}` (the Check level section); where it reports that the "
-               "full suite is needed, report that and do not run it. " if fields.get("test_command") else "")
-            + "Keep `check_level` in your result as it is. If your change turns out bigger than this "
-            "level – more lines than it allows, or a new path for a secret, a permission or an outside "
-            "write – finish it, check it at this level, and write the reason in `level_raise`; the "
-            "conductor decides.")
-    return "\n".join(lines)
-
-
 def cmd_new_packet(args) -> int:
     root = discover_root(args.root)
     stamp = now_stamp(args.now)
@@ -526,6 +471,10 @@ def cmd_new_packet(args) -> int:
     for ref in args.context or []:
         if not resolve(root, ref).exists():
             raise SystemExit(f"error: context reference {ref} does not exist")
+    import cards  # late: cards imports this module (C2)
+    card_fields = cards.prepare(root, run, args, stamp)  # reads only; a refusal leaves no file changed
+    dod = cards.dod_section(root, card_fields["card_role"]) if card_fields.get("card") else ""  # R27 before writes
+    refs = cards.refs_first(args)
 
     short = f"W{len(existing) + 1:02d}"
     packet_id = f"{args.run}-{short}"
@@ -550,8 +499,9 @@ def cmd_new_packet(args) -> int:
         "model_reason": (args.model_reason or "").strip() or None,
         "max_tool_calls": args.max_tool_calls,
         "max_output_words": args.max_output_words,
-        "context_refs": args.context or [],
+        "context_refs": refs,
         "facts_verified": [f["label"] for f in facts],
+        **card_fields,
         **({"owner_override": override} if override else {}),
         "created": stamp,
         "updated": stamp,
@@ -562,16 +512,15 @@ def cmd_new_packet(args) -> int:
         "{{TITLE}}": args.title,
         "{{OBJECTIVE}}": args.objective,
         "{{EXCLUDE}}": bullets(args.exclude) or "- Nothing beyond the objective above.",
-        "{{CONTEXT_REFS}}": bullets([f"`{ref}`" for ref in (args.context or [])])
-        or "- No files beyond the contract.",
+        "{{CONTEXT_REFS}}": bullets([f"`{ref}`" for ref in refs]) or "- No files beyond the contract.",
         "{{ACCEPTANCE}}": bullets(args.acceptance) or "- The objective is answered with evidence.",
         "{{FORK_REASON}}": args.fork_reason or "Not applicable: isolated context.",
         "{{FACTS}}": facts_md,
-        "{{WORKER_INSTRUCTIONS}}": worker_instructions(fields, result_ref),
+        "{{WORKER_INSTRUCTIONS}}": packet_text.worker_instructions(fields, result_ref),
         "{{RESULT_PATH}}": result_ref,
-        "{{CHECK_LEVEL}}": CHECK_LEVEL_TEXT[args.check_level]
+        "{{CHECK_LEVEL}}": packet_text.CHECK_LEVEL_TEXT[args.check_level]
         + (f"\n\nYour test command, exactly as written:\n\n```text\n{args.test_command}\n```"
-           if args.test_command else ""),
+           if args.test_command else "") + cards.check_level_text(card_fields),
     }
     for token, value in replacements.items():
         body = body.replace(token, value)
@@ -596,6 +545,8 @@ def cmd_new_packet(args) -> int:
         "updated": stamp,
     }
     result_body = template_body(root, "result.template.md").replace("{{TITLE}}", args.title)
+    if card_fields.get("card"):
+        result_body = result_body.rstrip("\n") + "\n" + dod
     write(run / f"{short}.result.md", result_fields, result_body)
     touch_updated(run / "RUN.md", stamp, **({"owner_override": override} if override else {}))
     print(root_path(run / f"{short}.md", root))
@@ -682,6 +633,7 @@ def cmd_close_run(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     from results import cmd_validate_result, cmd_summarise
+    import cards
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -729,6 +681,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model-reason", help="required: one line, why this model and effort for this packet")
     p.add_argument("--max-tool-calls", type=int, default=15)
     p.add_argument("--max-output-words", type=int, default=800)
+    p.add_argument("--card", help="development card that passed check-card and paper-check (ordinary, whole-build)")
+    p.add_argument("--card-role", default=None, help="build (default) or test-writer; needs --card")
+    p.add_argument("--no-card", default=None, metavar="REASON", help="ordinary or whole-build without a card: why")
+    p.add_argument("--tests-first", default=None, metavar="RUN/PACKET", help="the test-writer packet of the card")
     context_guard.add_context_arguments(p)
     p.set_defaults(func=cmd_new_packet)
 
@@ -762,6 +718,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("checkpoint-done")
     p.add_argument("--session", required=True, help="this conductor's session id; removes its compaction marker")
     p.set_defaults(func=lambda a: context_guard.checkpoint_done(discover_root(a.root), a.session))
+    cards.add_parsers(sub)
     return parser
 
 

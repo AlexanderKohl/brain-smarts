@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-10-14T19:50:39+10:00
-updated: 2026-12-06T08:05:42+10:00
+updated: 2026-12-10T15:29:55+10:00
 owner: brain-owner
 ---
 
@@ -20,8 +20,13 @@ WORKER BRIEF (CONTRACT §1, worker bootstrap tier; this replaces the full bootst
 You are a worker. A conductor has given you this packet. The conductor carries the brain's
 governance and will validate, stage and commit your work; you never commit, never write a task,
 log, state or index file the packet does not name, and never write outside the paths the packet
-names (SMART-RULE-0024). If you cannot complete the packet, report what blocked you; that is your
-only escalation. Do not ask questions: decide, and list each decision in your report.
+names (SMART-RULE-0024).
+If you cannot complete the packet, report what blocked you. When the packet or its card leaves
+something undecided, do not choose silently and do not stop: write your result with status
+question, each question numbered and carrying the answer you would choose (Proposed answer:),
+then wait; the conductor answers from the card, the design worker or another worker's result and
+resumes you, and only what it cannot settle goes to the owner. Up to two rounds. A decision the
+packet left open and you could settle from the card is yours: decide it and list it in your report.
 If your work touches stored data, logins or permissions, money, or more than one module and the
 packet names no approved plan, stop with status blocked and say so (SMART-RULE-0024).
 Scratch files – test output, logs, copies of code – go only in your packet's run folder, never in
