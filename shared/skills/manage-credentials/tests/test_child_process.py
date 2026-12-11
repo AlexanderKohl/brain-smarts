@@ -1,7 +1,7 @@
 """Children without a console window (plan R23, rules 1 to 3 and tests (a) to (c) of rule 5).
 
 (a) a scan of the skill's scripts (the syntax tree) finds no module but child_process.py that starts
-a process, except the three calls that run the person's own command; (b) a store opened, synced and
+a process, except the four calls that run the person's own command; (b) a store opened, synced and
 written to in a temporary folder passes NO_WINDOW on every call; (c) on Windows, for real: a parent
 without a console starts a child through the helper, which has no console window, and the same child
 with plain subprocess.run, which has one. Every remote is a bare repository in a temporary folder."""
@@ -25,9 +25,11 @@ import child_process  # noqa: E402
 import test_secret_store_store as store_case  # noqa: E402
 
 LAUNCHERS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
-# The three calls that run the person's own command in the person's console (rule 3), by module and the
-# function that holds them, with how many: vaultctl.py run; vault_credentials.py run and session.
-OWN_COMMAND_CALLS = {("vault_credentials.py", "main"): 2, ("vaultctl.py", "main"): 1}
+# The four calls that run the person's own command in the person's console (rule 3), by module and the
+# function that holds them, with how many: vaultctl.py run; vault_credentials.py run and session; brain_vault.py
+# forwarding a verb (join, add-computer) that asks in the person's terminal, so the child keeps that console.
+OWN_COMMAND_CALLS = {("brain_vault.py", "_run_in_console"): 1, ("vault_credentials.py", "main"): 2,
+                     ("vaultctl.py", "main"): 1}
 # The five starts outside the helper: the installed copy runs on the standard library alone and does not
 # import child_process, so each passes NO_WINDOW (creationflags) itself. By module, function and count.
 INSTALL_CALLS = {("install/deps.py", "_pip"): 1, ("install/manifest.py", "compile"): 1,
