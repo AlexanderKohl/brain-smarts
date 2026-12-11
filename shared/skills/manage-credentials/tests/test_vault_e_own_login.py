@@ -126,7 +126,7 @@ class SilentCellTest(OwnLoginCase):
         (own_reach,) = need(self, enrol, "OWN_REACH")
         team_opened = self.team.open()
         self.assertIn(PERSON, team_opened.policy.doc["administrators"])  # the fixture: the person administers it
-        reach = team_reach.format(repository=team_opened.policy.repository, login=PERSON,
+        reach = team_reach.format(repository=own_computer.team_name(team_opened), login=PERSON,
                                   admin=admin_clause.format(login=PERSON))
         self.assertEqual(self.run_add(None, self.no_login, Clock(self.play())), 1)  # 1: no relay here
         self.assertEqual(self.intros, [invite.CHECK_WORDS + " " + reach])
@@ -162,7 +162,7 @@ class SilentCellTest(OwnLoginCase):
                 mock.patch.object(own_computer, "_is_admin", return_value=True), \
                 mock.patch.object(invite.team_ops, "_require_admin", return_value=None), \
                 mock.patch.object(policy_type, "is_admin_key", return_value=True):
-            repository = self.team.open().policy.repository
+            repository = own_computer.team_name(self.team.open())
             self.run_add(None, self.no_login, Clock(self.play()))
         reach = team_reach.format(repository=repository, login=PERSON, admin="")
         self.assertEqual(self.intros, [invite.CHECK_WORDS + " " + reach])
@@ -178,6 +178,28 @@ class SilentCellTest(OwnLoginCase):
         self.assertFalse(self.team_has_new())
         self.by_key.assert_not_called()  # no team step runs
         self.no_new_line()
+
+
+    def test_a_computer_already_named_without_a_window_is_not_informed(self):  # review finding 1 of 9d9f79a
+        self.enrol(self.personal, self.new_personal, self.pinned)  # NEW is named; the team store lacks it
+        seen = {}
+
+        def early_return(*args, **kwargs):  # invite_member's early return: a named computer, no window, no approve
+            return NEW
+
+        def team_step(*args, **kwargs):
+            seen.update(kwargs)
+            raise Stop()
+        with mock.patch.object(own_computer, "_personal_not_team", return_value=[]), \
+                mock.patch.object(invite, "invite_member", side_effect=early_return), \
+                mock.patch.object(invite, "enrol_expected", side_effect=team_step):
+            with self.assertRaises(Stop):
+                own_computer.add_computer(self.personal, None, wait=invite.POLL * 20, confirm=self.no_login,
+                                          say=self.say, team=self.team, relay_clone=self.root / "no-relay",
+                                          clock=Clock(self.team_only()), sleep=lambda s: None)
+        self.assertIn("informed", seen)
+        self.assertIs(seen["informed"], False)
+        self.assertNotIn(own_computer.NO_QUESTION, self.said)
 
 
 class SignatureTest(OwnLoginCase):
@@ -291,9 +313,7 @@ class ReachLineTest(OwnLoginCase):
                 self.policy = type("Policy", (), {"repository": "fictional-team-repo",
                                                   "doc": {"administrators": administrators, "people": {}}})()
 
-            @property
-            def config(self):
-                raise AssertionError("reach_line read the configuration")
+            config = {}  # no team_repo_url: the name falls back to the signed policy's repository id
 
             @property
             def clone(self):
@@ -307,6 +327,16 @@ class ReachLineTest(OwnLoginCase):
             self.assertIsNone(reach_line(None, PERSON))
         with mock.patch.object(own_computer, "_is_admin", return_value=False):
             self.assertIsNone(reach_line(Verified([PERSON]), PERSON))
+        named = Verified([PERSON])
+        named.config = {"team_repo_url": "https://github.com/fictional-owner/brain-team-secrets.git"}
+        with mock.patch.object(own_computer, "_is_admin", return_value=True):  # the name is display only
+            self.assertEqual(reach_line(named, PERSON), team_reach.format(
+                repository="fictional-owner/brain-team-secrets", login=PERSON,
+                admin=admin_clause.format(login=PERSON)))
+        for url in ("git@github.com:fictional-owner/brain-team-secrets.git",
+                    "C:\\fictional\\fictional-owner\\brain-team-secrets.git"):
+            named.config = {"team_repo_url": url}
+            self.assertEqual(own_computer.team_name(named), "fictional-owner/brain-team-secrets")
         self.run_add(None, self.no_login, Clock(self.play()))
         self.assertEqual(self.intros[0], invite.CHECK_WORDS + " " + reach_line(self.team.open(), PERSON))
 

@@ -92,6 +92,19 @@ def _is_admin(team: Any) -> bool:
     return True
 
 
+def team_name(team_opened: Any) -> str:
+    """The team store as a person knows it: owner/name from this computer's own team_repo_url (set by its owner,
+    never by the new computer), else the signed policy's repository id. Display only: what is granted is still read
+    from the signed policy alone."""
+    url = str((getattr(team_opened, "config", None) or {}).get("team_repo_url") or "").strip().rstrip("/\\")
+    parts = [part for part in url.replace("\\", "/").replace(":", "/").split("/") if part]
+    if len(parts) >= 2:
+        name = parts[-1][:-4] if parts[-1].endswith(".git") else parts[-1]
+        if name:
+            return f"{parts[-2]}/{name}"
+    return team_opened.policy.repository
+
+
 def reach_line(team_opened: Any, person: str) -> str | None:
     """What the team step will grant, for our own words window's body (C8): None without a team store or when this
     computer administers none. Reads the signed team policy only (verified by team.open())."""
@@ -99,8 +112,9 @@ def reach_line(team_opened: Any, person: str) -> str | None:
         return None
     policy = team_opened.policy
     admin = ADMIN_CLAUSE.format(login=person) if person in policy.doc["administrators"] else ""
-    text = TEAM_REACH.format(repository=policy.repository, login=person, admin=admin)
-    assert "{" not in text
+    text = TEAM_REACH.format(repository=team_name(team_opened), login=person, admin=admin)
+    if "{" in text or "}" in text:  # a brace left in the window's text: no reach, so the team step asks as before
+        return None
     return text
 
 
@@ -251,9 +265,12 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     if record is None:
         if own_window and reach is not None:  # our own window, the reach in its body: the one informed press
             say(reach)
+            named = set(opened.policy.doc["people"].get(person, {}).get("computers", {}))
             computer = invite.invite_member(opened, person, [GROUP], None, confirm=confirm, say=say,
                                             intro=invite.CHECK_WORDS + " " + reach, **waiting)
-            informed = True  # invite_member returned: approve committed after our window returned True
+            # Only a computer this call added is informed: approve adds one only after our window returned True.
+            # invite_member's early return (a computer already named, in no group) shows no window (review finding 1).
+            informed = computer not in named
         else:
             computer = invite.invite_member(opened, person, [GROUP], display, confirm=confirm, say=say, **waiting)
         keys = store.open().policy.doc["people"][person]["computers"][computer]

@@ -409,7 +409,8 @@ class Cancel(unittest.TestCase):
             return 0
         patches = [mock.patch.object(invite, "check_can_invite", lambda *a: None),
                    mock.patch.object(invite, "groups_of", lambda *a: []),
-                   mock.patch.object(invite, "open_request", lambda *a: ("0123456789abcdef", "h")),
+                   mock.patch.object(invite, "open_request",  # one request; none newer than it
+                                     lambda *a, newer_than=None, **k: None if newer_than else ("0123456789abcdef", "h")),
                    mock.patch.object(invite.enrol, "answer", lambda *a, **k: None),
                    mock.patch.object(invite.enrol, "_load_pending", lambda *a: {"request": "h"}),
                    mock.patch.object(invite, "_read", lambda *a: {"expires": time.time() + 600, "computer": "lap"}),
@@ -429,7 +430,7 @@ class Cancel(unittest.TestCase):
             return runner.join(job["id"], 10)
 
     def test_cancel_at_the_invite_words_window_passes_invite_members_retry_handler(self):
-        def approve(store, rid, display, clock=None, confirm=None, say=None):
+        def approve(store, rid, display, clock=None, confirm=None, say=None, **_):
             if display("Enrolment words: bob/lap", ["xylophone", "yonder", "zealous", "quaver"]) is not True:
                 raise SecretStoreError("the words did not match (1 of 3)")  # what the retry handler catches
         done = self.run_invite_cancel(approve, "approve")
@@ -438,7 +439,7 @@ class Cancel(unittest.TestCase):
         self.assertEqual(fx.validate(done, JOB), [])
 
     def test_cancel_at_the_h2_prompt_passes_invite_members_retry_handler(self):
-        def approve(store, rid, display, clock=None, confirm=None, say=None):
+        def approve(store, rid, display, clock=None, confirm=None, say=None, **_):
             confirm("Enrolling the computer lap for bob: ... Type the login bob to approve: ")
             raise SecretStoreError("the login typed was not bob")
         done = self.run_invite_cancel(approve, "confirm")
@@ -448,7 +449,7 @@ class Cancel(unittest.TestCase):
     def test_reject_at_the_invite_words_window_keeps_todays_mismatch(self):
         calls = []
 
-        def approve(store, rid, display, clock=None, confirm=None, say=None):
+        def approve(store, rid, display, clock=None, confirm=None, say=None, **_):
             calls.append(display("Enrolment words: bob/lap", ["xylophone", "yonder", "zealous", "quaver"]))
             raise SecretStoreError("the words did not match")
         main, patches = self._invite_main(approve)

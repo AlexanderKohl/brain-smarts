@@ -745,8 +745,9 @@ above; they are listed so that the next reader of this file finds them. Modules:
   window's title only where that window is shown; `team_relay/join.py leave_enrolment` reads the enrolment file
   already in the team clone (a public key, signed) and writes nothing when it is the same bytes. One informed
   press (card CARD-20261211-054345): `own_computer.py main` passes `display=None` (this skill's own window) and
-  `input` as `confirm` for `_pick` and every non-silent team step; `reach_line(team_opened, person)` (the signed
-  team policy only), `TEAM_REACH`, `ADMIN_CLAUSE`, `NO_QUESTION`; the team step asks no typed login only inside
+  `input` as `confirm` for `_pick` and every non-silent team step; `reach_line(team_opened, person)` (the grant
+  from the signed team policy only; the store named by `team_name`, owner/name from this computer's own
+  `team_repo_url`, display only, else the policy's repository id; a team store left `{` or `}` gives no reach), `TEAM_REACH`, `ADMIN_CLAUSE`, `NO_QUESTION`; the team step asks no typed login only inside
   the same `add_computer` call in which our own window, with the reach in its body, returned True: `informed` is a
   local of that call, passed once to `enrol_expected`, never stored; the continuation record is unchanged.
   `approve(expected=, informed=)` asks no typed login only when informed (and then says `OWN_REACH`; `informed`
