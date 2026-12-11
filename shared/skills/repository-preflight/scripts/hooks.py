@@ -162,6 +162,26 @@ def upstream_lines(root: Path, now: str | None, deadline: float) -> list[str]:
     return lines
 
 
+def linked_worktree(repo: Path) -> bool:
+    """A session copy: a worktree with a Git directory of its own, apart from the repository's common one."""
+    own = os.path.normcase(git(repo, "rev-parse", "--path-format=absolute", "--git-dir").strip())
+    common = os.path.normcase(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    return bool(own) and own != common
+
+
+def snapshot_untracked(repo: Path, source: str = "startup") -> None:
+    """What is untracked as a session begins, which the pre-commit guard refuses as another session's.
+    A resume keeps its record, and so does a session copy that has one: the copy is its maker's
+    (SMART-RULE-0038), and a reviewer or subagent started in it later must not mark that session's
+    new files as foreign. In the shared checkout each new session takes a new record."""
+    record = git_dir(repo) / UNTRACKED
+    if source == "resume" or (record.is_file() and linked_worktree(repo)):
+        return
+    untracked = [l[3:] for l in git(repo, "status", "--porcelain", "--untracked-files=all").splitlines()
+                 if l.startswith("??")]
+    record.write_text("\n".join(untracked), encoding="utf-8")
+
+
 def session_start(root: Path = ROOT, now: str | None = None, budget: float = BUDGET_SECONDS,
                   source: str = "startup", cwd: str | None = None) -> str:
     """What the agent must tell the owner at session start, or "" when everything is current.
@@ -183,15 +203,9 @@ def session_start(root: Path = ROOT, now: str | None = None, budget: float = BUD
         r = sync.sync_one(name, repo, merge_from=None, fetch_timeout=left)
         if r["state"] != "up to date":
             lines.append(f"{name}: {r['state']}" + (f" – {r['detail']}" if r["detail"] else ""))
-    # The untracked snapshot marks what was already there when a session began, so the pre-commit
-    # guard refuses it. Only a new session takes it: a resumed one keeps its own snapshot, or the
-    # files it made before the resume would count as someone else's. The guard enforces it, so the
-    # message stays silent about it (a light session pays no tokens).
-    if source != "resume":
-        for repo in repositories(root):
-            untracked = [l[3:] for l in git(repo, "status", "--porcelain", "--untracked-files=all").splitlines()
-                         if l.startswith("??")]
-            (git_dir(repo) / UNTRACKED).write_text("\n".join(untracked), encoding="utf-8")
+    # The guard enforces the snapshot, so the message stays silent about it (a light session pays no tokens).
+    for repo in repositories(root):
+        snapshot_untracked(repo, source)
     import upstream_merge
     if upstream_merge.following(root):
         # SMART-RULE-0032: following upstream, the merge replaces the report and the cadence question
@@ -242,9 +256,7 @@ def shared_checkout_refusal(repo: Path) -> str | None:
     is refused. Session copies are linked worktrees on their own branches, so their commits pass."""
     if os.environ.get(SHARED_CHECKOUT) == "1":
         return None
-    own = os.path.normcase(git(repo, "rev-parse", "--path-format=absolute", "--git-dir").strip())
-    common = os.path.normcase(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
-    if not own or own != common or git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip() != "main":
+    if linked_worktree(repo) or git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip() != "main":
         return None
     return ("pre-commit: this is the shared checkout, which holds only merged work (SMART-RULE-0038).\n"
             "Work in a session copy: python shared/skills/repository-preflight/scripts/session.py start <name>\n"

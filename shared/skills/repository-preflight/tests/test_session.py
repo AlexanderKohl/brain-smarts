@@ -125,6 +125,15 @@ class SessionTests(unittest.TestCase):
 
     # ------------------------------------------------------------ start
 
+    def test_start_takes_each_repositorys_untracked_snapshot_once(self):
+        # The copy's record is written when the copy is made, so a session that began elsewhere and a
+        # reviewer started in the copy later both find it and keep it (hooks.snapshot_untracked).
+        copy = self.start("alpha")
+        for repo in (copy, copy / "library", copy / "memory"):
+            record = Path(git(repo, "rev-parse", "--absolute-git-dir")) / "brain-session-untracked.txt"
+            self.assertTrue(record.is_file(), repo)
+            self.assertEqual(record.read_text(encoding="utf-8"), "")
+
     def test_start_makes_a_nested_copy_on_its_own_branch(self):
         copy = self.start("alpha")
         self.assertTrue((copy / "CONTRACT.md").is_file())

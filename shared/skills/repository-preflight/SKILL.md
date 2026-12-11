@@ -427,6 +427,13 @@ working in are never removed without the owner's word.
   path such as `C:\dev\brain` written through an escape-reading layer (where `\b` became a
   backspace) is caught at the commit. Raw evidence and `/temp/` are not checked, as above
 - **task stores (CONTRACT §9):** check `/memory/tasks/`, the `tasks/` folder of every node under `/memory/projects/`, and the `brain/tasks/` of every pointer node's repository that is checked out – with `--project <repository>`, that repository's store alone. Fail on a record with missing required metadata or no `author`, an invalid status or one its folder does not hold, an identifier used twice across the stores checked, a record whose first project reference does not name the node that holds it (or, in `/memory/tasks/`, any project reference), a record outside a `completed/` folder whose project references name more than one node (work for several projects is split, CONTRACT §9), a `/memory/` path anywhere in a repository's `brain/tasks/`, a Git conflict marker (a line beginning `<<<<<<< ` or `>>>>>>> `) in a store or a path in one that Git reports as unmerged, a record whose `updated` is later than its newest History entry of the form `- <timestamp> – <author>: <what changed>` (an edit nobody is named for), or a store's `STATE.md` that differs from the one the tasks skill generates. Run from the brain root, a failure in a repository's store is reported as a warning, because that repository runs its own check, except an identifier also used in another store, which fails from the brain root as well; with `--project`, the repository's identifiers are compared with those of every other store the brain can reach
+- **files another session left (`SMART-RULE-0038`):** the pre-commit hook refuses a commit that
+  stages a file listed in the repository's untracked record (`brain-session-untracked.txt` in its
+  Git directory), and names the files. A session's start writes the record with every file then
+  untracked: in the shared checkout at every new session, never at a resume; in a session copy
+  once, when `session.py start` makes the copy (or at the first session start in a copy that has
+  none). A later session started in a session copy – a reviewer or a subagent – keeps the record,
+  so the files the copy's own session made are never refused as another session's
 - treat a file under a `templates/` folder, or named `_TEMPLATE.md` (a CRM node's contact and persona templates), as a template: its `YYYY-...` timestamps and placeholder references are not errors
 - never repair content silently
 

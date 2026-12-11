@@ -83,6 +83,27 @@ class SyncTest(unittest.TestCase):
         record = Path(git(self.brain.root, "rev-parse", "--absolute-git-dir")) / hooks.UNTRACKED
         self.assertNotIn("mine.txt", record.read_text(encoding="utf-8"))
 
+    def test_a_second_session_in_a_session_copy_keeps_the_copys_snapshot(self):
+        # A session copy (a linked worktree) belongs to the session that made it. A reviewer or a
+        # subagent started in it later is a new session to the host, not a resume; its start must not
+        # mark the files the copy's own session has made since as someone else's.
+        copy = self.brain.root.parent / "copy"
+        git(self.brain.root, "worktree", "add", "-q", "-b", "session/example", str(copy))
+        hooks.session_start(copy, now=NOW)
+        (copy / "mine.txt").write_text("made in the session", encoding="utf-8")
+        hooks.session_start(copy, now=NOW, source="startup")
+        record = Path(git(copy, "rev-parse", "--absolute-git-dir")) / hooks.UNTRACKED
+        self.assertNotIn("mine.txt", record.read_text(encoding="utf-8"))
+
+    def test_a_new_session_in_the_shared_checkout_takes_a_new_snapshot(self):
+        # The guard's purpose is unchanged where sessions share one folder: a file an earlier session
+        # left in the shared checkout is not the next session's to commit.
+        hooks.session_start(self.brain.root, now=NOW)
+        (self.brain.root / "left.txt").write_text("left by an earlier session", encoding="utf-8")
+        hooks.session_start(self.brain.root, now=NOW, source="startup")
+        record = Path(git(self.brain.root, "rev-parse", "--absolute-git-dir")) / hooks.UNTRACKED
+        self.assertEqual(record.read_text(encoding="utf-8"), "left.txt")
+
     def test_behind_only_is_fast_forwarded(self):
         self.brain.push_from_other("notes.md")
         message = hooks.session_start(self.brain.root, now=NOW)

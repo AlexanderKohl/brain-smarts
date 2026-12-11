@@ -205,6 +205,9 @@ def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | No
             remove_copy(root, copy, branch, made)
             return 1
         made.append(repo_name)
+    import hooks                                           # the copy's untracked record, taken once, here: a session
+    for repo_name in made:                                 # started in the copy later keeps it (hooks.snapshot_untracked)
+        hooks.snapshot_untracked(session_path(copy, repo_name))
     # The brain checks (CONTRACT §15) on every commit in the copy (hooks.py install; relative, so moves are safe).
     subprocess.run([sys.executable, str(copy / "shared/skills/repository-preflight/scripts/hooks.py"),
                     "install"], cwd=copy, capture_output=True)
