@@ -179,5 +179,95 @@ class WindowRoutingTest(unittest.TestCase):
         self.assertIn("no terminal", err)
 
 
+class TimerRoot:
+    """A fake Tk root that records after ids, after_cancel calls and destroy; mainloop runs the test's script."""
+    script = None
+
+    def __init__(self):
+        self.events, self.pending, self.count = [], {}, 0
+
+    def after(self, _ms, callback):
+        self.count += 1
+        timer = f"after#{self.count}"
+        self.pending[timer] = callback
+        self.events.append(("after", timer))
+        return timer
+
+    def after_cancel(self, timer):
+        self.events.append(("after_cancel", timer))
+        self.pending.pop(timer, None)
+
+    def destroy(self):
+        self.events.append(("destroy",))
+
+    def mainloop(self):
+        TimerRoot.script(self)
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class TimerWidget:
+    buttons = {}
+
+    def __init__(self, *args, **kwargs):
+        if "command" in kwargs:
+            TimerWidget.buttons[kwargs.get("text")] = kwargs["command"]
+
+    def pack(self, *args, **kwargs):
+        return None
+
+
+class ShowWordsTimerTest(unittest.TestCase):
+    """Card CARD-20261211-054345 C6 (T9, E12, E13): show_words cancels every timer it armed before the window is
+    destroyed, so no Tk after callback is left behind. A fake tkinter; no window is shown; fictional words."""
+    def setUp(self):
+        TimerWidget.buttons = {}
+        self.roots = []
+        module = types.ModuleType("tkinter")
+        module.TclError = type("TclError", (Exception,), {})
+        module.Frame = module.Label = module.Button = TimerWidget
+
+        def tk():
+            root = TimerRoot()
+            self.roots.append(root)
+            return root
+        module.Tk = tk
+        patcher = mock.patch.dict(sys.modules, {"tkinter": module})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def show(self, script, still_open=None):
+        TimerRoot.script = staticmethod(script)
+        result = secret_window.show_words("Enrolment words: fictional/desk", ["alpha", "bravo", "cedar", "delta"],
+                                          still_open=still_open)
+        return result, self.roots[-1]
+
+    def test_show_words_cancels_the_first_timer_on_an_early_press(self):  # E12
+        result, root = self.show(lambda _root: TimerWidget.buttons["They match"](), still_open=lambda: True)
+        self.assertTrue(result)
+        self.assertEqual(root.events[0], ("after", "after#1"))  # the first arming
+        self.assertIn(("after_cancel", "after#1"), root.events)
+        self.assertLess(root.events.index(("after_cancel", "after#1")), root.events.index(("destroy",)))
+        self.assertEqual(root.pending, {})
+
+    def test_show_words_cancels_the_rearmed_timer_and_arms_none_without_still_open(self):  # E13
+        def rearm_then_differ(root):
+            timer, callback = next(iter(root.pending.items()))
+            del root.pending[timer]
+            callback()  # still open: re-arms
+            TimerWidget.buttons["They differ"]()
+        result, root = self.show(rearm_then_differ, still_open=lambda: True)
+        self.assertFalse(result)
+        self.assertIn(("after", "after#2"), root.events)
+        self.assertIn(("after_cancel", "after#2"), root.events)
+        self.assertLess(root.events.index(("after_cancel", "after#2")), root.events.index(("destroy",)))
+        self.assertEqual(root.pending, {})  # no id left pending
+        result, root = self.show(lambda _root: TimerWidget.buttons["They differ"]())
+        self.assertFalse(result)
+        self.assertFalse(any(event[0] == "after_cancel" for event in root.events))
+        self.assertIn(("destroy",), root.events)
+
+
 if __name__ == "__main__":
     unittest.main()

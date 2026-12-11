@@ -277,12 +277,23 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
         buttons = tkinter.Frame(frame)
         buttons.pack(anchor="e")
 
-        def match(_event=None) -> None:
-            matched.append(True)
+        timer: list = [None]  # the pending still_open check, cancelled before the window goes (no Tk after noise)
+
+        def _close() -> None:
+            if timer[0] is not None:
+                try:
+                    root.after_cancel(timer[0])
+                except tkinter.TclError:
+                    pass
+                timer[0] = None
             root.destroy()
 
+        def match(_event=None) -> None:
+            matched.append(True)
+            _close()
+
         def differ(_event=None) -> None:
-            root.destroy()
+            _close()
 
         if compare:
             tkinter.Button(buttons, text="They match", width=12, command=match).pack(side="left", padx=4)
@@ -292,13 +303,14 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
         close = differ if compare else match
         if still_open is not None:
             def check() -> None:
+                timer[0] = None  # this one has run
                 if still_open():
-                    root.after(STILL_OPEN_POLL_MS, check)
+                    timer[0] = root.after(STILL_OPEN_POLL_MS, check)
                 else:
                     closed.append(True)
-                    root.destroy()
+                    _close()
 
-            root.after(STILL_OPEN_POLL_MS, check)
+            timer[0] = root.after(STILL_OPEN_POLL_MS, check)
         root.bind("<Escape>", close)
         root.protocol("WM_DELETE_WINDOW", close)
         root.attributes("-topmost", True)

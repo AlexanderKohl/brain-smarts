@@ -22,12 +22,16 @@ import setup_store  # noqa: E402
 USAGE = "Usage: brain-vault join [--personal-fingerprint P] [--team URL --team-fingerprint F] [--team-words]"
 FLAGS = ("--personal-fingerprint", "--team", "--team-fingerprint")
 # A 2.1.x approver refuses a request that carries the trust root (plan 8, finding 1) and cannot be changed, so the
-# joining side says it when its request is ended unanswered or its wait runs out: on the silent path only, the one
-# request a 2.1.x approver could be asked to answer with the root in it (stage 1 review, finding 3).
+# joining side says it when its request is ended unanswered or its wait runs out with no answer ever seen: on the
+# silent path only, the one request a 2.1.x approver could be asked to answer with the root in it (stage 1 review,
+# finding 3). An answer means the other computer is not an older version (card CARD-20261211-054345, C5).
 OLDER_VERSION = ("If the other computer runs an older Vault version, update it there first (the tray offers the "
                  "update), then run this again.")
-ENDED = "ended without enrolling this computer"  # invite.join_team's sentence for a request ended or expired
+ENDED = "ended before any computer answered it"  # invite.ENDED_UNANSWERED: a request ended or expired unanswered
 TIMED_OUT = "did not finish within"  # invite._tick's sentence when the wait runs out
+# Parts of invite.ANSWERED and invite.ENDED_ANSWERED, matched as text: secret_store is imported only after
+# setup.requirements() has checked its dependencies.
+ANSWERED_MARKS = ("answered the request by key", "ended after it was answered")
 
 
 FINGERPRINTS = ("--personal-fingerprint", "--team-fingerprint")
@@ -83,11 +87,13 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
                                   installed=installed, platform=platform)
     errors: tuple = (setup_store.SetupError, team_github.GitHubError)
     silent = "--team" in args and not args["--team-words"]
-    said = {"older": False}
+    said = {"older": False, "answered": False}
     plain_say = setup.say
 
     def say(text: str) -> None:
         plain_say(text)
+        if any(mark in text for mark in ANSWERED_MARKS):
+            said["answered"] = True
         if silent and ENDED in text and not said["older"]:  # the first request ended unanswered: once, after its sentence
             said["older"] = True
             plain_say("    " + OLDER_VERSION)
@@ -117,7 +123,7 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
     except Exception as error:  # noqa: BLE001 - only the expected kinds are reported plainly
         if not isinstance(error, errors):
             raise
-        older = said["older"] or (silent and TIMED_OUT in str(error))
+        older = silent and TIMED_OUT in str(error) and not said["answered"]
         print(f"Join stopped: {error}" + (f" {OLDER_VERSION}" if older else ""), file=sys.stderr)
         return 1
     return 0

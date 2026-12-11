@@ -541,6 +541,12 @@ brain_secrets.py add-computer`, which prints the personal fingerprint and waits;
 fingerprint, requests enrolment, and both screens show the same four words. The second computer's own
 old vault is left as it is and never copied over the store, which may be newer.
 
+With a team store this computer administers, `brain-vault add-computer` run from a terminal also enrols the
+new computer there. On its first run the personal words window says, before "They match" can be pressed, that
+the press also enrols the computer in the team store with everything the login can read there; the team step of
+that same run then asks nothing more, no typed login, and says in one line what it is doing. A rerun, a resume
+after a stop, and "Enrol your new computer" on the admin page still ask for the login to be typed.
+
 On an administrator's computer, `python brain_secrets.py invite --login L --group G` invites the
 person on GitHub, prints the message to send them (the team fingerprint and the `setup_store.py
 --join` command), then waits: it answers their request, shows the four words to compare with the words
@@ -549,7 +555,7 @@ switched (see *Sharing, requests and the switch to templates*); a second compute
 person already has. The fingerprint and the four words are not secrets, so a message app carries
 them; the person's passphrase and recovery words never leave their own windows. Both ends must finish
 within the enrolment's ten minutes once the request is written, the comparison of the words included;
-an expired request is replaced by a new one, with new words. `invite` answers only the request it chose
+an expired request is replaced by a new one (with new words where a words window is shown). `invite` answers only the request it chose
 for that login: if the request changes between choosing and answering, the attempt is let go. A run
 stopped between enrolment and admission is finished by running `invite` again.
 

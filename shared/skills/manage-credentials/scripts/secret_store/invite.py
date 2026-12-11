@@ -51,6 +51,12 @@ REQUESTED = "This computer has asked to join; leave this window open until it sa
 SEND_AFTER = "Send the four words in the window to the administrator who invited you; this window then waits."
 OWN_AFTER = "Check that your other computer shows the same four words, then press \"They match\" there."
 WAIT_FOR_GROUP = "This computer is in; leave this window open until the administrator adds you to a group."
+# What happened to a request, truthfully on every path (card CARD-20261211-054345, C4). ANSWERED is said only where
+# no words window is shown (after_words None); the suffix NEW_WORDS only where one is.
+ANSWERED = "Your other computer answered the request by key; waiting for it to approve."
+ENDED_UNANSWERED = "The enrolment request ended before any computer answered it; making a new one."
+ENDED_ANSWERED = "The enrolment request ended after it was answered, before it was approved; making a new one."
+NEW_WORDS = " It will show new words."
 
 
 def _show(intro: str, compare: bool, still_open: Callable[[], bool] | None = None) -> Callable[[str, list[str]], bool]:
@@ -117,7 +123,8 @@ def check_can_invite(store, groups: list[str]) -> None:
 
 def invite_member(store, login: str, groups: list[str], display: Callable | None = None, *,
                   confirm: Callable[[str], str] | None = None, say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
-                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> str:
+                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
+                  intro: str | None = None) -> str:
     """Administrator: wait for login's request, answer it, compare words, enrol, admit. Returns the
     computer that was enrolled. A request that expires or ends on mismatches is let go, and the next
     request from the same login is taken up. confirm is passed to enrol.approve, which asks through it
@@ -126,7 +133,8 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
     A newer unanswered request of the same login and the same computer replaces the one followed: the
     old one is ended and the new one answered; an open words window closes (still_open) and the
     comparison starts again with fresh words, never counted as a mismatch. Another computer's request
-    is ignored while one is followed (plan finding 3; design 10, finding 5)."""
+    is ignored while one is followed (plan finding 3; design 10, finding 5). intro, only when display is None:
+    the body of this skill's own words window in place of CHECK_WORDS (own_computer.add_computer's team reach)."""
     store.open()
     check_can_invite(store, groups)
     unadmitted = sorted(store.policy.doc["people"].get(login, {}).get("computers", {}))
@@ -154,7 +162,7 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
             pulled[0] = clock()
         return newer(clock()) is not None
 
-    display = display or _show(CHECK_WORDS, True, still_open=lambda: not replaced())
+    display = display or _show(intro or CHECK_WORDS, True, still_open=lambda: not replaced())
 
     def take(now: float, computer: str | None = None) -> None:
         chosen = open_request(store, login, now, computer=computer)
@@ -219,11 +227,13 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
 
 def enrol_expected(store, login: str, expected: enrol.Expected, *, display: Callable | None = None,
                    confirm: Callable[[str], str] | None = None,
-                   say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
+                   say: Callable[[str], None] = print, informed: bool = False, poll: float = POLL, wait: float = WAIT,
                    clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> str:
     """The approver's own second computer in the team store (plan 8, finding 4): wait for login's request
     that carries exactly the expected computer, keys and trust root, answer it, and approve it without a
-    words window (enrol.approve expected=); the typed login (confirm) stays. Apart from invite_member: no
+    words window (enrol.approve expected=); the typed login (confirm) stays unless informed is True, which only
+    own_computer.add_computer sets, in the same call in which its own words window showed the reach and was
+    pressed. Apart from invite_member: no
     group admission, no existing-person shortcut, and the computer is returned only after the policy names it
     with the expected keys. The approver must be an administrator of this store (finding 5). display, when
     given, is a words window shown in addition to the key check (stage 1 review, finding 1), never instead."""
@@ -267,7 +277,8 @@ def enrol_expected(store, login: str, expected: enrol.Expected, *, display: Call
                 rid = None
             elif _request_path(store, rid, ".proof").exists():
                 try:
-                    enrol.approve(store, rid, display, clock=clock, confirm=confirm, say=say, expected=expected)
+                    enrol.approve(store, rid, display, clock=clock, confirm=confirm, say=say, expected=expected,
+                                  informed=informed)
                 except SecretStoreError as error:
                     say(f"Not enrolled: {error}.")
                     if enrol._load_pending(store, rid) is None:
@@ -301,9 +312,11 @@ def join_team(store, fingerprint: str | None, display: Callable | None = None, *
               clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> list[str]:
     """New member: request enrolment (pinning the trust root by fingerprint at the first open), show
     the four words once the administrator has answered, and wait until this computer is enrolled and,
-    for a new person, admitted. A request that expires or ends is replaced by a new one. root names the trust root in
-    each request (enrol.request root=): only for a request your own other computer checks by key. after_words is
-    the line said once the words are shown (None where no window is shown). Returns the groups.
+    for a new person, admitted. A request that expires or ends is replaced by a new one, and the line says whether
+    it was ever answered (ENDED_ANSWERED or ENDED_UNANSWERED, with NEW_WORDS only where a words window is shown).
+    root names the trust root in each request (enrol.request root=): only for a request your own other computer
+    checks by key. after_words is the line said once the words are shown (None where no window is shown: then
+    ANSWERED is said when the answer comes). Returns the groups.
 
     A person the policy already names with another computer is finished once this computer is enrolled: no
     approver admits them to a group then (invite_member leaves their groups as they are, enrol_expected admits
@@ -357,10 +370,15 @@ def _follow(store, rid: str, me: tuple[str, str], display: Callable, say: Callab
             return
         now = clock()
         if not _request_path(store, rid).exists() or request is None or now > request["expires"]:
-            say("The enrolment request ended without enrolling this computer; making a new one (new words).")
+            # Truthful on every path (card C4): was it ever answered, seen earlier or present now?
+            answered = shown or _request_path(store, rid, ".answer").exists()
+            ended = ENDED_ANSWERED if answered else ENDED_UNANSWERED
+            say(ended + (NEW_WORDS if after_words is not None else ""))
             return
         if not shown and _request_path(store, rid, ".answer").exists():
             enrol.prove(store, rid, display, now)
             shown = True
-            if after_words:
+            if after_words is None:  # the own silent path only (setup_store.join_own by key)
+                say(ANSWERED)
+            elif after_words:
                 say(after_words)

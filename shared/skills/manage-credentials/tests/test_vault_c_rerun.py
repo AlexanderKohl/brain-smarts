@@ -110,11 +110,18 @@ class OlderVersionTest(unittest.TestCase):
                                           "b" * 64, *extra], setup=setup)
         return code, lines, err.getvalue()
 
+    def need(self, *names):
+        """invite's ending and answered sentences (card C4), as an assertion naming the contract item."""
+        for name in names:
+            self.assertTrue(hasattr(invite, name), f"invite.{name} is missing (card C4)")
+        return [getattr(invite, name) for name in names]
+
     def test_a_request_ended_by_the_approver_names_the_older_version_once(self):
+        ended_unanswered, = self.need("ENDED_UNANSWERED")
+
         def join_own(setup):
             for _ in range(2):
-                setup.say("    The enrolment request ended without enrolling this computer; making a new one "
-                          "(new words).")
+                setup.say("    " + ended_unanswered)
             return ["ops"]
         code, lines, _err = self.run_main(join_own)
         self.assertEqual(code, 0)
@@ -130,9 +137,36 @@ class OlderVersionTest(unittest.TestCase):
         self.assertEqual(brain_vault_join.OLDER_VERSION, "If the other computer runs an older Vault version, update "
                          "it there first (the tray offers the update), then run this again.")
 
+    def test_older_version_only_when_never_answered(self):  # T7 (card E10, E11, X12, X13)
+        answered, ended_answered, ended_unanswered = self.need("ANSWERED", "ENDED_ANSWERED", "ENDED_UNANSWERED")
+        self.assertEqual(brain_vault_join.ENDED, "ended before any computer answered it")
+        timed_out = SecretStoreError("the team enrolment did not finish within 120 minutes; run the setup again")
+
+        def saying(*said):
+            def join_own(setup):
+                for line in said:
+                    setup.say("    " + line)
+                raise timed_out
+            return join_own
+        for said in ((answered,), (ended_answered,), (answered, ended_answered)):  # X13: an answer came
+            code, lines, err = self.run_main(saying(*said))
+            self.assertEqual(code, 1)
+            self.assertIn("Join stopped:", err)
+            self.assertNotIn(brain_vault_join.OLDER_VERSION, err, said)
+            self.assertFalse(any(brain_vault_join.OLDER_VERSION in line for line in lines), said)
+        code, lines, err = self.run_main(saying(ended_unanswered))  # X12: never answered
+        self.assertEqual(code, 1)
+        self.assertEqual(sum(brain_vault_join.OLDER_VERSION in line for line in lines), 1)
+        self.assertIn(brain_vault_join.OLDER_VERSION, err)
+        _code, lines, err = self.run_main(saying(ended_unanswered), ["--team-words"])  # never with --team-words
+        self.assertNotIn(brain_vault_join.OLDER_VERSION, err)
+        self.assertFalse(any(brain_vault_join.OLDER_VERSION in line for line in lines))
+
     def test_a_words_window_join_does_not_name_it(self):  # finding 3: its request has the 2.1.x shape
+        ended_unanswered, = self.need("ENDED_UNANSWERED")
+
         def join_own(setup):
-            setup.say("    The enrolment request ended without enrolling this computer; making a new one (new words).")
+            setup.say("    " + ended_unanswered + " It will show new words.")
             raise SecretStoreError("the team enrolment did not finish within 120 minutes; run the setup again")
         _code, lines, err = self.run_main(join_own, ["--team-words"])
         self.assertNotIn(brain_vault_join.OLDER_VERSION, err)

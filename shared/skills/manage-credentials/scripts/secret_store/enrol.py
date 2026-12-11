@@ -12,7 +12,9 @@
 4. The approver's words window and terminal name the login and the computer being enrolled. In a
    team store, for a person the policy already names, the new computer receives everything that
    person can read, so the approver also types the login through confirm (vault review H2); a wrong or empty answer
-   counts as a mismatch and enrols nothing.
+   counts as a mismatch and enrols nothing. The one exception is informed: the caller's own words window has
+   already stated this login's team reach in its body before the press, in this same run (own_computer.add_computer
+   only); then no login is typed and the terminal says OWN_REACH once instead.
 5. On a match the approver signs one commit: the policy change adding exactly that computer, a new
    revision of every object whose readers change (grants excepted) and the removal of the
    request files.
@@ -57,6 +59,11 @@ ROOT = "root"
 WRONG_ROOT = "enrolment request names another trust root than the one pinned here"
 NO_ROOT = "the request does not name the store's trust root, so it cannot be checked by key; it needs the words window"
 NOT_EXPECTED = "the request does not carry the computer and the keys just enrolled"
+# The one plain line of the silent team step (card CARD-20261211-054345, C1): said only when approve is informed.
+OWN_REACH = "Enrolling your computer {computer} in the team store: it gets everything {login} can read ({login} is {mark})."
+EXPIRED_WORDS = "the enrolment request expired while the words were compared; start a new one"
+EXPIRED_SILENT = ("the enrolment request expired before this computer could approve it; the new computer makes a new "
+                  "one by itself")
 
 
 def root_of(fingerprint: str | None) -> str | None:
@@ -296,7 +303,8 @@ def _mismatch(store, rid: str, pending: dict, what: str) -> None:
 def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
             now: float | None = None, clock: Callable[[], float] | None = None,
             confirm: Callable[[str], str] | None = None, say: Callable[[str], None] | None = None,
-            replaced: Callable[[], bool] | None = None, expected: Expected | None = None) -> None:
+            replaced: Callable[[], bool] | None = None, expected: Expected | None = None,
+            informed: bool = False) -> None:
     """Approver: verify the proof, show the words with the login and the computer, take the login
     typed through confirm when a team store's person already exists (vault review H2), then one commit enrolling
     the computer. Words that differ, or a typed login that is wrong or empty, count as one mismatch
@@ -309,7 +317,12 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     expected, when given (the approver's own second computer, plan 8): the request must be from the
     approver's own login and carry exactly the expected computer, keys and trust root, else one
     mismatch and nothing enrolled; the typed login (confirm) stays. With expected and no display there
-    is no words window; with both, the words window is shown in addition to that check, never instead."""
+    is no words window; with both, the words window is shown in addition to that check, never instead.
+    informed (needs expected): the caller's own words window stated this login's team reach in its body before the
+    press, in this same run; only own_computer.add_computer passes it. Then no login is typed and OWN_REACH is said
+    once before the commit. The expiry sentence names the path: EXPIRED_SILENT where no words window was shown."""
+    if informed and expected is None:
+        raise ValueError("informed needs expected")
     clock = clock or (time.time if now is None else (lambda: now))
     now = clock()
     paths = _paths(rid)
@@ -346,6 +359,8 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
         if not expected.matches(req):
             _mismatch(store, rid, pending, NOT_EXPECTED)
     title, prompt = identity_lines(store, login, computer)
+    if informed:  # the reach was in our own words window's body before the press, in this same run (C8)
+        prompt = None
     if prompt is not None and confirm is None:
         raise SecretStoreError(f"{login} already has computers here, so approving needs the login typed, and "
                                "this caller has no prompt to type it in; nothing was enrolled")
@@ -356,6 +371,9 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             raise Replaced(REPLACED)
 
     check_replaced()
+    if informed and say is not None:  # the one plain line of the silent cell; nowhere else
+        mark = "an administrator" if login in store.policy.doc["administrators"] else "not an administrator"
+        say(OWN_REACH.format(computer=computer, login=login, mark=mark))
     silent = expected is not None and display is None
     if say is not None and not silent:  # the words window's title, said only where that window is shown
         say(title)
@@ -375,7 +393,7 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     check_replaced()
     if clock() > req["expires"]:
         _end(store, rid)
-        raise SecretStoreError("the enrolment request expired while the words were compared; start a new one")
+        raise SecretStoreError(EXPIRED_SILENT if silent else EXPIRED_WORDS)
 
     def change(doc: dict) -> None:
         record = doc["people"].setdefault(login, {"computers": {}, "disabled_refresher": []})

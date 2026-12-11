@@ -13,7 +13,12 @@ not, the personal step is skipped and the team step is checked by key (that comp
 policy and the team pin) and by the words window in addition (stage 1 review, finding 1). Before the last sentence
 says the computer is in every store, the team policy and the signed relay.json are read again (finding 4): the
 record's step list alone never says it. Nothing here prints a key, a challenge or a value; the fingerprints it prints
-name trust roots and are not secrets."""
+name trust roots and are not secrets.
+
+The team step asks no typed login only inside the same call in which this skill's own words window (display None),
+with the team reach (reach_line) in its body, returned True for these keys: informed is a local of that call,
+passed once to enrol_expected and never stored; every resume, rerun and supplied display asks as before (card
+CARD-20261211-054345, C8)."""
 
 from __future__ import annotations
 
@@ -35,6 +40,11 @@ NOT_RELAY_ADMIN = ("Missing here: administrator of the relay. relay.json does no
                    "brain_secrets.py relay-admit --waiting {login}/{computer}.")
 NO_RELAY = ("No relay document is checked out on this computer, so relay.json is not signed here. When the team has "
             "a relay, an administrator with it runs brain_secrets.py relay-admit --waiting {login}/{computer}.")
+TEAM_REACH = ('Pressing "They match" also enrols this computer in the team store {repository}, with everything '
+              '{login} can read there{admin}.')
+ADMIN_CLAUSE = " ({login} is an administrator of it)"
+NO_QUESTION = ("No question: you approved these keys, and this reach, with the words in your personal store a moment "
+               "ago.")
 STEPS = ("personal", "team", "relay")
 NOT_CONFIRMED = ("The continuation record says these steps are done, but the stores do not show it: {missing}. The "
                  "record now keeps only what they show; run brain-vault add-computer again.")
@@ -80,6 +90,18 @@ def _is_admin(team: Any) -> bool:
     except SecretStoreError:
         return False
     return True
+
+
+def reach_line(team_opened: Any, person: str) -> str | None:
+    """What the team step will grant, for our own words window's body (C8): None without a team store or when this
+    computer administers none. Reads the signed team policy only (verified by team.open())."""
+    if team_opened is None or not _is_admin(team_opened):
+        return None
+    policy = team_opened.policy
+    admin = ADMIN_CLAUSE.format(login=person) if person in policy.doc["administrators"] else ""
+    text = TEAM_REACH.format(repository=policy.repository, login=person, admin=admin)
+    assert "{" not in text
+    return text
 
 
 def _team_of(store: Any):
@@ -182,6 +204,10 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     if team is not None:
         team_opened = team.open()
         team_admin = _is_admin(team_opened)
+    # C8: locals of this call only; nothing on disk carries them and nothing else reads or writes them.
+    own_window = display is None
+    reach = reach_line(team_opened, person)
+    informed = False
     record = _load_record(opened)
     if record is not None and (record["login"] != person or team_opened is None
                                or record["team_fingerprint"] != team_opened._pinned):
@@ -223,7 +249,13 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
                   "team_fingerprint": team_opened._pinned, "steps": ["personal"]}
         ordinary = True  # saved only once the team step is done: a rerun before that takes this branch again
     if record is None:
-        computer = invite.invite_member(opened, person, [GROUP], display, confirm=confirm, say=say, **waiting)
+        if own_window and reach is not None:  # our own window, the reach in its body: the one informed press
+            say(reach)
+            computer = invite.invite_member(opened, person, [GROUP], None, confirm=confirm, say=say,
+                                            intro=invite.CHECK_WORDS + " " + reach, **waiting)
+            informed = True  # invite_member returned: approve committed after our window returned True
+        else:
+            computer = invite.invite_member(opened, person, [GROUP], display, confirm=confirm, say=say, **waiting)
         keys = store.open().policy.doc["people"][person]["computers"][computer]
         say(f"Done: {person}/{computer} is enrolled in your personal store.")
         if team_opened is None:
@@ -249,7 +281,10 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
                 invite.OWN_TEAM_CHECK, True), confirm=confirm, say=say, **waiting)
         else:
             expected = enrol.Expected(computer, record["keys"], team_opened._pinned)
-            invite.enrol_expected(team_opened, person, expected, confirm=confirm, say=say, **waiting)
+            if informed:
+                say(NO_QUESTION)
+            invite.enrol_expected(team_opened, person, expected, confirm=confirm, say=say, informed=informed,
+                                  **waiting)
         if not left_to_others:
             record["steps"].append("team")
             _save_record(opened, record)

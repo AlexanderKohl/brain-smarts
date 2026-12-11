@@ -743,7 +743,19 @@ above; they are listed so that the next reader of this file finds them. Modules:
   `OWN_AFTER` and `WAIT_FOR_GROUP` (lines said, no value), and a person the policy already names with another
   computer finishes once this computer is enrolled, without waiting for a group; `enrol.approve` says the words
   window's title only where that window is shown; `team_relay/join.py leave_enrolment` reads the enrolment file
-  already in the team clone (a public key, signed) and writes nothing when it is the same bytes.
+  already in the team clone (a public key, signed) and writes nothing when it is the same bytes. One informed
+  press (card CARD-20261211-054345): `own_computer.py main` passes `display=None` (this skill's own window) and
+  `input` as `confirm` for `_pick` and every non-silent team step; `reach_line(team_opened, person)` (the signed
+  team policy only), `TEAM_REACH`, `ADMIN_CLAUSE`, `NO_QUESTION`; the team step asks no typed login only inside
+  the same `add_computer` call in which our own window, with the reach in its body, returned True: `informed` is a
+  local of that call, passed once to `enrol_expected`, never stored; the continuation record is unchanged.
+  `approve(expected=, informed=)` asks no typed login only when informed (and then says `OWN_REACH`; `informed`
+  without `expected` is a `ValueError`), and its expiry sentence is `EXPIRED_SILENT` where no words window was
+  shown, `EXPIRED_WORDS` otherwise; `enrol_expected(display=, confirm=, informed=)`; `invite_member(intro=)` (the
+  body of our own window when no display is given); `invite.py` gains `ANSWERED` (the own silent path only),
+  `ENDED_ANSWERED`, `ENDED_UNANSWERED` and `NEW_WORDS` (the suffix where a words window is shown);
+  `brain_vault_join.py` `ENDED` matches `ENDED_UNANSWERED`, `ANSWERED_MARKS`, and names the older version only
+  when no answer was seen; `secret_window.show_words` cancels every timer it armed before the window is destroyed.
 
 ### The limit
 
