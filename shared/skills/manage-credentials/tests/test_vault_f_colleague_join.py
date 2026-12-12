@@ -142,6 +142,44 @@ class ColleagueLineTest(ColleagueCase):
         setup.personal_store.assert_not_called()  # the personal store is skipped; the team step continues
         self.assertEqual(self.record()["state"], "consumed")
 
+    def test_a_cancelled_line_is_refused_and_the_current_join_stays_open(self):  # review 1, M1
+        setup = self.make_setup()
+        setup.join.side_effect = setup_store.SetupError("stopped at the team step")
+        self.run_main(line(OTHER_ID), setup)  # J1 pasted, stopped
+        self.run_main(line(), setup)  # J2 pasted: J1 cancelled
+        self.assertEqual(self.record(OTHER_ID)["state"], "cancelled")
+        before = (self.state / "enrolment" / f"join-{OTHER_ID}.json").read_bytes()
+        current = (self.state / "enrolment" / f"join-{JOIN_ID}.json").read_bytes()
+        setup.join.reset_mock()
+        code, text = self.run_main(line(OTHER_ID), setup)  # J1 again, from the scroll-back
+        self.assertEqual(code, 1)
+        self.assertIn(f"Join {OTHER_ID} was replaced by a later invitation; paste the newest line.", text)
+        self.assertNotIn("Granted so far", text)
+        setup.join.assert_not_called()
+        self.assertEqual((self.state / "enrolment" / f"join-{OTHER_ID}.json").read_bytes(), before)
+        self.assertEqual((self.state / "enrolment" / f"join-{JOIN_ID}.json").read_bytes(), current)
+        self.assertEqual(self.record()["state"], "open")
+
+    def test_the_login_is_compared_without_case(self):  # review 1, L5
+        setup = self.make_setup(person="Bob")
+        code, text = self.run_main(line(login="bob"), setup)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("this line is for", text)
+        self.assertEqual(self.record()["state"], "consumed")
+
+    def test_a_consumed_line_says_what_the_stores_hold(self):  # review 1, L7
+        setup = self.make_setup()
+        self.assertEqual(self.run_main(line(), setup)[0], 0)
+        code, text = self.run_main(line(), setup)
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"Join {JOIN_ID} was completed on this computer. Held now: personal store yes; team store no; "
+                      "relay no.", text)
+        self.assertIn("brain-vault check", text)
+        self.assertNotIn("nothing to do", text)
+
+    def test_done_by_invite_claims_no_relay(self):  # review 1, L7: the relay's relay.json is not read there
+        self.assertNotIn("relay", own_computer.DONE_BY_INVITE)
+
     def test_second_line_cancels_the_open_record_usage_refusals_and_need_personal(self):  # T23, E26, X22, X23
         folder = self.state / "enrolment"
         folder.mkdir(parents=True)

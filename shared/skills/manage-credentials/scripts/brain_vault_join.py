@@ -44,7 +44,9 @@ STATES = ("open", "consumed", "cancelled")
 WRONG_LOGIN = ("This computer is signed in to GitHub as {person}; this line is for {login}. Sign gh in as {login} "
                "(gh auth login) and paste the line again.")
 CANCELLED = "The earlier join {old} for this team is cancelled; this line's join {id} continues from what is done."
-ALREADY = "Join {id} is done on this computer; nothing to do. brain-vault check shows what this computer has."
+ALREADY = ("Join {id} was completed on this computer. Held now: personal store {personal}; team store {team}; relay "
+           "{relay}. If something is missing, brain-vault check says what to do.")  # read from the stores (L7)
+REPLACED = "Join {id} was replaced by a later invitation; paste the newest line."  # a cancelled line (review 1, M1)
 NEED_PERSONAL = ("Your personal store exists on another computer: run brain-vault add-computer there, paste its line "
                  "here first, then paste this one again.")
 GRANTED = ("Granted so far: personal store {personal}; team store {team}; relay {relay}. Paste the same line again "
@@ -132,10 +134,12 @@ class JoinRecord:
 
     def begin(self, say) -> bool:
         """Cancels another open join for this team, then opens this one (done: login). False when this id is
-        consumed here already (ALREADY said)."""
+        consumed here already (the caller says ALREADY). A cancelled id is refused before anything is written, so
+        the join that replaced it stays open (review 1, M1)."""
         mine = self._read(self.path)
+        if mine is not None and mine["state"] == "cancelled":
+            raise setup_store.SetupError(REPLACED.format(id=self.id))
         if mine is not None and mine["state"] == "consumed":
-            say(ALREADY.format(id=self.id))
             return False
         if self.folder.is_dir():
             for path in sorted(self.folder.glob("join-*.json")):
@@ -161,7 +165,7 @@ def _now() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def _granted(setup) -> str:
+def _granted(setup) -> dict:
     """What this computer holds, read from the stores (never from the join record): its personal store, the team
     store with its templates, and the relay. Anything that cannot be read counts as not granted."""
     personal = team = relay = "no"
@@ -182,7 +186,7 @@ def _granted(setup) -> str:
             relay = "yes" if relay_join.admitted(setup.relay_clone(), *me, public, opened.policy) else "no"
     except Exception:  # noqa: BLE001 - as above
         pass
-    return GRANTED.format(personal=personal, team=team, relay=relay)
+    return {"personal": personal, "team": team, "relay": relay}
 
 
 def main(words: list[str] | None = None, setup: setup_store.Setup | None = None, platform: str = sys.platform) -> int:
@@ -226,12 +230,14 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
         errors = (*errors, SecretStoreError, CredentialError)
         person = setup.person()
         if colleague:
-            if person != args["--login"]:  # X21: nothing written, no record
+            if person.casefold() != args["--login"].casefold():  # X21: nothing written, no record; L5: GitHub
+                # logins ignore case, and person (GitHub's own spelling) is the one used from here on
                 raise setup_store.SetupError(WRONG_LOGIN.format(person=person, login=args["--login"]))
             opening = JoinRecord(setup.checkpoint_dir, args["--join"], args["--login"], args["--team"],
                                  args["--team-fingerprint"])
             if not opening.begin(say):  # NOT_WRITTEN before anything else when the record cannot be written
-                return 0  # ALREADY
+                say(ALREADY.format(id=args["--join"], **_granted(setup)))  # L7: what the stores hold now
+                return 0
             record = opening
             return _colleague(setup, person, args, record)
         setup.switch_on(person)
@@ -251,10 +257,10 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
     except Exception as error:  # noqa: BLE001 - only the expected kinds are reported plainly
         if not isinstance(error, errors):
             raise
-        older = (carried and TIMED_OUT in str(error) and not said["answered"] and not said["older"])
+        older = carried and TIMED_OUT in str(error) and not said["answered"]  # X12: on the stop line too
         print(f"Join stopped: {error}" + (f" {OLDER_VERSION}" if older else ""), file=sys.stderr)
         if record is not None:
-            print(_granted(setup), file=sys.stderr)  # X12, X13: what this computer holds, from the stores
+            print(GRANTED.format(**_granted(setup)), file=sys.stderr)  # X12, X13: what this computer holds, from the stores
         return 1
     return 0
 

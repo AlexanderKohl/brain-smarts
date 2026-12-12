@@ -136,7 +136,7 @@ class OlderVersionTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Join stopped:", err)
         self.assertIn(brain_vault_join.OLDER_VERSION, err)
-        self.assertEqual(brain_vault_join.OLDER_VERSION, "If the other computer runs an older Vault version, update "
+        self.assertEqual(brain_vault_join.OLDER_VERSION, "If the approving computer runs an older Vault version, update "
                          "it there first (the tray offers the update), then run this again.")
 
     def test_older_version_only_when_never_answered(self):  # T7 (card E10, E11, X12, X13)
@@ -160,9 +160,9 @@ class OlderVersionTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(sum(brain_vault_join.OLDER_VERSION in line for line in lines), 1)
         self.assertIn(brain_vault_join.OLDER_VERSION, err)
-        _code, lines, err = self.run_main(saying(ended_unanswered), ["--team-words"])  # never with --team-words
-        self.assertNotIn(brain_vault_join.OLDER_VERSION, err)
-        self.assertFalse(any(brain_vault_join.OLDER_VERSION in line for line in lines))
+        _code, lines, err = self.run_main(saying(ended_unanswered), ["--team-words"])  # stage 2a C8: --team-words
+        self.assertIn(brain_vault_join.OLDER_VERSION, err)  # carries root too, so an older approver never answers
+        self.assertEqual(sum(brain_vault_join.OLDER_VERSION in line for line in lines), 1)
 
     def test_a_words_window_join_does_not_name_it(self):  # finding 3: its request has the 2.1.x shape
         ended_unanswered, = self.need("ENDED_UNANSWERED")
@@ -170,9 +170,9 @@ class OlderVersionTest(unittest.TestCase):
         def join_own(setup):
             setup.say("    " + ended_unanswered + " It will show new words.")
             raise SecretStoreError("the team enrolment did not finish within 120 minutes; run the setup again")
-        _code, lines, err = self.run_main(join_own, ["--team-words"])
-        self.assertNotIn(brain_vault_join.OLDER_VERSION, err)
-        self.assertFalse(any(brain_vault_join.OLDER_VERSION in line for line in lines))
+        _code, lines, err = self.run_main(join_own, ["--team-words"])  # stage 2a C8: a --team request carries root
+        self.assertIn(brain_vault_join.OLDER_VERSION, err)
+        self.assertEqual(sum(brain_vault_join.OLDER_VERSION in line for line in lines), 1)
 
     def test_another_stop_does_not_name_it(self):
         def join_own(_setup):
