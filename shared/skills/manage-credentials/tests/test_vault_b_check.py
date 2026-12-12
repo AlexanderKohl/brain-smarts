@@ -154,8 +154,8 @@ class CheckItems(unittest.TestCase):
         (world.clone / ".git").mkdir(parents=True)
         code, text = world.main(self)
         self.assertEqual(code, 0, text)
-        self.assertIn(f"Connectors' Python: yes. {world.python}, 3.13.1", text)
-        for name in ("Locked packages there", "Personal store", "Team store", "relay.json names this key",
+        self.assertIn(f"Python for the connectors: yes. {world.python}, 3.13.1", text)
+        for name in ("Packages the connectors need", "Personal store", "Team store", "The relay knows this computer",
                      "Relay clone in the layout", "Launcher current", "Root on PATH"):
             self.assertIn(f"{name}: yes", text)
         self.assertIn(f"{check.PATH_INFO}: Connectors started with another Python need the locked packages there. "
@@ -173,8 +173,8 @@ class CheckItems(unittest.TestCase):
         world.python_ok = False
         code, text = world.main(self)
         self.assertEqual(code, 1)
-        self.assertIn(f"Connectors' Python: no. {check.NO_INTERPRETER.format(python=world.python)}", text)
-        self.assertIn("Locked packages there: no", text)
+        self.assertIn(f"Python for the connectors: no. {check.NO_INTERPRETER.format(python=world.python)}", text)
+        self.assertIn("Packages the connectors need: no", text)
 
     def test_a_python_on_the_path_is_never_looked_up_or_started(self):
         world = World(self)
@@ -208,7 +208,7 @@ class CheckItems(unittest.TestCase):
         world.admitted = False
         code, text = world.main(self)
         self.assertEqual(code, 1)
-        self.assertIn("relay.json names this key: no. Ask an administrator for brain-vault add-computer (own) or "
+        self.assertIn("The relay knows this computer: no. Ask an administrator for brain-vault add-computer (own) or "
                       "relay-admit --waiting alec/desk.", text)
 
     def test_no_team_configured_has_no_team_items(self):
@@ -260,8 +260,8 @@ class CheckFix(unittest.TestCase):
         (world.clone / ".git").mkdir(parents=True)
         code, text = world.main(self, ["--fix"])
         self.assertEqual(code, 1)
-        self.assertIn(f"Connectors' Python: no. {check.NO_INSTALLED}", text)
-        self.assertIn("Locked packages there: no", text)
+        self.assertIn(f"Python for the connectors: no. {check.NO_INSTALLED}", text)
+        self.assertIn("Packages the connectors need: no", text)
         self.assertNotIn("Launcher current", text)  # no installed copy: no launcher item
         self.assertFalse([run for run in world.runs if "pip" in run])
         self.assertIn(f"{check.PATH_INFO}: Connectors started", text)
@@ -272,7 +272,7 @@ class CheckFix(unittest.TestCase):
         world.python.unlink()
         code, text = world.main(self, ["--fix"])
         self.assertEqual(code, 1)
-        self.assertIn(f"Connectors' Python: no. {check.NO_INTERPRETER.format(python=world.python)}", text)
+        self.assertIn(f"Python for the connectors: no. {check.NO_INTERPRETER.format(python=world.python)}", text)
         self.assertFalse([run for run in world.runs if "pip" in run])
         self.assertFalse([run for run in world.runs if run[0] == str(world.python)])
 
@@ -321,9 +321,17 @@ class CheckFix(unittest.TestCase):
         world.run = failing
         code, text = world.main(self, ["--fix"])
         self.assertEqual(code, 1)
-        self.assertIn("Locked packages there: fix failed: pip could not install", text)
-        self.assertIn("Locked packages there: no.", text)
+        self.assertIn("Packages the connectors need: fix failed: pip could not install", text)
+        self.assertIn("Packages the connectors need: no.", text)
         self.assertLess(len(text.split("fix failed:")[1].splitlines()[0]), 700)
+
+
+class PlainNamesTest(unittest.TestCase):
+    def test_the_old_three_names_appear_nowhere_in_scripts(self):  # card CARD-20261212-090217 T26, E27, C11
+        for path in SCRIPTS.rglob("*.py"):
+            text = path.read_text("utf-8")
+            for old in ("Connectors' Python", "Locked packages there", "relay.json names this key"):
+                self.assertNotIn(old, text, f"{path.name}: {old}")
 
 
 if __name__ == "__main__":

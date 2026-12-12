@@ -406,16 +406,16 @@ class TodaysPathsTest(OwnLoginCase):
         self.assertTrue(self.team_has_new())
         self.no_new_line()
 
-    def test_no_file_content_makes_the_team_step_silent(self):  # T20, E19
+    def test_no_file_content_makes_the_team_step_silent(self):  # T20, E19; card CARD-20261212-090217 T14, E29
         self.enrol(self.personal, self.new_personal, self.pinned)
         for extra in ({}, {"reach_shown": True}, {"informed": True}):
             for display in (None, self.window):
                 self.save_five(**extra)
                 self.rids.clear()
-                self.prompts.clear()
+                allow = AllowSpy(answer=False)
                 with self.assertRaises(SecretStoreError):
-                    self.run_add(display, self.typed(""), Clock(self.team_only()))
-                self.assertTrue(self.prompts, (extra, display))
+                    self.run_allow(display, allow, Clock(self.team_only()))
+                self.assertEqual(len(allow.calls), 1, (extra, display))  # the Allow window, never silent
                 self.assertIsNot(self.by_key.call_args.kwargs.get("informed", False), True)
                 self.assertFalse(self.team_has_new(), (extra, display))
                 self.no_new_line()
@@ -537,6 +537,87 @@ class ColleagueJoinTest(InviteCase):
         self.assertIn(whole, lines)
         self.assertNotIn(OLD_ENDED, lines)
         self.assertNotIn(getattr(invite, "ANSWERED", None), lines)
+
+
+class AllowSpy:
+    """Card CARD-20261212-090217 C2's window: records body, words and note, answers as told."""
+    def __init__(self, answer=True):
+        self.answer, self.calls = answer, []
+
+    def __call__(self, body, words, note):
+        self.calls.append((list(body), None if words is None else list(words), note))
+        return self.answer
+
+
+def _run_allow(self, display, allow, clock, team=None):
+    """add_computer with allow= and ask= (card CARD-20261212-090217 C6): no confirm, no input."""
+    def no_ask(prompt):
+        raise AssertionError(f"asked: {prompt}")
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(self.own_windows(True))
+        stack.enter_context(mock.patch("secret_window.show_words",
+                                       side_effect=AssertionError("a real window would open")))
+        stack.enter_context(mock.patch("secret_window.show_allow", create=True,
+                                       side_effect=AssertionError("a real Allow window would open")))
+        self.by_key = stack.enter_context(mock.patch.object(invite, "enrol_expected", wraps=invite.enrol_expected))
+        return own_computer.add_computer(self.personal, display, wait=invite.POLL * 20, ask=no_ask, allow=allow,
+                                         say=self.say, team=self.team if team is None else team,
+                                         relay_clone=self.root / "no-relay", clock=clock, sleep=clock.sleep)
+
+
+OwnLoginCase.run_allow = _run_allow
+PERSONAL_SENTENCE = "Your computers all read the same entries; nothing more to do here."
+
+
+class AllowPathsTest(OwnLoginCase):
+    """Card CARD-20261212-090217 T12: E12 (the silent cell unchanged), E13 and E14 (a resume: one Allow window, no
+    words), E15 (the ordinary rerun: one Allow window with the words)."""
+    def test_terminal_resume_and_ordinary_rerun_show_the_allow_window(self):  # T12, E12-E15
+        import secret_window
+        allow = AllowSpy()
+        self.assertEqual(self.run_allow(None, allow, Clock(self.play())), 1)  # E12: the silent cell
+        self.assertEqual(allow.calls, [])
+        self.assertIn(PERSONAL_SENTENCE, self.said)
+        self.assertNotIn(invite.KEEPS.format(login=PERSON), self.said)
+        self.assertTrue(self.team_has_new())
+
+    def test_a_resume_shows_one_allow_window_without_words_and_a_refusal_keeps_the_record(self):  # T12, E13, E14
+        import secret_window
+        self.enrol(self.personal, self.new_personal, self.pinned)
+        self.save_five()
+        refused = AllowSpy(answer=False)
+        with self.assertRaisesRegex(SecretStoreError, "refused in the Allow window; nothing was enrolled"):
+            self.run_allow(None, refused, Clock(self.team_only()))  # E14
+        self.assertEqual(len(refused.calls), 1)
+        self.assertEqual(self.record()["steps"], ["personal"])
+        self.assertFalse(self.team_has_new())
+        self.rids.clear()
+        allow = AllowSpy()
+        self.run_allow(None, allow, Clock(self.team_only()))  # E13: the rerun shows the window again
+        self.assertEqual(len(allow.calls), 1)
+        body, words, note = allow.calls[0]
+        self.assertIsNone(words)
+        self.assertEqual(note, secret_window.ALLOW_OWN)
+        self.assertEqual(body[0], f"Person: {PERSON} (an administrator of the team store)")
+        kwargs = self.by_key.call_args.kwargs
+        self.assertIsNone(kwargs.get("display"))
+        self.assertIsNot(kwargs.get("informed", False), True)
+        self.assertEqual(self.windows, [])  # no words window
+        self.assertTrue(self.team_has_new())
+        self.no_new_line()  # OWN_REACH and NO_QUESTION are not said
+
+    def test_an_ordinary_rerun_shows_one_allow_window_with_the_words(self):  # T12, E15
+        self.enrol(self.personal, self.new_personal, self.pinned)
+        allow = AllowSpy()
+        self.run_allow(None, allow, Clock(self.team_only()))
+        self.assertIn(invite.OWN_TEAM_CHECK, self.said)
+        self.assertEqual(len(allow.calls), 1)
+        body, words, note = allow.calls[0]
+        self.assertEqual(len(words), enrol.WORD_COUNT)
+        self.assertIsNone(note)
+        self.assertEqual(self.windows, [])  # the words are in the Allow window: _show's window is never called
+        self.assertTrue(self.team_has_new())
+        self.no_new_line()
 
 
 if __name__ == "__main__":

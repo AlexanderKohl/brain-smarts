@@ -269,5 +269,397 @@ class ShowWordsTimerTest(unittest.TestCase):
         self.assertIn(("destroy",), root.events)
 
 
+class FakeClock:
+    """A monotonic clock the test moves by hand."""
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class AllowGateTest(unittest.TestCase):
+    """Card CARD-20261212-090217 C2 (T1, E1): AllowGate arms only with focus, a pointer movement since focus came,
+    and ALLOW_ARM_S since focus came; focus lost or reset disarms. Plain state, no Tk."""
+    def gate(self):
+        clock = FakeClock()
+        return secret_window.AllowGate(clock=clock), clock
+
+    def test_allow_gate_arms_only_with_focus_motion_and_pause_and_disarms_when_focus_goes(self):  # T1, E1
+        self.assertEqual(secret_window.ALLOW_ARM_S, 1.5)
+        self.assertEqual(secret_window.ALLOW_POLL_MS, 200)
+        gate, clock = self.gate()
+        gate.focus(True)
+        clock.now = 0.5
+        gate.moved()
+        clock.now = 1.4
+        self.assertFalse(gate.armed)
+        clock.now = 1.5
+        self.assertTrue(gate.armed)
+        clock.now = 2.0
+        gate.focus(False)
+        self.assertFalse(gate.armed)
+        gate.focus(True)
+        clock.now = 2.1
+        gate.moved()
+        clock.now = 3.4
+        self.assertFalse(gate.armed)
+        clock.now = 3.5
+        self.assertTrue(gate.armed)
+        gate.reset()
+        self.assertFalse(gate.armed)
+
+        unmoved, clock = self.gate()  # focus but no movement
+        unmoved.focus(True)
+        clock.now = 10
+        self.assertFalse(unmoved.armed)
+
+        early, clock = self.gate()  # a movement before focus does not count
+        early.moved()
+        early.focus(True)
+        clock.now = 10
+        self.assertFalse(early.armed)
+
+        again, clock = self.gate()  # focus(True) while focused changes nothing
+        again.focus(True)
+        clock.now = 0.5
+        again.moved()
+        clock.now = 1.0
+        again.focus(True)
+        clock.now = 1.5
+        self.assertTrue(again.armed)
+
+        never, clock = self.gate()  # mapped, never focused: never armed
+        never.moved()
+        clock.now = 100
+        never.moved()
+        self.assertFalse(never.armed)
+
+
+class AllowWidget:
+    """A fake tkinter widget: keeps its options, bindings and focus; a path under its parent's."""
+    made = []
+
+    def __init__(self, parent=None, **kwargs):
+        self.kwargs, self.binds, self.focused, self.clicks = dict(kwargs), {}, False, []
+        AllowWidget.made.append(self)
+        base = getattr(parent, "_w", AllowRoot.path)
+        self._w = f"{'' if base == '.' else base}.!w{len(AllowWidget.made)}"  # a child of "." is ".!w1"
+
+    def pack(self, *args, **kwargs):
+        return None
+
+    grid = place = pack
+
+    def config(self, **kwargs):
+        self.kwargs.update(kwargs)
+
+    configure = config
+
+    def __setitem__(self, key, value):
+        self.kwargs[key] = value
+
+    def __getitem__(self, key):
+        return self.kwargs.get(key)
+
+    def cget(self, key):
+        return self.kwargs.get(key)
+
+    def bind(self, sequence, callback=None, add=None):
+        self.binds[sequence] = callback
+
+    def focus_set(self):
+        self.focused = True
+
+    focus = focus_set
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class AllowTk:
+    """The root's tk: the focus query answers the scripted path, or raises the scripted error."""
+    def __init__(self, root):
+        self.root, self.focus_calls = root, 0
+
+    def call(self, *args):
+        if args[:2] == ("focus", "-displayof"):
+            self.focus_calls += 1
+            if self.root.focus_error is not None:
+                raise self.root.focus_error
+            return self.root.focus_path
+        if args[:2] == ("winfo", "toplevel"):  # the root's own children answer the root; anything else, another one
+            path = str(args[2])
+            mine = path == self.root._w or any(w._w == path for w in AllowWidget.made)
+            return self.root._w if mine else ".!toplevel2"
+        return ""
+
+
+class AllowRoot:
+    """A fake Tk root whose path is AllowRoot.path: ".allow" (as a Toplevel's) or "." (a real Tk root's, card
+    7242de675ce6066d); records timers, bindings and forbidden calls."""
+    script = None
+    path = ".allow"
+
+    def __init__(self):
+        self._w = AllowRoot.path
+        self.events, self.pending, self.count, self.binds, self.protocols, self.forbidden = [], {}, 0, {}, {}, []
+        self.focus_path, self.focus_error, self.tk = "", None, AllowTk(self)
+
+    def after(self, ms, callback, *args):
+        self.count += 1
+        timer = f"after#{self.count}"
+        self.pending[timer] = (ms, callback)
+        self.events.append(("after", timer))
+        return timer
+
+    def after_idle(self, callback, *args):
+        return self.after(0, callback)
+
+    def after_cancel(self, timer):
+        self.events.append(("after_cancel", timer))
+        self.pending.pop(timer, None)
+
+    def bind(self, sequence, callback=None, add=None):
+        self.binds[sequence] = callback
+
+    bind_all = bind
+
+    def protocol(self, name, callback=None):
+        self.protocols[name] = callback
+
+    def destroy(self):
+        self.events.append(("destroy", dict(self.pending)))
+
+    def attributes(self, *args):
+        if args and args[0] == "-topmost":
+            self.forbidden.append("topmost")
+
+    def lift(self, *args):
+        self.forbidden.append("lift")
+
+    def focus_force(self):
+        self.forbidden.append("focus_force")
+
+    def focus_displayof(self):
+        self.forbidden.append("focus_displayof")
+
+    def mainloop(self):
+        AllowRoot.script(self)
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+class ShowAllowTest(unittest.TestCase):
+    """Card CARD-20261212-090217 C2 (T2-T4, E2-E4): show_allow with a fake tkinter whose focus query is scripted.
+    No window is shown; every name and word is fictional."""
+    BODY = ["Person: fictional-bob (not an administrator)", "Their computers in the team store now: desk",
+            "New computer: lap", "Team store: example-org/brain-team-secrets",
+            "It will read everything fictional-bob can read: ops; 1 credential(s) shared with them directly",
+            "Request 0123456789abcdef, valid for 9 more minute(s)"]
+    WORDS = ["alpha", "bravo", "cedar", "delta"]
+
+    def setUp(self):
+        AllowWidget.made = []
+        self.roots, self.clock = [], FakeClock()
+        module = types.ModuleType("tkinter")
+        module.TclError = type("TclError", (Exception,), {})
+        module.Frame = module.Label = module.Button = module.Toplevel = AllowWidget
+        self.tkinter = module
+
+        def tk():
+            root = AllowRoot()
+            self.roots.append(root)
+            return root
+        module.Tk = tk
+        real_gate = secret_window.AllowGate  # absent before the build: the test fails here
+        gate = mock.patch.object(secret_window, "AllowGate", lambda clock=None: real_gate(clock=self.clock))
+        tkinter = mock.patch.dict(sys.modules, {"tkinter": module})
+        for patcher in (gate, tkinter):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def root_path(path):
+        old, AllowRoot.path = AllowRoot.path, path
+        try:
+            yield
+        finally:
+            AllowRoot.path = old
+
+    # the script's verbs
+    def button(self, text):
+        return next(w for w in AllowWidget.made if w.kwargs.get("text") == text and "command" in w.kwargs)
+
+    def click(self, text):
+        """A pointer click: Tk runs the command only on a button that is not disabled."""
+        widget = self.button(text)
+        widget.clicks.append(widget.kwargs.get("state", "normal"))
+        if widget.kwargs.get("state", "normal") != "disabled":
+            widget.kwargs["command"]()
+
+    def poll(self, root):
+        """Runs the pending focus polls (every timer that is not the still_open check)."""
+        for timer, (ms, callback) in list(root.pending.items()):
+            if ms != secret_window.STILL_OPEN_POLL_MS and timer in root.pending:
+                del root.pending[timer]
+                callback()
+
+    def fire(self, root, sequence, **event):
+        callback = root.binds.get(sequence)
+        self.assertIsNotNone(callback, sequence)
+        callback(types.SimpleNamespace(widget=root, **event))
+
+    def refuse_path(self):
+        return self.button(secret_window.REFUSE)._w
+
+    def arm(self, root):
+        root.focus_path = self.refuse_path()  # Tk gives the focus to the default button: a child of the window
+        self.poll(root)
+        self.fire(root, "<Motion>")
+        self.clock.now += secret_window.ALLOW_ARM_S + 0.1
+        self.poll(root)
+
+    def show(self, script, words=WORDS, note=None, still_open=None):
+        AllowRoot.script = staticmethod(script)
+        result = secret_window.show_allow(list(self.BODY), words, note, still_open)
+        return result, self.roots[-1]
+
+    def texts(self):
+        return [w.kwargs["text"] for w in AllowWidget.made if "text" in w.kwargs and "command" not in w.kwargs]
+
+    def common(self, root):
+        refuse, allow = self.button(secret_window.REFUSE), self.button(secret_window.ALLOW)
+        self.assertEqual(refuse.kwargs.get("default"), "active")
+        self.assertTrue(refuse.focused)
+        self.assertEqual(allow.kwargs.get("takefocus"), 0)
+        self.assertTrue(all(state == "disabled" for state in allow.clicks), allow.clicks)
+        self.assertEqual(root.forbidden, [])  # no -topmost, lift, focus_force or focus_displayof
+        bound = set(root.binds) | {s for w in AllowWidget.made for s in w.binds}
+        self.assertFalse(bound & {"<FocusIn>", "<FocusOut>"})
+        for key in ("<Return>", "<KP_Enter>", "<Escape>"):
+            self.assertIn(key, root.binds)
+        self.assertIn("WM_DELETE_WINDOW", root.protocols)
+
+    def test_show_allow_refuses_on_keys_without_focus_after_focus_loss_after_unmap_and_after_a_focus_error_and_binds_no_focus_events(self):  # T2, E2
+        for action in ("<Return>", "<Escape>", "close"):  # (a)
+            with self.subTest(action=action):
+                AllowWidget.made = []
+
+                def keys(root, action=action):
+                    self.click(secret_window.ALLOW)
+                    if action == "close":
+                        root.protocols["WM_DELETE_WINDOW"]()
+                    else:
+                        self.fire(root, action)
+                result, root = self.show(keys)
+                self.assertIs(result, False)
+                self.common(root)
+
+        def no_focus(root):  # (b)
+            root.focus_path = ""
+            self.poll(root)
+            self.fire(root, "<Motion>")
+            self.clock.now += secret_window.ALLOW_ARM_S + 1
+            self.poll(root)
+            self.click(secret_window.ALLOW)
+            root.protocols["WM_DELETE_WINDOW"]()
+
+        def focus_elsewhere(root):  # (c)
+            self.arm(root)
+            self.assertEqual(self.button(secret_window.ALLOW).kwargs.get("state"), "normal")  # the child counts
+            root.focus_path = ".!toplevel2"
+            self.poll(root)
+            root.focus_path = self.refuse_path()
+            self.clock.now += 0.1
+            self.poll(root)
+            self.fire(root, "<Motion>")
+            self.clock.now += 0.5
+            self.poll(root)
+            self.click(secret_window.ALLOW)
+            root.protocols["WM_DELETE_WINDOW"]()
+
+        def unmapped(root):  # (d)
+            self.arm(root)
+            self.fire(root, "<Unmap>")
+            self.poll(root)
+            self.click(secret_window.ALLOW)
+            root.protocols["WM_DELETE_WINDOW"]()
+
+        def focus_error(root):  # (e)
+            self.arm(root)
+            root.focus_error = self.tkinter.TclError("bad window path name")
+            self.poll(root)
+            self.assertEqual(self.button(secret_window.ALLOW).kwargs.get("state"), "disabled")
+            self.click(secret_window.ALLOW)
+            root.focus_error = None
+            root.focus_path = self.refuse_path()
+            before = root.tk.focus_calls
+            self.poll(root)
+            self.clock.now += secret_window.ALLOW_ARM_S + 1
+            self.poll(root)
+            self.assertEqual(root.tk.focus_calls, before + 2)  # the loop went on after the raise
+            self.click(secret_window.ALLOW)  # no fresh movement: the gate has to arm afresh
+            root.protocols["WM_DELETE_WINDOW"]()
+
+        for name, script in (("b", no_focus), ("c", focus_elsewhere), ("d", unmapped), ("e", focus_error)):
+            with self.subTest(case=name):
+                AllowWidget.made = []
+                result, root = self.show(script)
+                self.assertIs(result, False)
+                self.common(root)
+        with self.root_path("."):  # (c) again on a real Tk root: the Refuse button is ".!w<n>", another toplevel not
+            AllowWidget.made = []
+            result, root = self.show(focus_elsewhere)
+            self.assertEqual(root._w, ".")
+            self.assertTrue(self.refuse_path().startswith(".!"))
+            self.assertIs(result, False)
+            self.common(root)
+
+    def test_show_allow_allows_with_focus_on_a_child_after_motion_and_pause_and_cancels_timers(self):  # T3, E3
+        def allow(root):
+            self.arm(root)
+            self.click(secret_window.ALLOW)
+        with self.root_path("."):  # a real Tk root: focus on ".!w<n>" (the Refuse button) is the window's focus
+            result, root = self.show(allow, still_open=lambda: True)
+            self.assertEqual(root._w, ".")
+            self.assertIs(result, True)
+        AllowWidget.made = []
+        result, root = self.show(allow, still_open=lambda: True)  # a Toplevel-like path, ".allow"
+        self.assertIs(result, True)
+        self.assertEqual(secret_window.ALLOW_TITLE, "Allow a computer into the team store?")
+        shown = "\n".join(self.texts())
+        order = [secret_window.ALLOW_TITLE, *self.BODY, secret_window.ALLOW_WORDS, "  ".join(self.WORDS),
+                 secret_window.ALLOW_HINT]
+        places = [shown.find(text) for text in order]
+        self.assertNotIn(-1, places, order)
+        self.assertEqual(places, sorted(places))
+        self.assertTrue(any(w.kwargs.get("text") == "  ".join(self.WORDS) and "Courier" in str(w.kwargs.get("font"))
+                            for w in AllowWidget.made))
+        destroyed = [event for event in root.events if event[0] == "destroy"]
+        self.assertEqual(destroyed[0][1], {})  # every after id was cancelled before destroy
+        self.assertIn("after_cancel", [event[0] for event in root.events])
+
+    def test_show_allow_closes_when_still_open_says_no_and_places_the_note(self):  # T4, E4
+        def closed(root):
+            for timer, (ms, callback) in list(root.pending.items()):
+                if ms == secret_window.STILL_OPEN_POLL_MS:
+                    del root.pending[timer]
+                    callback()
+            self.button(secret_window.ALLOW).kwargs["command"]()  # whatever is pressed afterwards
+        result, root = self.show(closed, words=None, note=secret_window.ALLOW_OWN, still_open=lambda: False)
+        self.assertIs(result, False)
+        self.assertTrue(any(event[0] == "destroy" for event in root.events))
+        self.assertFalse(any("Courier" in str(w.kwargs.get("font")) for w in AllowWidget.made))  # no words widget
+        shown = "\n".join(self.texts())
+        self.assertNotIn(secret_window.ALLOW_WORDS, shown)
+        self.assertLess(shown.find(self.BODY[-1]), shown.find(secret_window.ALLOW_OWN))
+        self.assertLess(shown.find(secret_window.ALLOW_OWN), shown.find(secret_window.ALLOW_HINT))
+        self.assertEqual(secret_window.ALLOW_OWN,
+                         "No words this time: this request carries the keys your personal store just enrolled.")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -200,5 +200,43 @@ class MainTest(SetupCase):
             self.assertEqual(setup.method_calls, [])
 
 
+class StageTwoATest(SetupCase):
+    """Card CARD-20261212-090217 (stage 2a): the reworded OLDER_VERSION after a request carrying root or join (T25,
+    E22, X10, X12), and join_own's relay line naming the computer that approves (T27, E28)."""
+    OLDER = ("If the approving computer runs an older Vault version, update it there first (the tray offers the "
+             "update), then run this again.")
+
+    def test_older_version_after_a_root_or_join_request(self):  # T25, E22
+        self.assertEqual(brain_vault_join.OLDER_VERSION, self.OLDER)
+        setup = mock.MagicMock()
+        setup.tray = False
+        setup.person.return_value = "bob"
+        setup.own_store_ready.return_value = True
+        setup.checkpoint_dir = self.root / "state"
+        setup.config.return_value = {"checkpoint_dir": str(self.root / "state")}
+        lines = []
+        setup.say.side_effect = lines.append
+
+        def join(url, fingerprint, join_id=None, **_kw):
+            setup.say("    " + invite.ENDED_UNANSWERED)
+            raise brain_vault_join.setup_store.SetupError("no enrolment did not finish within 120 minutes")
+        setup.join.side_effect = join
+        words = ["--login", "bob", "--team", URL, "--team-fingerprint", TEAM, "--join", "0123456789abcdef"]
+        with mock.patch.object(console_check, "console_stdin", return_value=True), \
+                mock.patch.object(relay_join, "admitted", return_value=False):
+            self.assertEqual(brain_vault_join.main(words, setup=setup), 1)
+        said = "\n".join(lines) + "\n" + self.err.getvalue()
+        self.assertEqual(said.count(self.OLDER), 1)
+        self.assertLess(said.index(invite.ENDED_UNANSWERED), said.index(self.OLDER))
+
+    def test_join_own_tells_the_relay_line_the_computer_that_approves(self):  # T27, E28
+        setup = JoinSetup(self.root)
+        with mock.patch.object(relay_join, "leave_enrolment"), \
+                mock.patch.object(relay_join, "join_relay") as join_relay, \
+                mock.patch.object(invite, "join_team", return_value=["ops"]):
+            setup.join_own(URL, TEAM)
+        self.assertEqual(join_relay.call_args.kwargs.get("who"), "the computer that approves this join")
+
+
 if __name__ == "__main__":
     unittest.main()

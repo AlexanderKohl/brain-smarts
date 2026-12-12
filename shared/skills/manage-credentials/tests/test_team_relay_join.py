@@ -170,5 +170,15 @@ class InviteTests(unittest.TestCase):
         self.assertEqual(self._run(False), [("invite", "example-org/brain-team-secrets", None)])
 
 
+class RelayWaitLineTest(unittest.TestCase):
+    def test_the_relay_wait_line_names_who_adds_the_key(self):  # card CARD-20261212-090217 T27, E28, C11
+        import inspect
+        self.assertEqual(join.RELAY_WAIT, "This computer's relay key is made; waiting for {who} to add it.")
+        self.assertEqual(inspect.signature(join.join_relay).parameters["who"].default, "the administrator's computer")
+        source = inspect.getsource(join.join_relay)
+        self.assertIn("RELAY_WAIT.format(who=who)", source)
+        self.assertNotIn("waiting for the administrator's computer to add it", source)
+
+
 if __name__ == "__main__":
     unittest.main()

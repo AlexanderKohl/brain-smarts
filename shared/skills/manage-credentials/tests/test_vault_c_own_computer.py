@@ -9,6 +9,8 @@ aside; a computer that is not an administrator gets the ordinary words and says 
 review: only the request checked by key names the trust root (finding 3), and a record whose steps say done is not
 enough for the last sentence (finding 4). Every name and value is fictional, and no window is shown."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
+import contextlib
+import io
 import json
 import sys
 import unittest
@@ -282,6 +284,145 @@ class EnrolmentRuleTest(OwnComputerCase):
                                side_effect=SecretStoreError("only an administrator may change the policy")):
             with self.assertRaisesRegex(SecretStoreError, "only an administrator"):
                 invite.enrol_expected(self.team, PERSON, expected, say=self.said.append)
+
+
+class AllowSpy:
+    """The Allow window of card CARD-20261212-090217 C2: records body, words and note, answers as told."""
+    def __init__(self, answer=True):
+        self.answer, self.calls = answer, []
+
+    def __call__(self, body, words, note):
+        self.calls.append((list(body), words, note))
+        return self.answer
+
+
+def no_ask(prompt):
+    raise AssertionError(f"asked: {prompt}")
+
+
+class TeamByInviteCase(OwnComputerCase):
+    """Card CARD-20261212-090217 C6 and C6a on a computer that is not a team administrator."""
+    def add_allow(self, clock, allow=None, **kw):
+        kw.setdefault("relay_clone", self.root / "no-relay")
+        return own_computer.add_computer(self.personal, self.window, wait=invite.POLL * 20, ask=no_ask,
+                                         allow=allow or AllowSpy(), say=self.said.append, team=self.team,
+                                         clock=clock, sleep=clock.sleep, **kw)
+
+    def first_run(self):
+        with mock.patch.object(own_computer, "_is_admin", return_value=False):
+            self.assertEqual(self.add_allow(Clock(self.play(team_too=False))), 1)
+        self.assertEqual(self.record()["steps"], ["personal"])
+
+    def text(self, name, **values):
+        return getattr(own_computer, name).format(**{"login": PERSON, "computer": NEW, **values})
+
+
+class TeamByInviteTest(TeamByInviteCase):
+    def test_a_computer_outside_the_administrators_says_team_by_invite_and_keeps_todays_line(self):  # T10, E19
+        self.first_run()
+        command = next(line for line in self.said if "brain-vault join" in line)
+        self.assertNotIn("--team", command)  # today's line
+        self.assertIn(self.text("TEAM_BY_INVITE"), self.said)
+        self.assertFalse(hasattr(own_computer, "NOT_ADMIN"))
+        self.assertNotIn((PERSON, NEW), self.team.open().policy.computers)
+
+    def test_a_non_administrator_drops_the_record_only_when_the_team_holds_the_same_keys_and_says_so_first(self):  # T11, E19, E33
+        self.first_run()
+        other = self.member("c", PERSON, NEW)  # an earlier laptop of the same name: other keys
+        self.enrol(self.team, other, self.team_pin)
+        self.said.clear()
+        with mock.patch.object(own_computer, "_is_admin", return_value=False):
+            self.assertEqual(self.add_allow(Clock()), 1)
+        kept = self.text("OTHER_KEYS_IN_TEAM")
+        self.assertIn(kept, self.said)
+        self.assertIn("team-remove", kept)
+        join_line = next(i for i, line in enumerate(self.said) if "brain-vault join" in line)
+        self.assertLess(self.said.index(kept), join_line)
+        self.assertIn(self.text("TEAM_BY_INVITE"), self.said)
+        self.assertIn(self.text("TEAM_BY_INVITE_RESUME", remove_command=f"brain-vault add-computer --forget {NEW}"),
+                      self.said)
+        self.assertEqual(self.record()["steps"], ["personal"])
+
+    def test_the_same_keys_in_the_team_drop_the_record_and_say_done_first(self):  # T11, E19 (last run), E33
+        self.first_run()
+        self.enrol(self.team, self.new_team, self.team_pin)  # the administrator's invitation went through
+        self.assertEqual(self.keys_of(self.team), self.record()["keys"])
+        self.said.clear()
+        with mock.patch.object(own_computer, "_is_admin", return_value=False):
+            self.assertEqual(self.add_allow(Clock()), 0)
+        self.assertEqual(self.said, [self.text("DONE_BY_INVITE")])  # the first and only line
+        self.assertIsNone(self.record())
+
+
+class ForgetTest(TeamByInviteCase):
+    """C6a, E31: brain-vault add-computer --forget COMPUTER, through own_computer.main with the stores given."""
+    def forget(self, words, allow=None, team="team"):
+        allow = allow or AllowSpy()
+        out, err = io.StringIO(), io.StringIO()
+        import console_check
+        import portable_vault
+        with mock.patch.object(console_check, "console_stdin", return_value=True), \
+                mock.patch.object(portable_vault, "guard_checkout"), \
+                mock.patch("secret_store.store.SecretStore", return_value=self.personal), \
+                mock.patch.object(own_computer, "_team_of", return_value=self.team if team == "team" else None), \
+                mock.patch("secret_window.show_allow", allow, create=True), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = own_computer.main(words)
+        return code, out.getvalue() + err.getvalue(), allow
+
+    def personal_has(self, computer):
+        return (PERSON, computer) in self.personal.open().policy.computers
+
+    def test_forget_takes_only_a_waiting_computer_after_an_allow_window_and_lists_what_it_read(self):  # T30, E31
+        self.first_run()
+        for words in (["--forget"], ["--forget", NEW, "extra"]):
+            code, text, allow = self.forget(words)
+            self.assertEqual(code, 2, words)
+            self.assertEqual(allow.calls, [])
+
+        code, text, allow = self.forget(["--forget", NEW], AllowSpy(answer=False))  # X32
+        self.assertEqual(code, 1)
+        self.assertIn(own_computer.FORGET_REFUSED, text)
+        self.assertTrue(self.personal_has(NEW))
+        self.assertEqual(self.record()["steps"], ["personal"])
+
+        this = self.personal.open().config["computer"]
+        for name in (this, "pad"):  # this computer; a name not in the store
+            code, text, allow = self.forget(["--forget", name])
+            self.assertEqual(code, 1, name)
+            self.assertIn(own_computer.FORGET_ONLY_WAITING.format(waiting=NEW), text)
+            self.assertEqual(allow.calls, [])
+
+        code, text, allow = self.forget(["--forget", NEW])  # the happy case, with a record
+        self.assertEqual(code, 0, text)
+        body, words, note = allow.calls[0]
+        self.assertIn(f"Person: {PERSON}", body)
+        self.assertIn(f"Computer to forget: {NEW}", body)
+        self.assertIn("Not in the team store.", body)
+        self.assertIsNone(words)
+        self.assertEqual(note, own_computer.FORGET_NOTE)
+        self.assertFalse(self.personal_has(NEW))
+        self.assertNotIn(NEW, self.personal.open().policy.doc["people"][PERSON].get("disabled_refresher", []))
+        self.assertIsNone(self.record())
+        self.assertIn(f"{PERSON}/{NEW} is no longer in your personal store", text)
+        self.assertIn("brain-vault add-computer now starts fresh.", text)
+
+    def test_forget_without_a_record_and_a_computer_the_team_holds(self):  # T30, E31
+        self.first_run()
+        own_computer._drop_record(self.personal.open())  # the state folder cleared after the first run
+        code, text, allow = self.forget(["--forget", NEW], team=None)  # no team store and no record: none
+        self.assertEqual(code, 1)
+        self.assertIn(own_computer.FORGET_ONLY_WAITING.format(waiting="none"), text)
+        self.assertNotIn("ask an administrator", own_computer.FORGET_ONLY_WAITING)  # paper-check-7: personal store
+        self.assertNotIn("admin page", own_computer.FORGET_ONLY_WAITING)
+
+        self.enrol(self.team, self.new_team, self.team_pin)  # now the team holds it: X30
+        code, text, allow = self.forget(["--forget", NEW])
+        self.assertEqual(code, 1)
+        self.assertIn(own_computer.FORGET_TEAM.format(login=PERSON, computer=NEW), text)
+        self.assertIn("team-remove", text)
+        self.assertEqual(allow.calls, [])
+        self.assertTrue(self.personal_has(NEW))
 
 
 if __name__ == "__main__":

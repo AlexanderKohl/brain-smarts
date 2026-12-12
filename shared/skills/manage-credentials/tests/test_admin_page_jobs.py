@@ -44,7 +44,7 @@ def quiet():
 
 
 class Hooks(unittest.TestCase):
-    def test_the_command_gets_exactly_the_four_hooks(self):
+    def test_the_command_gets_exactly_the_five_hooks(self):  # card CARD-20261212-090217 C9: allow added
         seen = {}
 
         def main(argv, **hooks):
@@ -52,7 +52,7 @@ class Hooks(unittest.TestCase):
             return 0
         runner = runner_for(main)
         job = runner.join(runner.start("list", ["list"], {})["id"], 10)
-        self.assertEqual(seen, {"argv": ["list"], "hooks": ["ask", "confirm", "display", "event"]})
+        self.assertEqual(seen, {"argv": ["list"], "hooks": ["allow", "ask", "confirm", "display", "event"]})
         self.assertEqual(job["state"], "done")
         self.assertEqual([c["code"] for c in job["codes"]], ["started", "finished"])
         self.assertEqual(job["exit_code"], 0)
@@ -403,8 +403,8 @@ class Cancel(unittest.TestCase):
             def exists(self):
                 return True
 
-        def main(argv, display, confirm, **h):
-            invite.invite_member(Store(), "bob", ["ops"], display, confirm=confirm, say=lambda line: None,
+        def main(argv, display, allow, **h):
+            invite.invite_member(Store(), "bob", ["ops"], display, allow=allow, say=lambda line: None,
                                  poll=0.01, wait=30)
             return 0
         patches = [mock.patch.object(invite, "check_can_invite", lambda *a: None),
@@ -430,7 +430,7 @@ class Cancel(unittest.TestCase):
             return runner.join(job["id"], 10)
 
     def test_cancel_at_the_invite_words_window_passes_invite_members_retry_handler(self):
-        def approve(store, rid, display, clock=None, confirm=None, say=None, **_):
+        def approve(store, rid, display, clock=None, say=None, allow=None, **_):
             if display("Enrolment words: bob/lap", ["xylophone", "yonder", "zealous", "quaver"]) is not True:
                 raise SecretStoreError("the words did not match (1 of 3)")  # what the retry handler catches
         done = self.run_invite_cancel(approve, "approve")
@@ -438,18 +438,19 @@ class Cancel(unittest.TestCase):
         self.assertEqual([c["code"] for c in done["codes"]][-2:], ["cancelled", "invitations-in-effect"])
         self.assertEqual(fx.validate(done, JOB), [])
 
-    def test_cancel_at_the_h2_prompt_passes_invite_members_retry_handler(self):
-        def approve(store, rid, display, clock=None, confirm=None, say=None, **_):
-            confirm("Enrolling the computer lap for bob: ... Type the login bob to approve: ")
-            raise SecretStoreError("the login typed was not bob")
-        done = self.run_invite_cancel(approve, "confirm")
+    def test_cancel_at_the_allow_window_passes_invite_members_retry_handler(self):  # card CARD-20261212-090217 T19
+        def approve(store, rid, display, clock=None, say=None, allow=None, **_):
+            allow(["Person: bob (not an administrator)", "New computer: lap"], ["xylophone", "yonder", "zealous",
+                                                                               "quaver"], None)
+            raise SecretStoreError("refused in the Allow window; nothing was enrolled")
+        done = self.run_invite_cancel(approve, "allow")
         self.assertEqual(done["state"], "cancelled")
         self.assertIn("invitations-in-effect", [c["code"] for c in done["codes"]])
 
     def test_reject_at_the_invite_words_window_keeps_todays_mismatch(self):
         calls = []
 
-        def approve(store, rid, display, clock=None, confirm=None, say=None, **_):
+        def approve(store, rid, display, clock=None, say=None, allow=None, **_):
             calls.append(display("Enrolment words: bob/lap", ["xylophone", "yonder", "zealous", "quaver"]))
             raise SecretStoreError("the words did not match")
         main, patches = self._invite_main(approve)

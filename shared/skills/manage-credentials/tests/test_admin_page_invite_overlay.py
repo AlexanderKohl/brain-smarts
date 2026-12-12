@@ -163,5 +163,30 @@ class Assets(unittest.TestCase):
             self.assertLessEqual(len((PAGE / "static" / name).read_text("utf-8").splitlines()), 800, name)
 
 
+class JoinCommandTest(unittest.TestCase):
+    """Card CARD-20261212-090217 C8, T19: the invitation event carries the join id and the colleague's one line,
+    and the overlay shows that line."""
+    JOIN = "0123456789abcdef"
+
+    def command(self):
+        return (f"brain-vault join --login {INVITATION['login']} --team {INVITATION['address']} --team-fingerprint "
+                f"{INVITATION['fingerprint'].replace(' ', '')} --join {self.JOIN}")
+
+    def test_the_event_accepts_join_and_command(self):
+        from admin_page import codes
+        params = {**INVITATION, "join": self.JOIN, "command": self.command()}
+        checked = codes.check_event("invitation", params)
+        self.assertEqual(checked["kind"], "invitation")
+        self.assertEqual((checked["params"]["join"], checked["params"]["command"]), (self.JOIN, self.command()))
+        self.assertEqual(codes.check_event("invitation", {**params, "join": "zz"})["kind"], codes.UNREGISTERED)
+
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_the_overlay_shows_the_command(self):
+        explain = json.loads((PAGE / "static" / "explain.json").read_text("utf-8"))
+        params = {**INVITATION, "join": self.JOIN, "command": self.command()}
+        message, = run_node([["message", params, explain["events"]["invitation"]]])
+        self.assertIn(self.command(), message)
+
+
 if __name__ == "__main__":
     unittest.main()
