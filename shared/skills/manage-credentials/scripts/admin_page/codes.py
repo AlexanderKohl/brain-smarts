@@ -42,6 +42,7 @@ LIFECYCLE = frozenset({
     "window-open",        # the masked window or the words window is open on this computer
     "prompt",             # the command's own confirm prompt waits for the page
     "approve",            # the words window is open; the page's Approve or Reject answers it
+    "allow",              # the Allow window is open on this computer; the page offers no button
     "finished",           # the command returned; the job carries its exit code
     "refused",            # the command raised; the job carries the reason code
     "cancelled",          # Cancel while the job waited for the page or a window
@@ -186,12 +187,21 @@ _FINGERPRINT = r"[0-9a-f]{4}( [0-9a-f]{4}){15}"
 # own limits on an owner and a repository name.
 _REPOSITORY = (r"(https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\.git)?/?"
                r"|git@github\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\.git)?)")
+_JOIN_ID = r"[0-9a-f]{16}"
+# The colleague's one line (brain_secrets._invite, card CARD-20261212-090217 C8): names, an address, the trust-root
+# fingerprint as one word and the join id; nothing in it is secret.
+_JOIN_COMMAND = (r"brain-vault join --login " + _NAME + r" --team " + _REPOSITORY + r" --team-fingerprint [0-9a-f]{64}"
+                 r" --join " + _JOIN_ID)
 
 
-def _param(pattern: str | None, many: bool = False, optional: bool = False) -> dict[str, Any]:
+def _param(pattern: str | None, many: bool = False, optional: bool = False, omit: bool = False) -> dict[str, Any]:
     """A parameter: a string matching pattern in full, a list of such strings, or (pattern None) a
-    true or false value."""
-    return {"pattern": pattern, "list": many, "optional": optional}
+    true or false value. omit (optional only): when absent it is left out of the checked event, so an
+    event from an older command reads exactly as before."""
+    spec = {"pattern": pattern, "list": many, "optional": optional}
+    if omit:
+        spec["omit"] = True
+    return spec
 
 
 # Every parameter of every event, each matched in full (re.fullmatch); a list parameter matches each
@@ -206,11 +216,14 @@ _INDEX_KEY = _INDEX_PART + r"(#" + _INDEX_PART + r"){0,2}"
 
 EVENTS: dict[str, dict[str, dict[str, Any]]] = {
     # What _invite prints for the member (brain_secrets.print_event): the login invited, the team
-    # trust root fingerprint and the team repository address setup_store.py --join takes.
+    # trust root fingerprint and the team repository address setup_store.py --join takes; since skill 2.3.0
+    # also the invitation's join id and the colleague's one line (optional: an older command sends neither).
     "invitation": {
         "login": _param(_NAME),
         "fingerprint": _param(_FINGERPRINT),
         "address": _param(_REPOSITORY),
+        "join": _param(_JOIN_ID, optional=True, omit=True),
+        "command": _param(_JOIN_COMMAND, optional=True, omit=True),
     },
     # What relay_signin prints before its "Type yes" prompt: the fixed DISCLOSURE text of
     # team_relay/commands.py, for this credential. The page holds the text; only the name travels.
@@ -284,7 +297,8 @@ def check_event(kind: Any, params: Any) -> dict[str, Any]:
         if value is None:
             if not spec["optional"]:
                 return {"kind": UNREGISTERED}
-            checked[name] = None
+            if not spec.get("omit"):
+                checked[name] = None
             continue
         if not _matches(spec, value):
             return {"kind": UNREGISTERED}

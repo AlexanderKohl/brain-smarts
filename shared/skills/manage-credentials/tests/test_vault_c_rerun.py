@@ -16,7 +16,7 @@ from unittest import mock
 from test_secret_store_store import setUpModule, tearDownModule  # noqa: F401
 from test_secret_store_team import match
 from test_secret_store_invite import Clock
-from test_vault_c_own_computer import NEW, PERSON, OwnComputerCase
+from test_vault_c_own_computer import ALLOWED, NEW, PERSON, OwnComputerCase
 
 import brain_vault_join  # noqa: E402 (scripts on the path through test_vault_c_own_computer)
 import console_check  # noqa: E402
@@ -59,7 +59,9 @@ class RerunWithoutRecordTest(OwnComputerCase):
         self.assertEqual((expected.computer, expected.keys, expected.root),
                          (NEW, self.keys_of(self.personal), self.team_pin))
         self.assertIsNotNone(by_key.call_args.kwargs["display"])  # the words window, in addition to the filter
-        self.assertEqual(len(self.windows), 1)  # the team step's words window, and no personal one
+        self.assertEqual(len(self.windows), 0)  # the words are in the Allow window (card CARD-20261212-090217 E15)
+        self.assertEqual(len(ALLOWED), 1)  # one Allow window, for the team step only
+        self.assertEqual(len(ALLOWED[0][1]), enrol.WORD_COUNT)  # it carries the four words
         self.assertIn((PERSON, NEW), self.team.open().policy.computers)
         self.assertNotIn((PERSON, "lap"), self.team.open().policy.computers)  # same login, other computer and keys
         self.assertFalse((self.team.clone / "requests" / f"{self.rids['lap']}.answer.json").exists())

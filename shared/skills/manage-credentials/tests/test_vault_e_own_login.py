@@ -2,7 +2,7 @@
 T13-T23 (T9 is in test_secret_window.py, T7 in test_vault_c_rerun.py; T10-T12 are existing files). The rule (C8):
 the team step is silent only inside the same add_computer call in which this skill's own words window, with the
 team reach in its body, returned True for these keys; every resume, rerun, supplied display and reach-None path is
-today's, typed login included. Real throwaway stores (test_vault_c_own_computer.py's case), the other computer's
+today's, with the Allow window where the login was typed (card CARD-20261212-090217, C3, C6). Real throwaway stores (test_vault_c_own_computer.py's case), the other computer's
 steps played in the approver's sleep; invite._show is replaced by a recorder, so no window is ever shown. Every
 name and value is fictional."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
@@ -60,14 +60,18 @@ class OwnLoginCase(OwnComputerCase):
         self.said.append(line)
         self.events.append(("say", line))
 
-    def no_login(self, prompt):
-        raise AssertionError(f"the silent cell asked for the login: {prompt}")
+    def no_login(self, body, words, note):
+        raise AssertionError(f"the silent cell opened the Allow window: {body}")
 
-    def typed(self, answer):
-        def confirm(prompt):
-            self.prompts.append(prompt)
+    def no_ask(self, prompt):
+        raise AssertionError(f"asked: {prompt}")
+
+    def allowing(self, answer):
+        """The Allow window where the login was typed (card CARD-20261212-090217): records and answers."""
+        def allow(body, words, note):
+            self.prompts.append((list(body), words, note))
             return answer
-        return confirm
+        return allow
 
     def own_windows(self, answer=True):
         """invite._show replaced: records the intro of our own words window and answers for it."""
@@ -94,15 +98,18 @@ class OwnLoginCase(OwnComputerCase):
                 self.rids["team-proved"] = True
         return step
 
-    def run_add(self, display, confirm, clock, answer=True, team=None):
+    def run_add(self, display, allow, clock, answer=True, team=None):
         """add_computer with our own window recorded (display None) or the given display; enrol_expected wrapped."""
         with contextlib.ExitStack() as stack:
             stack.enter_context(self.own_windows(answer))
             stack.enter_context(mock.patch("secret_window.show_words",
                                            side_effect=AssertionError("a real window would open")))
+            stack.enter_context(mock.patch("secret_window.show_allow",
+                                           side_effect=AssertionError("a real Allow window would open")))
             self.by_key = stack.enter_context(mock.patch.object(invite, "enrol_expected",
                                                                 wraps=invite.enrol_expected))
-            return own_computer.add_computer(self.personal, display, wait=invite.POLL * 20, confirm=confirm,
+            return own_computer.add_computer(self.personal, display, wait=invite.POLL * 20, ask=self.no_ask,
+                                             allow=allow,
                                              say=self.say, team=self.team if team is None else team,
                                              relay_clone=self.root / "no-relay", clock=clock, sleep=clock.sleep)
 
@@ -138,7 +145,7 @@ class SilentCellTest(OwnLoginCase):
         kwargs = self.by_key.call_args.kwargs
         self.assertIs(kwargs.get("informed"), True)
         self.assertIsNone(kwargs.get("display"))
-        self.assertEqual(kwargs.get("confirm"), self.no_login)  # a bound method: equal, never the same object
+        self.assertEqual(kwargs.get("allow"), self.no_login)  # a bound method: equal, never the same object
         line = own_reach.format(computer=NEW, login=PERSON, mark="an administrator")
         self.assertLess(self.said.index(no_question), self.said.index(line))
         self.assertTrue(self.team_has_new())
@@ -194,7 +201,7 @@ class SilentCellTest(OwnLoginCase):
                 mock.patch.object(invite, "invite_member", side_effect=early_return), \
                 mock.patch.object(invite, "enrol_expected", side_effect=team_step):
             with self.assertRaises(Stop):
-                own_computer.add_computer(self.personal, None, wait=invite.POLL * 20, confirm=self.no_login,
+                own_computer.add_computer(self.personal, None, wait=invite.POLL * 20, allow=self.no_login,
                                           say=self.say, team=self.team, relay_clone=self.root / "no-relay",
                                           clock=Clock(self.team_only()), sleep=lambda s: None)
         self.assertIn("informed", seen)
@@ -206,7 +213,7 @@ class SignatureTest(OwnLoginCase):
     def test_informed_needs_expected_and_signatures(self):  # T4, E1, X15
         needs_keyword(self, enrol.approve, "informed")
         needs_keyword(self, invite.enrol_expected, "informed")
-        needs_keyword(self, invite.enrol_expected, "confirm")
+        needs_keyword(self, invite.enrol_expected, "allow")
         needs_keyword(self, invite.invite_member, "intro")
         self.assertIs(inspect.signature(enrol.approve).parameters["informed"].default, False)
         self.assertIs(inspect.signature(invite.enrol_expected).parameters["informed"].default, False)
@@ -266,7 +273,7 @@ class KeyChecksTest(OwnLoginCase):
             rids.append(enrol.request(self.new_team, self.team_pin, root=True))
         clock = Clock()
         with self.assertRaisesRegex(SecretStoreError, "finished within"):
-            invite.enrol_expected(self.team, PERSON, expected, confirm=self.no_login, say=self.say, informed=True,
+            invite.enrol_expected(self.team, PERSON, expected, allow=self.no_login, say=self.say, informed=True,
                                   wait=invite.POLL * 5, clock=clock, sleep=clock.sleep)
         for rid in rids:
             self.assertFalse((self.team.clone / "requests" / f"{rid}.answer.json").exists())
@@ -274,7 +281,7 @@ class KeyChecksTest(OwnLoginCase):
         enrol.answer(self.team, rid)
         enrol.prove(lap, rid, display=match)
         with self.assertRaisesRegex(SecretStoreError, "1 of 3"):
-            enrol.approve(self.team, rid, confirm=self.no_login, say=self.say, expected=expected, informed=True)
+            enrol.approve(self.team, rid, allow=self.no_login, say=self.say, expected=expected, informed=True)
         self.assertNotIn((PERSON, "lap"), self.team.open().policy.computers)
         self.assertFalse(self.team_has_new())
         with signed_with("0" * 64):
@@ -287,9 +294,9 @@ class KeyChecksTest(OwnLoginCase):
         needs_keyword(self, enrol.approve, "informed")
         self.assertEqual(words, "the enrolment request expired while the words were compared; start a new one")
         expected = self.enrolled_personally()
-        cases = ((dict(informed=True, confirm=self.no_login), silent),  # the silent cell
-                 (dict(confirm=self.typed(PERSON)), silent),  # a resume: no window, the login asked
-                 (dict(display=match, confirm=self.typed(PERSON)), words))  # a window was shown
+        cases = ((dict(informed=True, allow=self.no_login), silent),  # the silent cell
+                 (dict(allow=self.allowing(True)), silent),  # a resume: the Allow window, no words in it
+                 (dict(display=match, allow=self.allowing(True)), words))  # the words were in the window
         for kwargs, sentence in cases:
             rid = enrol.request(self.new_team, self.team_pin, root=True)
             enrol.answer(self.team, rid)
@@ -356,7 +363,7 @@ class ReachLineTest(OwnLoginCase):
         with mock.patch.object(own_computer, "_is_admin", return_value=False):
             self.assertEqual(self.run_add(None, self.no_login, Clock(self.play(team_too=False))), 1)
         self.assertEqual(self.intros, [invite.CHECK_WORDS])
-        self.assertIn(own_computer.NOT_ADMIN.format(login=PERSON), self.said)
+        self.assertIn(own_computer.TEAM_BY_INVITE.format(login=PERSON, computer=NEW), self.said)
         self.assertFalse(any("also enrols this computer in the team store" in line for line in self.said))
         self.assertEqual(set(self.record()), FIVE)
         self.no_new_line()
@@ -367,7 +374,7 @@ class NoTeamStoreTest(OwnLoginCase):
         clock = Clock(self.play(team_too=False))
         with self.own_windows(True), mock.patch.object(own_computer, "_team_of", return_value=None):
             self.assertEqual(own_computer.add_computer(self.personal, None, wait=invite.POLL * 20,
-                                                       confirm=self.no_login, say=self.say,
+                                                       allow=self.no_login, say=self.say,
                                                        relay_clone=self.root / "no-relay", clock=clock,
                                                        sleep=clock.sleep), 0)
         self.assertEqual(self.intros, [invite.CHECK_WORDS])
@@ -376,10 +383,10 @@ class NoTeamStoreTest(OwnLoginCase):
 
 
 class TodaysPathsTest(OwnLoginCase):
-    def test_terminal_no_record_rerun_is_todays_window_and_login(self):  # T3, E3, X16
+    def test_terminal_no_record_rerun_is_todays_window_and_the_allow(self):  # T3, E3; card CARD-20261212-090217 X16
         self.enrol(self.personal, self.new_personal, self.pinned)
-        with self.assertRaises(SecretStoreError):
-            self.run_add(None, self.typed(""), Clock(self.team_only()))
+        with self.assertRaisesRegex(SecretStoreError, enrol.REFUSED):
+            self.run_add(None, self.allowing(False), Clock(self.team_only()))
         self.assertIn(invite.OWN_TEAM_CHECK, self.said)
         self.assertTrue(self.intros)
         self.assertEqual(set(self.intros), {invite.OWN_TEAM_CHECK})
@@ -387,22 +394,22 @@ class TodaysPathsTest(OwnLoginCase):
         self.assertIsNot(self.by_key.call_args.kwargs.get("informed", False), True)
         self.assertFalse(self.team_has_new())
         self.rids.clear()
-        self.run_add(None, self.typed(PERSON), Clock(self.team_only()))
+        self.run_add(None, self.allowing(True), Clock(self.team_only()))
         self.assertTrue(self.team_has_new())
         self.no_new_line()
 
-    def test_terminal_resume_asks_the_login_as_today(self):  # T18, E16, E23, E25
+    def test_terminal_resume_shows_the_allow_window(self):  # T18, E16, E23, E25; card CARD-20261212-090217 E13
         self.enrol(self.personal, self.new_personal, self.pinned)
         self.save_five()  # E1's run died after the press: the record says ["personal"]
-        with self.assertRaises(SecretStoreError):
-            self.run_add(None, self.typed(""), Clock(self.team_only()))
+        with self.assertRaisesRegex(SecretStoreError, enrol.REFUSED):
+            self.run_add(None, self.allowing(False), Clock(self.team_only()))
         self.assertTrue(any(line.startswith(f"Resuming the enrolment of {PERSON}/{NEW}") for line in self.said))
-        self.assertEqual(self.intros, [])  # no window
-        self.assertTrue(self.prompts)
+        self.assertEqual(self.intros, [])  # no words window
+        self.assertTrue(self.prompts)  # the Allow window
         self.assertFalse(self.team_has_new())
         self.no_new_line()
         self.rids.clear()
-        self.run_add(None, self.typed(PERSON), Clock(self.team_only()))
+        self.run_add(None, self.allowing(True), Clock(self.team_only()))
         self.assertTrue(self.team_has_new())
         self.no_new_line()
 
@@ -421,7 +428,7 @@ class TodaysPathsTest(OwnLoginCase):
                 self.no_new_line()
 
     def test_page_style_first_run_is_todays_run(self):  # T21, E21, E25
-        self.assertEqual(self.run_add(self.window, self.typed(PERSON), Clock(self.play())), 1)
+        self.assertEqual(self.run_add(self.window, self.allowing(True), Clock(self.play())), 1)
         self.assertEqual(len(self.windows), 1)
         self.assertTrue(self.windows[0].endswith("another computer of yours"))
         self.assertEqual(self.intros, [])
@@ -430,11 +437,10 @@ class TodaysPathsTest(OwnLoginCase):
         self.no_new_line()
         self.assertFalse(any("also enrols this computer" in line for line in self.said))
 
-    def test_page_style_first_run_with_an_empty_login_enrols_nothing(self):  # T21, E22, X16
-        with self.assertRaises(SecretStoreError):
-            self.run_add(self.window, self.typed(""), Clock(self.play()))
-        self.assertTrue(any(f"the login typed was not {PERSON}; nothing was enrolled (1 of 3)" in line
-                            for line in self.said), self.said)
+    def test_page_style_first_run_with_a_refusal_enrols_nothing(self):  # T21, E22; card CARD-20261212-090217 X16
+        with self.assertRaisesRegex(SecretStoreError, enrol.REFUSED):
+            self.run_add(self.window, self.allowing(False), Clock(self.play()))
+        self.assertFalse(any("(1 of 3)" in line for line in self.said), self.said)  # no mismatch counted
         self.assertFalse(self.team_has_new())
         self.no_new_line()
 

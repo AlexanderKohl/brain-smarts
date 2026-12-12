@@ -139,10 +139,10 @@ class AdministratorTest(InviteCase):
                 enrol.prove(laptop, rid["id"], display=match, now=clock.now)
 
         clock = Clock(play)
-        invite.invite_member(self.admin, "bob", ["ops"], match, confirm=lambda _prompt: "bob",  # vault H2
+        invite.invite_member(self.admin, "bob", ["ops"], match, allow=lambda _body, _words, _note: True,  # card C3
                              say=self.said.append, clock=clock, sleep=clock.sleep)
         self.assertEqual(invite.groups_of(self.admin.open(), "bob"), ["finance"])
-        self.assertTrue(any("already in finance" in line for line in self.said))
+        self.assertIn(invite.KEEPS.format(login="bob"), self.said)  # card CARD-20261212-090217 C5: nothing applied
 
     def test_checks_before_anyone_waits(self):
         with self.assertRaisesRegex(SecretStoreError, "no such group"):

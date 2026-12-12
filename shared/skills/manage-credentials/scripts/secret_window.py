@@ -320,3 +320,163 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
     except tkinter.TclError as exc:
         raise CredentialError(NO_WINDOW) from exc
     return bool(matched) and not closed
+
+
+# The Allow window (card CARD-20261212-090217, C2): where a person's login was typed to approve their new computer.
+ALLOW_TITLE = "Allow a computer into the team store?"
+ALLOW_WORDS = ("Compare these four words with the four words on the new computer's screen (or the ones its person "
+               "sends you). Press Allow only when all four are the same, in the same order.")
+ALLOW_OWN = "No words this time: this request carries the keys your personal store just enrolled."
+ALLOW_HINT = ("Allow becomes available once this window has the focus and you move the pointer over it, after a "
+              "moment.")
+ALLOW = "Allow"
+REFUSE = "Refuse"
+ALLOW_ARM_S = 1.5  # the pause after the focus came, before Allow can be pressed
+ALLOW_POLL_MS = 200  # how often the window reads where the focus is
+
+
+class AllowGate:
+    """When Allow may be pressed: only while the window has the focus, after a pointer movement made since the focus
+    came, and ALLOW_ARM_S after it came. Plain state, no Tk, so it is tested without a display. A window that is
+    mapped but never focused is never armed; the click that brings a background window forward cannot arm it."""
+
+    def __init__(self, clock: Callable[[], float] | None = None):
+        import time
+        self._clock = clock or time.monotonic
+        self._focused = False
+        self._focus_at: float | None = None
+        self._moved = False
+
+    def focus(self, has: bool) -> None:
+        if has and not self._focused:
+            self._focused, self._focus_at, self._moved = True, self._clock(), False
+        elif not has:
+            self.reset()
+
+    def moved(self) -> None:
+        if self._focused:
+            self._moved = True
+
+    def reset(self) -> None:
+        self._focused, self._focus_at, self._moved = False, None, False
+
+    @property
+    def armed(self) -> bool:
+        return (self._focused and self._moved and self._focus_at is not None
+                and self._clock() - self._focus_at >= ALLOW_ARM_S)
+
+
+def show_allow(body: list[str], words: list[str] | None, note: str | None,
+               still_open: Callable[[], bool] | None = None) -> bool:
+    """One window: ALLOW_TITLE, the body lines (enrol.lines), then the words to compare (ALLOW_WORDS and the words)
+    or the note, then ALLOW_HINT, Refuse (the focused default) and Allow (disabled until AllowGate arms it). Enter,
+    Escape and the close box refuse; nothing on the keyboard reaches Allow. The window takes no forced focus. Every
+    ALLOW_POLL_MS it reads the focus as a Tk path (tk.call("focus", "-displayof", ...), never focus_displayof) and
+    counts focus on itself or any of its children; any error there disarms it and the reading goes on. still_open,
+    when given, is asked every STILL_OPEN_POLL_MS: once False the window closes and the result is False. True only
+    when Allow was pressed while enabled; nothing is printed, logged or returned beyond that."""
+    tkinter, root = _tk()
+    gate = AllowGate()
+    allowed: list[bool] = []
+    closed: list[bool] = []
+    timers: dict[str, object] = {}
+    try:
+        root.title(ALLOW_TITLE)
+        root.resizable(False, False)
+        frame = tkinter.Frame(root, padx=16, pady=12)
+        frame.pack(fill="both", expand=True)
+        tkinter.Label(frame, text=ALLOW_TITLE, font=("TkDefaultFont", 11, "bold"), justify="left",
+                      wraplength=480).pack(anchor="w", pady=(0, 6))
+        for line in body:
+            tkinter.Label(frame, text=line, justify="left", wraplength=480).pack(anchor="w")
+        if words is not None:
+            tkinter.Label(frame, text=ALLOW_WORDS, justify="left", wraplength=480).pack(anchor="w", pady=(8, 4))
+            tkinter.Label(frame, text="  ".join(words), font=("Courier", 14, "bold")).pack(pady=(0, 6))
+        else:
+            tkinter.Label(frame, text=note or "", justify="left", wraplength=480).pack(anchor="w", pady=(8, 4))
+        tkinter.Label(frame, text=ALLOW_HINT, justify="left", wraplength=480).pack(anchor="w", pady=(0, 8))
+        buttons = tkinter.Frame(frame)
+        buttons.pack(anchor="e")
+        state = {"allow": "disabled"}
+
+        def _close() -> None:
+            for name in list(timers):
+                try:
+                    root.after_cancel(timers.pop(name))
+                except tkinter.TclError:
+                    pass
+            root.destroy()
+
+        def refuse(_event=None) -> None:
+            closed.append(True)
+            _close()
+
+        def press_allow() -> None:
+            if closed or state["allow"] != "normal" or not gate.armed:
+                return
+            allowed.append(True)
+            closed.append(True)
+            _close()
+
+        refuse_button = tkinter.Button(buttons, text=REFUSE, width=10, command=refuse, default="active")
+        refuse_button.pack(side="left", padx=4)
+        allow_button = tkinter.Button(buttons, text=ALLOW, width=10, command=press_allow, state="disabled",
+                                      takefocus=0)
+        allow_button.pack(side="left")
+
+        def set_allow(value: str) -> None:
+            if state["allow"] != value:
+                state["allow"] = value
+                allow_button.config(state=value)
+
+        def poll() -> None:
+            timers.pop("poll", None)
+            try:
+                path = str(root.tk.call("focus", "-displayof", root._w))
+                gate.focus(path != "" and str(root.tk.call("winfo", "toplevel", path)) == root._w)
+                set_allow("normal" if gate.armed else "disabled")
+            except Exception:  # noqa: BLE001 - any error disarms; the loop goes on while the window stands
+                gate.reset()
+                try:
+                    set_allow("disabled")
+                except Exception:  # noqa: BLE001
+                    state["allow"] = "disabled"
+            finally:
+                if not closed:
+                    timers["poll"] = root.after(ALLOW_POLL_MS, poll)
+
+        def unmapped(event=None) -> None:
+            if event is not None and event.widget is root:
+                gate.reset()
+                set_allow("disabled")
+
+        def visibility(event=None) -> None:
+            if event is not None and event.widget is root and getattr(event, "state", None) != "VisibilityUnobscured":
+                gate.reset()
+                set_allow("disabled")
+
+        def motion(_event=None) -> None:
+            gate.moved()
+
+        if still_open is not None:
+            def check() -> None:
+                timers.pop("still_open", None)
+                if still_open():
+                    timers["still_open"] = root.after(STILL_OPEN_POLL_MS, check)
+                else:
+                    allowed.clear()
+                    refuse()
+
+            timers["still_open"] = root.after(STILL_OPEN_POLL_MS, check)
+        timers["poll"] = root.after(ALLOW_POLL_MS, poll)
+        for key in ("<Return>", "<KP_Enter>", "<Escape>"):
+            root.bind(key, refuse)
+        root.bind("<Unmap>", unmapped)
+        root.bind("<Visibility>", visibility)
+        root.bind("<Motion>", motion)
+        root.protocol("WM_DELETE_WINDOW", refuse)
+        refuse_button.focus_set()
+        root.mainloop()
+    except tkinter.TclError as exc:
+        raise CredentialError(NO_WINDOW) from exc
+    return bool(allowed)

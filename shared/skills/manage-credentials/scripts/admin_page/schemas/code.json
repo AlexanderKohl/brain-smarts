@@ -5,6 +5,7 @@
   "description": "Generated from admin_page/codes.py (REGISTRY and EVENTS); a check compares the two. Every code the browser receives is one of $defs.code; any other value is sent as unregistered, without the original. Events are rendered by the page into fixed text.",
   "x-groups": {
     "lifecycle": [
+      "allow",
       "approve",
       "cancelled",
       "finished",
@@ -222,6 +223,7 @@
         "Unconfirmed",
         "UnicodeDecodeError",
         "ValueError",
+        "allow",
         "applied-cleanup-pending",
         "approve",
         "bad-commit",
@@ -293,6 +295,7 @@
         "object-shape",
         "object-tombstone",
         "operation-conflict",
+        "other-copy-not-serving",
         "policy-checkpoint",
         "policy-invalid",
         "policy-transition",
@@ -320,7 +323,6 @@
         "signin-disclosure",
         "source-changed",
         "stage3-relay-old",
-        "other-copy-not-serving",
         "started",
         "store-not-configured",
         "store-unavailable",
@@ -437,6 +439,28 @@
             "address": {
               "type": "string",
               "pattern": "^((https://github\\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?/?|git@github\\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?))$"
+            },
+            "join": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{16})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "command": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(brain-vault join --login [A-Za-z0-9_][A-Za-z0-9_-]{0,127} --team (https://github\\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?/?|git@github\\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?) --team-fingerprint [0-9a-f]{64} --join [0-9a-f]{16})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         }

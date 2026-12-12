@@ -28,12 +28,13 @@ import own_computer  # noqa: E402
 from secret_store import SecretStoreError, enrol, invite  # noqa: E402
 
 PERSON, NEW = "tester", "desk"
-TYPED = []
+ALLOWED = []
 
 
-def typed(prompt):
-    TYPED.append(prompt)
-    return PERSON
+def allowed(body, words, note):
+    """The Allow window (card CARD-20261212-090217 C2) where the login was typed: records and allows."""
+    ALLOWED.append((list(body), words, note))
+    return True
 
 
 def signed_with(root):
@@ -51,7 +52,7 @@ def signed_with(root):
 class OwnComputerCase(SecondComputerCase):
     def setUp(self):
         super().setUp()
-        TYPED.clear()
+        ALLOWED.clear()
         self.personal, self.pinned, self.team, self.team_pin = self.first_computer()
         self.said, self.windows, self.rids = [], [], {}
         self.new_personal = self.personal_of("b", PERSON, NEW)
@@ -83,7 +84,7 @@ class OwnComputerCase(SecondComputerCase):
 
     def add(self, clock, **kw):
         kw.setdefault("relay_clone", self.root / "no-relay")
-        return own_computer.add_computer(self.personal, self.window, wait=invite.POLL * 20, confirm=typed,
+        return own_computer.add_computer(self.personal, self.window, wait=invite.POLL * 20, allow=allowed,
                                          say=self.said.append, team=self.team, clock=clock, sleep=clock.sleep, **kw)
 
     def record(self):
@@ -104,7 +105,8 @@ class AddComputerTest(OwnComputerCase):
         self.assertEqual(len(self.windows), 1)  # the personal words window only
         self.assertEqual(self.keys_of(self.team), self.keys_of(self.personal))
         self.assertEqual(admit.call_args.args[1:3], (PERSON, NEW))
-        self.assertEqual(len(TYPED), 1)  # the typed login is still asked for the team store
+        self.assertEqual(len(ALLOWED), 1)  # one Allow window for the team store, where the login was typed
+        self.assertIsNone(ALLOWED[0][1])  # by key: no words in it (a display was supplied for the personal step)
         self.assertIsNone(self.record())  # finished: the continuation record is gone
         command = next(line for line in self.said if "brain-vault join" in line)
         self.assertIn(f"--personal-fingerprint {enrol.root_of(self.pinned)}", command)
@@ -151,12 +153,12 @@ class AddComputerTest(OwnComputerCase):
         self.assertIsNone(self.record())
         self.assertTrue(any("set aside" in line for line in self.said))
 
-    def test_not_an_administrator_gets_the_ordinary_words(self):
+    def test_not_an_administrator_leaves_the_team_step_to_an_invitation(self):
         with mock.patch.object(own_computer, "_is_admin", return_value=False):
             self.assertEqual(self.add(Clock(self.play(team_too=False))), 1)
         command = next(line for line in self.said if "brain-vault join" in line)
         self.assertNotIn("--team", command)  # the new computer then shows the words (brain_vault_join)
-        self.assertIn(own_computer.NOT_ADMIN.format(login=PERSON), self.said)
+        self.assertIn(own_computer.TEAM_BY_INVITE.format(login=PERSON, computer=NEW), self.said)
         self.assertNotIn((PERSON, NEW), self.team.open().policy.computers)
         self.assertEqual(self.record()["steps"], ["personal"])
 
@@ -201,7 +203,7 @@ class RequestShapeTest(OwnComputerCase):
         made = []
         real = enrol.request
 
-        def request(store, fingerprint=None, now=None, root=False):
+        def request(store, fingerprint=None, now=None, root=False, join=None):
             made.append(root)
             raise SecretStoreError("stop here")
         with mock.patch.object(enrol, "request", request):
@@ -225,10 +227,10 @@ class EnrolmentRuleTest(OwnComputerCase):
         self.assertEqual(enrol.approve_step(self.team, rid), "answered")
         enrol.prove(self.new_team, rid, display=match)
         with self.assertRaisesRegex(SecretStoreError, "does not name the store's trust root"):
-            enrol.approve(self.team, rid, confirm=typed, expected=expected)
+            enrol.approve(self.team, rid, allow=allowed, expected=expected)
         self.assertNotIn((PERSON, NEW), self.team.open().policy.computers)
-        self.assertEqual(enrol.approve_step(self.team, rid, display=self.window, confirm=typed), "approved")
-        self.assertEqual(len(self.windows), 1)  # the ordinary words window, as on skill 2.1.x
+        self.assertEqual(enrol.approve_step(self.team, rid, display=self.window, allow=allowed), "approved")
+        self.assertEqual(len(ALLOWED[-1][1]), enrol.WORD_COUNT)  # the words, as on skill 2.1.x, in the Allow window
         self.assertIn((PERSON, NEW), self.team.open().policy.computers)
 
     def test_a_request_naming_another_trust_root_is_refused(self):
@@ -247,7 +249,7 @@ class EnrolmentRuleTest(OwnComputerCase):
         pending = enrol._load_pending(self.team, rid)
         enrol._save_pending(self.team, rid, {**pending, "answer": "0" * 64})
         with self.assertRaisesRegex(SecretStoreError, "not the one this computer issued"):
-            enrol.approve(self.team, rid, confirm=typed, expected=expected)
+            enrol.approve(self.team, rid, allow=allowed, expected=expected)
         self.assertNotIn((PERSON, NEW), self.team.open().policy.computers)
 
     def test_another_computers_or_another_keys_request_is_never_answered_silently(self):
@@ -259,7 +261,7 @@ class EnrolmentRuleTest(OwnComputerCase):
                          enrol.Expected("lap", self.keys_of(self.personal), self.team_pin)):
             clock = Clock()
             with self.assertRaisesRegex(SecretStoreError, "finished within"):
-                invite.enrol_expected(self.team, PERSON, expected, confirm=typed, say=self.said.append,
+                invite.enrol_expected(self.team, PERSON, expected, allow=allowed, say=self.said.append,
                                       wait=invite.POLL * 5, clock=clock, sleep=clock.sleep)
         for rid in rids:
             self.assertFalse((self.team.clone / "requests" / f"{rid}.answer.json").exists())
@@ -273,7 +275,7 @@ class EnrolmentRuleTest(OwnComputerCase):
         enrol.prove(lap, rid, display=match)
         expected = enrol.Expected(NEW, self.keys_of(self.personal), self.team_pin)
         with self.assertRaisesRegex(SecretStoreError, "1 of 3"):
-            enrol.approve(self.team, rid, confirm=typed, expected=expected)
+            enrol.approve(self.team, rid, allow=allowed, expected=expected)
         self.assertNotIn((PERSON, "lap"), self.team.open().policy.computers)
 
     def test_the_own_computer_function_refuses_a_non_administrator_and_another_login(self):
@@ -328,8 +330,11 @@ class TeamByInviteTest(TeamByInviteCase):
 
     def test_a_non_administrator_drops_the_record_only_when_the_team_holds_the_same_keys_and_says_so_first(self):  # T11, E19, E33
         self.first_run()
-        other = self.member("c", PERSON, NEW)  # an earlier laptop of the same name: other keys
+        x, e = enrol.keys.generate_key_pairs()  # an earlier laptop of the same name: other keys (one fake keyring)
+        enrol.keys.store_private_keys(PERSON, NEW, x, e, replace=True)
+        other = self.member("c", PERSON, NEW)
         self.enrol(self.team, other, self.team_pin)
+        self.assertNotEqual(self.keys_of(self.team), self.record()["keys"])
         self.said.clear()
         with mock.patch.object(own_computer, "_is_admin", return_value=False):
             self.assertEqual(self.add_allow(Clock()), 1)

@@ -1,11 +1,14 @@
-"""Vault H2 (design credential-admin-page.md 1.2 People, 1.9 "Enrolment"; packet 1G): the approver's
-words window names the login and the computer, through invite_member and through approve_step; for a
-person who already has a computer the login must be typed through confirm, and a mismatch or no
-prompt enrols nothing; four words; the manual approval continues with team-admit and relay-admit
---waiting. Bare local repositories are the remotes and a fake keyring stands in for the keychain.
-Every name and value is fictional."""
+"""Vault H2 (design credential-admin-page.md 1.2 People, 1.9 "Enrolment"; packet 1G), as card
+CARD-20261212-090217 (C1-C3) left it: the approver's window names the login and the computer, through
+invite_member and through approve_step; for a person who already has a computer the one window is the
+Allow window, which names the person, their computers, the new computer and the reach and carries the
+words, and a Refuse enrols nothing and counts no mismatch; four words; the manual approval continues with
+team-admit and relay-admit --waiting. Bare local repositories are the remotes and a fake keyring stands in
+for the keychain. Every name and value is fictional."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
+import builtins
 import unittest
+from unittest import mock
 
 from test_secret_store_invite import Clock
 from test_secret_store_store import setUpModule, tearDownModule  # noqa: F401
@@ -16,25 +19,32 @@ from secret_store import team as team_ops  # noqa: E402
 
 
 class Spy:
-    """A words window that records its title and words, and a confirm that records its prompt."""
+    """A words window that records its title and words, and an Allow window that records its body, words and note."""
 
-    def __init__(self, typed=None, words_match=True):
-        self.titles, self.words, self.prompts, self.typed, self.words_match = [], [], [], typed, words_match
+    def __init__(self, allowed=True, words_match=True):
+        self.titles, self.words, self.allows, self.allowed, self.words_match = [], [], [], allowed, words_match
 
     def display(self, title, words):
         self.titles.append(title)
         self.words.append(list(words))
         return self.words_match
 
-    def confirm(self, prompt):
-        self.prompts.append(prompt)
-        return self.typed
+    def allow(self, body, words, note):
+        self.allows.append((list(body), None if words is None else list(words), note))
+        return self.allowed
+
+
+def no_input(*_args, **_kwargs):
+    raise AssertionError("input() was reached from an enrolment path")
 
 
 class ApproveStep(TeamCase):
     def setUp(self):
         super().setUp()
         self.admin, self.pinned = self.team_setup()
+        patcher = mock.patch.object(builtins, "input", no_input)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def answered(self, person, computer, name):
         new = self.member(name, person, computer)
@@ -46,64 +56,66 @@ class ApproveStep(TeamCase):
     def computers(self):
         return self.admin.open().policy.computers
 
-    def test_a_new_person_is_named_and_needs_no_typed_login(self):
+    def test_a_new_person_is_named_and_gets_the_words_window_only(self):
         rid, spy = self.answered("bob", "desk", "bob-pc"), Spy()
-        self.assertEqual(enrol.approve_step(self.admin, rid, display=spy.display, confirm=spy.confirm), "approved")
+        self.assertEqual(enrol.approve_step(self.admin, rid, display=spy.display, allow=spy.allow), "approved")
         self.assertEqual(spy.titles, ["Enrolment words: bob/desk (a new person)"])
-        self.assertEqual(spy.prompts, [])
+        self.assertEqual(spy.allows, [])
         self.assertEqual(len(spy.words[0]), 4)
         self.assertIn(("bob", "desk"), self.computers())
 
-    def test_an_existing_person_needs_the_login_typed(self):
+    def test_an_existing_person_gets_one_allow_window_with_the_words(self):
         self.enrol_member(self.admin, self.pinned, "bob-pc", "bob", "desk")
         team_ops.admit(self.admin.open(), "bob", ["ops"])
-        rid, spy = self.answered("bob", "lap", "bob-lap"), Spy(typed="bob")
+        rid, spy = self.answered("bob", "lap", "bob-lap"), Spy()
         said = []
-        self.assertEqual(enrol.approve_step(self.admin, rid, display=spy.display, confirm=spy.confirm,
+        self.assertEqual(enrol.approve_step(self.admin, rid, display=spy.display, allow=spy.allow,
                                             say=said.append), "approved")
-        self.assertEqual(spy.titles, ["Enrolment words: bob/lap: this gives it everything bob can read "
-                                      "(bob is not an administrator)"])
-        self.assertEqual(said, spy.titles)  # the terminal is told the same names
-        self.assertEqual(len(spy.prompts), 1)
-        self.assertIn("lap", spy.prompts[0])
-        self.assertIn("Type the login bob", spy.prompts[0])
+        self.assertEqual(spy.titles, [])  # the words are in the Allow window, not in a second one
+        self.assertEqual(said, ["Enrolment words: bob/lap: this gives it everything bob can read "
+                                "(bob is not an administrator)"])  # the terminal is told the names
+        self.assertEqual(len(spy.allows), 1)
+        body, words, note = spy.allows[0]
+        self.assertEqual(body[:3], ["Person: bob (not an administrator)", "Their computers in the team store now: desk",
+                                    "New computer: lap"])
+        self.assertEqual(len(words), 4)
+        self.assertIsNone(note)
         self.assertIn(("bob", "lap"), self.computers())
 
     def test_an_administrators_mark_is_shown(self):
-        rid, spy = self.answered("alice", "desk", "alice-desk"), Spy(typed="alice")
-        enrol.approve_step(self.admin, rid, display=spy.display, confirm=spy.confirm)
-        self.assertIn("(alice is an administrator)", spy.titles[0])
+        rid, spy = self.answered("alice", "desk", "alice-desk"), Spy()
+        said = []
+        enrol.approve_step(self.admin, rid, display=spy.display, allow=spy.allow, say=said.append)
+        self.assertIn("(alice is an administrator)", said[0])
+        self.assertEqual(spy.allows[0][0][0], "Person: alice (an administrator of the team store)")
 
-    def test_a_wrong_or_empty_login_enrols_nothing(self):
+    def test_a_refusal_enrols_nothing_and_counts_no_mismatch(self):
         self.enrol_member(self.admin, self.pinned, "bob-pc", "bob", "desk")
         rid = self.answered("bob", "lap", "bob-lap")
-        for typed in ("carol", ""):
-            with self.subTest(typed=typed):
-                with self.assertRaisesRegex(SecretStoreError, "login typed was not bob"):
-                    enrol.approve_step(self.admin, rid, display=match, confirm=Spy(typed=typed).confirm)
-                self.assertNotIn(("bob", "lap"), self.computers())
-        with self.assertRaisesRegex(SecretStoreError, "three mismatches"):  # None: the third ends the attempt
-            enrol.approve_step(self.admin, rid, display=match, confirm=Spy(typed=None).confirm)
-        try:  # the ended attempt: a new answer at most, never an approval
-            self.assertNotEqual(enrol.approve_step(self.admin, rid, display=match, confirm=lambda _p: "bob"),
-                                "approved")
+        with self.assertRaises(SecretStoreError) as caught:
+            enrol.approve_step(self.admin, rid, display=match, allow=Spy(allowed=False).allow)
+        self.assertEqual(str(caught.exception), enrol.REFUSED)
+        self.assertIsNone(enrol._load_pending(self.admin, rid))  # the attempt ended; no "1 of 3"
+        try:  # the ended attempt: never an approval
+            self.assertNotEqual(enrol.approve_step(self.admin, rid, display=match, allow=Spy().allow), "approved")
         except SecretStoreError:
             pass
         self.assertNotIn(("bob", "lap"), self.computers())
 
-    def test_rejected_words_enrol_nothing_and_ask_for_no_login(self):
-        self.enrol_member(self.admin, self.pinned, "bob-pc", "bob", "desk")
-        rid, spy = self.answered("bob", "lap", "bob-lap"), Spy(typed="bob", words_match=False)
+    def test_rejected_words_of_a_new_person_enrol_nothing_and_open_no_allow(self):
+        rid, spy = self.answered("bob", "desk", "bob-pc"), Spy(words_match=False)
         with self.assertRaisesRegex(SecretStoreError, "words did not match"):
-            enrol.approve_step(self.admin, rid, display=spy.display, confirm=spy.confirm)
-        self.assertEqual(spy.prompts, [])
-        self.assertNotIn(("bob", "lap"), self.computers())
+            enrol.approve_step(self.admin, rid, display=spy.display, allow=spy.allow)
+        self.assertEqual(spy.allows, [])
+        self.assertNotIn(("bob", "desk"), self.computers())
 
-    def test_no_prompt_to_type_in_enrols_nothing(self):
+    def test_without_an_allow_hook_the_allow_window_of_this_computer_is_used(self):
         self.enrol_member(self.admin, self.pinned, "bob-pc", "bob", "desk")
         rid = self.answered("bob", "lap", "bob-lap")
-        with self.assertRaisesRegex(SecretStoreError, "needs the login typed"):
-            enrol.approve_step(self.admin, rid, display=match)
+        with mock.patch("secret_window.show_allow", return_value=False) as shown:
+            with self.assertRaisesRegex(SecretStoreError, "refused in the Allow window"):
+                enrol.approve_step(self.admin, rid, display=match)
+        self.assertEqual(shown.call_count, 1)
         self.assertNotIn(("bob", "lap"), self.computers())
 
     def test_four_words(self):
@@ -130,25 +142,27 @@ class InviteMember(TeamCase):
 
         clock, said = Clock(play), []
         try:
-            return invite.invite_member(self.admin, "bob", ["ops"], spy.display, confirm=spy.confirm,
+            return invite.invite_member(self.admin, "bob", ["ops"], spy.display, allow=spy.allow,
                                         say=said.append, clock=clock, sleep=clock.sleep), said
         except _Stop:
             return None, said
 
-    def test_the_window_names_the_login_and_the_computer_and_the_login_is_typed(self):
-        spy = Spy(typed="bob")
+    def test_the_allow_window_names_the_login_and_the_computer(self):
+        spy = Spy()
         computer, said = self.run_invite(spy)
         self.assertEqual(computer, "lap")
-        self.assertTrue(spy.titles[0].startswith("Enrolment words: bob/lap: this gives it everything bob can read"))
-        self.assertTrue(any("bob/lap" in line for line in said))
-        self.assertEqual(len(spy.prompts), 1)
+        self.assertEqual(spy.titles, [])
+        self.assertEqual(spy.allows[0][0][2], "New computer: lap")
+        self.assertTrue(any(line.startswith("Enrolment words: bob/lap: this gives it everything bob can read")
+                            for line in said))
+        self.assertEqual(len(spy.allows), 1)
         self.assertIn(("bob", "lap"), self.admin.open().policy.computers)
 
-    def test_a_mismatch_through_the_invitation_enrols_nothing(self):
-        spy = Spy(typed="mallory")
+    def test_a_refusal_through_the_invitation_enrols_nothing(self):
+        spy = Spy(allowed=False)
         computer, said = self.run_invite(spy)
         self.assertIsNone(computer)
-        self.assertTrue(any("Not enrolled" in line and "login typed was not bob" in line for line in said))
+        self.assertTrue(any("Not enrolled" in line and enrol.REFUSED in line for line in said))
         self.assertNotIn(("bob", "lap"), self.admin.open().policy.computers)
 
 

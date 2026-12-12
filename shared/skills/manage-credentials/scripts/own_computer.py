@@ -15,10 +15,14 @@ says the computer is in every store, the team policy and the signed relay.json a
 record's step list alone never says it. Nothing here prints a key, a challenge or a value; the fingerprints it prints
 name trust roots and are not secrets.
 
-The team step asks no typed login only inside the same call in which this skill's own words window (display None),
+The team step opens no window only inside the same call in which this skill's own words window (display None),
 with the team reach (reach_line) in its body, returned True for these keys: informed is a local of that call,
-passed once to enrol_expected and never stored; every resume, rerun and supplied display asks as before (card
-CARD-20261211-054345, C8)."""
+passed once to enrol_expected and never stored (card CARD-20261211-054345, C8); every resume, rerun and supplied
+display shows the Allow window instead (allow, card CARD-20261212-090217, C6). ask is only the choice by number among
+several waiting computers. On a computer that is not a team administrator the team step is an administrator's
+invitation (TEAM_BY_INVITE): a later run finds the new computer in the team policy with the record's keys, drops the
+record and says so (DONE_BY_INVITE). brain-vault add-computer --forget COMPUTER gives up a new computer that waits
+for the team store: after one Allow window it is removed from the personal store (C6a)."""
 
 from __future__ import annotations
 
@@ -31,10 +35,35 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 JOIN = "brain-vault join"
-NOT_ADMIN = ("Missing here: administrator of the team store. This computer cannot approve the team enrolment by "
-             "key, so the team step is the ordinary invitation with its words window: an administrator runs "
-             "brain_secrets.py invite --login {login} with your groups, and the new computer, brain-vault join, shows "
-             "the words to send.")
+TEAM_BY_INVITE = ("Missing here: administrator of the team store. The team step for {login}/{computer} is an "
+                  "administrator's invitation: they run brain-vault invite --login {login} with your groups, send you "
+                  "its line, and you paste it on the new computer once this personal step is done; its Allow window "
+                  "shows them the words your new computer shows you.")
+DONE_BY_INVITE = ("Done: {login}/{computer} is in your personal store and, through the administrator's invitation, "
+                  "in the team store; the relay is theirs too. Nothing more to do here.")
+OTHER_KEYS_IN_TEAM = ("The team store holds a {login}/{computer} with other keys than your personal store's; an "
+                      "administrator removes that one (brain_secrets.py team-remove --login {login} --computer "
+                      "{computer}) before the new one is invited.")
+TEAM_BY_INVITE_RESUME = ("Resuming {login}/{computer}: it is in your personal store and waits for the administrator's "
+                         "invitation. To give it up and add another computer instead, remove it from your personal "
+                         "store ({remove_command}); the next add-computer then starts fresh.")
+FORGET_COMMAND = "brain-vault add-computer --forget {computer}"
+USAGE = "Usage: brain-vault add-computer [--forget COMPUTER]"
+FORGET_TEAM = ("{login}/{computer} is in the team store; an administrator removes it with brain_secrets.py "
+               "team-remove --login {login} --computer {computer} (or from the admin page), which re-keys what it "
+               "could read.")
+FORGET_ONLY_WAITING = ("--forget gives up only a new computer of yours that is in your personal store and not yet in "
+                       "the team store ({waiting} now); it does not remove another of your computers. For that there "
+                       "is no command in this version; a computer you still use stays, and one that is also in the "
+                       "team store is removed from there by an administrator (brain_secrets.py team-remove "
+                       "--computer).")
+FORGET_NOTE = ("What it already read stays readable to whoever holds it. If the computer is lost, change those "
+               "secrets at their providers.")
+FORGET_REFUSED = "Nothing was forgotten."
+FORGET_REFRESHER = "{login}/{computer} refreshes grant {grant}; move its refresher first, then forget it."
+FORGOTTEN = ("{login}/{computer} is no longer in your personal store: from now on it cannot read what changes. What it "
+             "could read before stays readable to whoever holds it; if the computer is lost, change these secrets at "
+             "their providers: {exposed}. brain-vault add-computer now starts fresh.")
 NOT_RELAY_ADMIN = ("Missing here: administrator of the relay. relay.json does not name {login} as one of its "
                    "administrators, so it is not signed here; an administrator of the relay runs "
                    "brain_secrets.py relay-admit --waiting {login}/{computer}.")
@@ -200,12 +229,13 @@ def _pick(computers: list[str], person: str, ask: Callable | None, say: Callable
     return computers[int(answer) - 1]
 
 
-def add_computer(store: Any, display: Callable | None, wait: float | None = None, confirm: Callable | None = None,
-                 say: Callable[[str], None] = print, *, team: Any = None, relay_clone: Path | None = None,
-                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> int:
+def add_computer(store: Any, display: Callable | None, wait: float | None = None, ask: Callable | None = None,
+                 say: Callable[[str], None] = print, *, allow: Callable | None = None, team: Any = None,
+                 relay_clone: Path | None = None, clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep) -> int:
     """One of the person's computers: print the command for the new computer, enrol it in the personal store
-    (words window), then in the team store by key (an explicit continuation and an administrator here: no window;
-    otherwise the ordinary invitation with its words), then admit its relay key. Returns 0 when every step that
+    (words window), then in the team store by key (the one informed press: no window; a resume or a rerun: the
+    Allow window, allow; not an administrator here: the administrator's invitation), then admit its relay key. Returns 0 when every step that
     applies is done, 1 when a step was left to someone else (not an administrator; no relay document here)."""
     from secret_store import invite, enrol
     from secret_store.store_ops import GROUP
@@ -235,6 +265,14 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
         if enrolled != record["keys"]:  # the record no longer describes the personal store: start over
             _drop_record(opened)
             record, stale = None, True
+    if record is not None and team_opened is not None and not team_admin:  # C6: did the invitation go through?
+        held = team_opened.policy.doc["people"].get(person, {}).get("computers", {}).get(record["computer"])
+        if held == record["keys"]:
+            _drop_record(opened)
+            say(DONE_BY_INVITE.format(login=person, computer=record["computer"]))
+            return 0
+        if held is not None:
+            say(OTHER_KEYS_IN_TEAM.format(login=person, computer=record["computer"]))
     waiting_here = _personal_not_team(opened, team_opened) if record is None else []
     # Each fingerprint as one word (enrol.root_of), so the line pastes into PowerShell 5.1 and zsh as it is printed.
     command = f"{JOIN} --personal-fingerprint {enrol.root_of(opened._pinned)}"
@@ -246,15 +284,20 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     say("  " + command)
     say("(the fingerprints name your trust roots; they are not secrets). This window waits for the new computer; "
         "leave it open.")
-    if team_opened is not None and not team_admin:
-        say(NOT_ADMIN.format(login=person))
+    by_invite = team_opened is not None and not team_admin
+    told = by_invite and record is not None
+    if told:  # said here when the computer is known; else once it is (below)
+        say(TEAM_BY_INVITE.format(login=person, computer=record["computer"]))
     if stale:
         say("The record no longer matches your personal store; starting again.")
+    elif record is not None and team_opened is not None and not team_admin:
+        say(TEAM_BY_INVITE_RESUME.format(login=person, computer=record["computer"],
+                                         remove_command=FORGET_COMMAND.format(computer=record["computer"])))
     elif record is not None:
         say(f"Resuming the enrolment of {person}/{record['computer']} (done: {', '.join(record['steps'])}).")
     ordinary = False
     if record is None and waiting_here:
-        computer = _pick(waiting_here, person, confirm, say)
+        computer = _pick(waiting_here, person, ask, say)
         say(f"{person}/{computer} is already in your personal store, so that step is skipped; the team step takes "
             "only a request carrying its keys from your personal store and the team's trust root, and shows the "
             "words window too.")
@@ -266,13 +309,15 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
         if own_window and reach is not None:  # our own window, the reach in its body: the one informed press
             say(reach)
             named = set(opened.policy.doc["people"].get(person, {}).get("computers", {}))
-            computer = invite.invite_member(opened, person, [GROUP], None, confirm=confirm, say=say,
-                                            intro=invite.CHECK_WORDS + " " + reach, **waiting)
+            computer = invite.invite_member(opened, person, [GROUP], None, allow=allow, say=say,
+                                            intro=invite.CHECK_WORDS + " " + reach, source=invite.OWN_SOURCE,
+                                            **waiting)
             # Only a computer this call added is informed: approve adds one only after our window returned True.
             # invite_member's early return (a computer already named, in no group) shows no window (review finding 1).
             informed = computer not in named
         else:
-            computer = invite.invite_member(opened, person, [GROUP], display, confirm=confirm, say=say, **waiting)
+            computer = invite.invite_member(opened, person, [GROUP], display, allow=allow, say=say,
+                                            source=invite.OWN_SOURCE, **waiting)
         keys = store.open().policy.doc["people"][person]["computers"][computer]
         say(f"Done: {person}/{computer} is enrolled in your personal store.")
         if team_opened is None:
@@ -281,26 +326,28 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
                   "team_fingerprint": team_opened._pinned, "steps": ["personal"]}
         _save_record(opened, record)
     computer = record["computer"]
+    if by_invite and not told:
+        say(TEAM_BY_INVITE.format(login=person, computer=computer))
     if team_opened is None:
         _drop_record(opened)
         return 0
     left_to_others = False
     if "team" not in record["steps"]:
         team_opened = team.open()
-        if (person, computer) in team_opened.policy.computers:
-            say(f"{person}/{computer} is already in the team store.")
-        elif not team_admin:  # finding 5: no silent step without an administrator here
+        if not team_admin:  # finding 5: no team step without an administrator here (TEAM_BY_INVITE said above)
             left_to_others = True
+        elif (person, computer) in team_opened.policy.computers:
+            say(f"{person}/{computer} is already in the team store.")
         elif ordinary:  # no record (review finding 1): the key filter, and the words window in addition to it
             expected = enrol.Expected(computer, record["keys"], team_opened._pinned)
             say(invite.OWN_TEAM_CHECK)
             invite.enrol_expected(team_opened, person, expected, display=display or invite._show(
-                invite.OWN_TEAM_CHECK, True), confirm=confirm, say=say, **waiting)
+                invite.OWN_TEAM_CHECK, True), allow=allow, say=say, **waiting)
         else:
             expected = enrol.Expected(computer, record["keys"], team_opened._pinned)
             if informed:
                 say(NO_QUESTION)
-            invite.enrol_expected(team_opened, person, expected, confirm=confirm, say=say, informed=informed,
+            invite.enrol_expected(team_opened, person, expected, allow=allow, say=say, informed=informed,
                                   **waiting)
         if not left_to_others:
             record["steps"].append("team")
@@ -333,11 +380,79 @@ def add_computer(store: Any, display: Callable | None, wait: float | None = None
     return 0
 
 
+def forget_computer(store: Any, computer: str, say: Callable[[str], None] = print,
+                    refuse: Callable[[str], None] = print) -> int:
+    """C6a: give up a new computer of yours that is in your personal store and not in the team store, after one
+    Allow window: one personal policy commit removes it (re-keying what it could read), and the record is dropped."""
+    from secret_store import SecretStoreError
+    from secret_store import team as team_ops
+    import secret_window
+    opened = store.open()
+    person, here = opened.config["person"], opened.config["computer"]
+    team = _team_of(opened)
+    team_opened = team.open() if team is not None else None
+    record = _load_record(opened)
+    if record is not None and record["login"] != person:
+        record = None
+    mine = opened.policy.doc["people"].get(person, {}).get("computers", {})
+    in_team = team_opened is not None and (person, computer) in team_opened.policy.computers
+    if record is not None:
+        candidate = record["computer"]
+        held = team_opened is not None and (person, candidate) in team_opened.policy.computers
+        waiting = [candidate] if candidate != here and mine.get(candidate) == record["keys"] and not held else []
+    else:
+        waiting = _personal_not_team(opened, team_opened)
+    only = FORGET_ONLY_WAITING.format(waiting=", ".join(waiting) or "none")
+    if computer == here or computer not in mine:
+        refuse(only)
+        return 1
+    if in_team and (record is None and team_opened is not None or record is not None and computer == record["computer"]):
+        refuse(FORGET_TEAM.format(login=person, computer=computer))
+        return 1
+    if computer not in waiting:
+        refuse(only)
+        return 1
+    for grant, refresher in sorted(opened.policy.doc.get("refreshers", {}).items()):
+        if refresher.get("person") == person and refresher.get("computer") == computer:
+            refuse(FORGET_REFRESHER.format(login=person, computer=computer, grant=grant))
+            return 1
+    enc = opened.policy.computers[(person, computer)][0]
+    names = team_ops.entry_names(opened)
+    exposed = sorted({names[oid] for oid in opened.checkpoint.objects
+                      if oid in names and enc in set(opened.policy.readers_for(oid))})
+    body = [f"Person: {person}", f"Computer to forget: {computer}", "Not in the team store.",
+            "From the next change it will no longer read your personal store.",
+            f"It could read: {', '.join(exposed) or 'no entry'}"]
+    if secret_window.show_allow(body, None, FORGET_NOTE) is not True:
+        refuse(FORGET_REFUSED)
+        return 1
+
+    def change(doc: dict) -> None:
+        for grant, refresher in doc["refreshers"].items():
+            if refresher["person"] == person and refresher["computer"] == computer:
+                raise SecretStoreError(FORGET_REFRESHER.format(login=person, computer=computer, grant=grant))
+        entry = doc["people"][person]
+        if computer not in entry["computers"]:
+            raise SecretStoreError(f"{person}/{computer} is no longer in your personal store")
+        del entry["computers"][computer]
+        if computer in entry.get("disabled_refresher", []):
+            entry["disabled_refresher"].remove(computer)
+
+    team_ops._transact(opened, change)
+    _drop_record(opened)
+    say(FORGOTTEN.format(login=person, computer=computer, exposed=", ".join(exposed) or "none"))
+    return 0
+
+
 def main(words: list[str] | None = None) -> int:
     words = list(sys.argv[1:] if words is None else words)
+    forget = None
     if words:
-        print("Usage: brain-vault add-computer", file=sys.stderr)
-        return 2
+        from secret_store.policy import NAME
+        if len(words) != 2 or words[0] != "--forget" or not NAME.fullmatch(words[1]):
+            print(USAGE, file=sys.stderr)
+            return 2
+        forget = words[1]
     import console_check
     if not console_check.console_stdin():  # before any store opens
         print(console_check.NOT_A_CONSOLE, file=sys.stderr)
@@ -351,7 +466,9 @@ def main(words: list[str] | None = None) -> int:
     from secret_store import SecretStoreError
     from secret_store.store import SecretStore
     try:
-        return add_computer(SecretStore(), None, confirm=input)
+        if forget is not None:
+            return forget_computer(SecretStore(), forget, refuse=lambda line: print(line, file=sys.stderr))
+        return add_computer(SecretStore(), None, ask=input)
     except (SecretStoreError, portable_vault.CredentialError) as error:
         print(f"Secrets store: {error}", file=sys.stderr)
         return 1

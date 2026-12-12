@@ -11,10 +11,12 @@
    Three mismatches or the expiry end the attempt.
 4. The approver's words window and terminal name the login and the computer being enrolled. In a
    team store, for a person the policy already names, the new computer receives everything that
-   person can read, so the approver also types the login through confirm (vault review H2); a wrong or empty answer
-   counts as a mismatch and enrols nothing. The one exception is informed: the caller's own words window has
-   already stated this login's team reach in its body before the press, in this same run (own_computer.add_computer
-   only); then no login is typed and the terminal says OWN_REACH once instead.
+   person can read, so the approver answers one Allow window instead (card CARD-20261212-090217, C1-C3): it names
+   the person, their computers, the new computer, the team store and the full reach (Grant, lines), carries the
+   words where they are compared, and Refuse, Enter, Escape or closing it enrols nothing. What the window showed is
+   checked again inside the commit's own build, after the last sync. The one exception is informed: the caller's
+   own words window has already stated this login's team reach in its body before the press, in this same run
+   (own_computer.add_computer only); then no Allow window opens and the terminal says OWN_REACH once instead.
 5. On a match the approver signs one commit: the policy change adding exactly that computer, a new
    revision of every object whose readers change (grants excepted) and the removal of the
    request files.
@@ -32,8 +34,9 @@ import json
 import os
 import re
 import secrets
+import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -56,6 +59,14 @@ REQUEST_FIELDS = frozenset({"schema", "type", "protocol", "repository", "login",
 # review, finding 3): personal requests and ordinary words-window requests keep the 2.1.x field set, which a 2.1.x
 # approver still accepts; a request without it enrols through the words window, and approve with expected= requires it.
 ROOT = "root"
+# Since skill 2.3.0 a request may carry the join id of the invitation line that made it (card CARD-20261212-090217,
+# C5): routing for the administrator's invite and the joining computer's resume, never a protection. A 2.2.x approver
+# finds it malformed and never answers it (C10).
+JOIN = "join"
+BAD_JOIN = "a join id is 16 hexadecimal characters"
+REFUSED = "refused in the Allow window; nothing was enrolled"
+CHANGED = "what this computer would get changed while the window was open; nothing was enrolled; look again"
+PLACEHOLDER = "a window line kept a placeholder"
 WRONG_ROOT = "enrolment request names another trust root than the one pinned here"
 NO_ROOT = "the request does not name the store's trust root, so it cannot be checked by key; it needs the words window"
 NOT_EXPECTED = "the request does not carry the computer and the keys just enrolled"
@@ -102,6 +113,10 @@ def _my_sign_id(store) -> str:
 REPLACED = "a newer request from the same login and computer replaced this one; nothing was enrolled"
 
 
+class Refused(SecretStoreError):
+    """The Allow window was refused (X16): the attempt ended, no mismatch was counted, nothing was enrolled."""
+
+
 class Replaced(SecretStoreError):
     """approve ended the attempt because a newer request of the same login and computer came: no
     mismatch is counted, and the caller follows the newer request with a fresh window."""
@@ -137,8 +152,9 @@ def transcript_words(req: dict, ans: dict, proof: dict) -> list[str]:
 
 def check_request(req: Any, repository: str, now: float) -> tuple[Any, Any]:
     """Shape, repository, protocol, expiry and self-signature of a request; its public keys."""
-    if not isinstance(req, dict) or set(req) - {ROOT} != REQUEST_FIELDS or req["schema"] != 1 \
-            or req["type"] != "enrol-request" or (ROOT in req and not isinstance(req[ROOT], str)):
+    if not isinstance(req, dict) or set(req) - {ROOT, JOIN} != REQUEST_FIELDS or req["schema"] != 1 \
+            or req["type"] != "enrol-request" or (ROOT in req and not isinstance(req[ROOT], str)) \
+            or (JOIN in req and not (isinstance(req[JOIN], str) and _ID.fullmatch(req[JOIN]))):
         raise SecretStoreError("enrolment request malformed")
     if req["protocol"] != PROTOCOL:
         raise SecretStoreError("enrolment request has an unknown protocol version")
@@ -179,10 +195,14 @@ def _end(store, rid: str) -> None:
 
 
 # -- new computer -----------------------------------------------------------------------------------
-def request(store, fingerprint: str | None = None, now: float | None = None, root: bool = False) -> str:
+def request(store, fingerprint: str | None = None, now: float | None = None, root: bool = False,
+            join: str | None = None) -> str:
     """New computer: make (or reuse) its keys, open the repository pinning the trust root, and
     commit a signed request. root: name the pinned trust root in it, only for a request an approver
-    checks by key (enrol_expected); otherwise the 2.1.x field set. Returns the request id (not secret)."""
+    checks by key (enrol_expected); otherwise the 2.1.x field set. join: the invitation line's join id (16 hex),
+    written as the request's "join" (C5); checked before anything is written. Returns the request id (not secret)."""
+    if join is not None and not (isinstance(join, str) and _ID.fullmatch(join)):
+        raise SecretStoreError(BAD_JOIN)
     now = time.time() if now is None else now
     store._require_enabled()
     person, computer = store.config["person"], store.config["computer"]
@@ -202,6 +222,8 @@ def request(store, fingerprint: str | None = None, now: float | None = None, roo
             "challenge": _b64(os.urandom(32)), "expires": int(now) + LIFETIME, "writer": _my_sign_id(store)}
     if root and store._pinned:  # the trust root this request was made against (finding 1; review finding 3)
         body[ROOT] = root_of(store._pinned)
+    if join is not None:
+        body[JOIN] = join
     signed = signing.sign(body, ident.ed25519)
     store._write(lambda: ({_paths(rid)[0]: signed}, "update"))
     return rid
@@ -273,25 +295,100 @@ def answer(store, rid: str, now: float | None = None) -> None:
     store._write(lambda: ({ans_path: signed}, "update"))
 
 
-def identity_lines(store, login: str, computer: str) -> tuple[str, str | None]:
-    """What the approver is told before the commit (vault review H2): the title of the words window,
-    naming the login and the computer, and, for a person the policy already names, the confirm
-    prompt saying what the new computer will read and asking for the login typed. None for a new
-    person, whose computer reads only what the admission that follows gives them, and in a personal
-    store, whose one person is the approver and whose computers all read the same. Names only."""
+def identity_lines(store, login: str, computer: str) -> str:
+    """The title of the words window, naming the login and the computer (vault review H2): a new person, another
+    computer of yours (a personal store), or the reach for a person the team policy already names. Names only."""
     title = f"Enrolment words: {login}/{computer}"
     if login not in store.policy.doc["people"]:
-        return title + " (a new person)", None
+        return title + " (a new person)"
     if not store.team:  # a personal store holds one person, who is the approver
-        return f"{title}: another computer of yours", None
+        return f"{title}: another computer of yours"
     mark = "an administrator" if login in store.policy.doc["administrators"] else "not an administrator"
-    reach = f"this gives it everything {login} can read ({login} is {mark})"
-    return f"{title}: {reach}", (f"Enrolling the computer {computer} for {login}: {reach}. "
-                                 f"Type the login {login} to approve: ")
+    return f"{title}: this gives it everything {login} can read ({login} is {mark})"
+
+
+@dataclass(frozen=True)
+class Grant:
+    """What one Allow answers (C1): read from the signed policy only; everything but expires is compared again
+    inside the commit's build (C3)."""
+    request: str            # object_hash of the request as checked here (the pending state's "request")
+    login: str
+    computer: str
+    keys: dict              # the request's public keys, both
+    root: str | None        # the trust root the request names (root_of), None for a 2.1.x-shaped request
+    team: str               # the store as a person knows it (own_computer.team_name), display only
+    existing: bool          # login in policy.doc["people"]
+    computers: tuple        # the login's computer names the policy holds now, sorted
+    administrator: bool     # login in policy.doc["administrators"]
+    suspended: bool         # login in policy.doc.get("suspended_people", [])
+    templates: tuple        # groups_of(store, login): templates, or groups under schema 1, sorted
+    reads: tuple            # schema 2: sorted assignment ids whose access.readers_v2 holds login; schema 1: ()
+    direct: int             # schema 2: those of reads reached neither through a template nor as an administrator
+    expires: int            # the request's expiry
+
+
+def _team_name(store) -> str:
+    try:
+        from own_computer import team_name  # the scripts folder is on sys.path for the commands
+    except ImportError:  # pragma: no cover - the scripts ship together
+        return store.policy.repository
+    return team_name(store)
+
+
+def grant_of(store, req: dict, request_hash: str) -> Grant:
+    """What the new computer would get, from the signed policy (store.policy.doc) and access.readers_v2 only."""
+    from . import access
+    from .invite import groups_of
+    doc, login = store.policy.doc, req["login"]
+    person = doc["people"].get(login)
+    administrator = login in doc["administrators"]
+    reads: list[str] = []
+    direct = 0
+    if doc.get("schema") == 2:
+        for aid, record in sorted(doc.get("assignments", {}).items()):
+            if login not in access.readers_v2(doc, record):
+                continue
+            reads.append(aid)
+            through = access.template_people(doc, record.get("templates") or ()) if isinstance(record, dict) else set()
+            if login not in through and not administrator:
+                direct += 1
+    return Grant(request=request_hash, login=login, computer=req["computer"], keys=req["keys"],
+                 root=root_of(req.get(ROOT)), team=_team_name(store), existing=person is not None,
+                 computers=tuple(sorted((person or {}).get("computers", {}))), administrator=administrator,
+                 suspended=login in doc.get("suspended_people", []), templates=tuple(sorted(groups_of(store, login))),
+                 reads=tuple(reads), direct=direct, expires=req["expires"])
+
+
+def lines(grant: Grant, now: float) -> list[str]:
+    """The Allow window's body (C1), in this order; a brace left in a line is refused (X26)."""
+    mark = "an administrator of the team store" if grant.administrator else "not an administrator"
+    minutes = max(0, math.ceil((grant.expires - now) / 60))
+    body = [f"Person: {grant.login} ({mark}{'; suspended' if grant.suspended else ''})",
+            f"Their computers in the team store now: {', '.join(grant.computers) or 'none'}",
+            f"New computer: {grant.computer}",
+            f"Team store: {grant.team}",
+            f"It will read everything {grant.login} can read: {', '.join(grant.templates) or 'no template'}; "
+            f"{grant.direct} credential(s) shared with them directly",
+            f"Request {grant.request[:16]}, valid for {minutes} more minute(s)"]
+    if any("{" in line or "}" in line for line in body):
+        raise SecretStoreError(PLACEHOLDER)
+    return body
+
+
+def _default_allow(still_open: Callable[[], bool] | None) -> Callable[[list[str], list[str] | None, str | None], bool]:
+    def allow(body: list[str], words: list[str] | None, note: str | None) -> bool:
+        from secret_window import show_allow  # the scripts folder is on sys.path for the CLI
+        return show_allow(body, words, note, still_open)
+    return allow
+
+
+def _allow_own() -> str:
+    from secret_window import ALLOW_OWN
+    return ALLOW_OWN
 
 
 def _mismatch(store, rid: str, pending: dict, what: str) -> None:
-    """A rejected comparison, words or typed login: counted, and the attempt ends at the third."""
+    """A rejected comparison of words or of the keys expected: counted, and the attempt ends at the third."""
     pending["mismatches"] += 1
     if pending["mismatches"] >= MAX_MISMATCHES:
         _end(store, rid)
@@ -302,25 +399,28 @@ def _mismatch(store, rid: str, pending: dict, what: str) -> None:
 
 def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
             now: float | None = None, clock: Callable[[], float] | None = None,
-            confirm: Callable[[str], str] | None = None, say: Callable[[str], None] | None = None,
-            replaced: Callable[[], bool] | None = None, expected: Expected | None = None,
-            informed: bool = False) -> None:
-    """Approver: verify the proof, show the words with the login and the computer, take the login
-    typed through confirm when a team store's person already exists (vault review H2), then one commit enrolling
-    the computer. Words that differ, or a typed login that is wrong or empty, count as one mismatch
-    and enrol nothing. An existing person with no confirm to ask through enrols nothing either. The
-    expiry is checked again once the window and the prompt close, so a comparison that ran past it
-    enrols nothing. say, when given, receives the same names for the terminal. replaced, when given,
-    says whether a newer request of the same login and computer has come: asked before the window,
-    after it and before the commit, a True ends the attempt with Replaced, enrols nothing and counts
-    no mismatch, so a window never approves a request other than the one it was opened for.
-    expected, when given (the approver's own second computer, plan 8): the request must be from the
-    approver's own login and carry exactly the expected computer, keys and trust root, else one
-    mismatch and nothing enrolled; the typed login (confirm) stays. With expected and no display there
-    is no words window; with both, the words window is shown in addition to that check, never instead.
+            say: Callable[[str], None] | None = None, replaced: Callable[[], bool] | None = None,
+            expected: Expected | None = None, informed: bool = False,
+            allow: Callable[[list[str], list[str] | None, str | None], bool] | None = None) -> None:
+    """Approver: verify the proof, then one window, then one commit enrolling the computer.
+
+    In a team store, for a person the policy already names (and not informed), the window is the Allow window
+    (card CARD-20261212-090217, C3): allow, or secret_window.show_allow, gets the body of lines(grant_of(...)), the
+    words when they are compared here (no expected, or a display given: display then only decides that the words
+    are in the window and is never called), else the note ALLOW_OWN. Anything but True there is REFUSED: the
+    attempt ends, no mismatch is counted and the request files stay until they expire. On that path build() checks
+    again, after _write's sync and under its lock, the expiry, the approver and the grant shown (CHANGED). A new
+    person and a personal store keep the words window (display, else the default one): words that differ count as
+    one mismatch and enrol nothing. say, when given, receives the window's title for the terminal. replaced, when
+    given, says whether a newer request of the same login and computer has come: asked before the window, after it
+    and before the commit, a True ends the attempt with Replaced and counts no mismatch, so a window never approves
+    a request other than the one it was opened for.
+    expected, when given (the approver's own second computer, plan 8): the request must be from the approver's own
+    login and carry exactly the expected computer, keys and trust root, else one mismatch and nothing enrolled.
     informed (needs expected): the caller's own words window stated this login's team reach in its body before the
-    press, in this same run; only own_computer.add_computer passes it. Then no login is typed and OWN_REACH is said
-    once before the commit. The expiry sentence names the path: EXPIRED_SILENT where no words window was shown."""
+    press, in this same run; only own_computer.add_computer passes it. Then no window opens, OWN_REACH is said once
+    before the commit and build() is the stage 1 one. The expiry sentence names the path: EXPIRED_SILENT where no
+    words were shown."""
     if informed and expected is None:
         raise ValueError("informed needs expected")
     clock = clock or (time.time if now is None else (lambda: now))
@@ -358,12 +458,8 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             _mismatch(store, rid, pending, NO_ROOT)
         if not expected.matches(req):
             _mismatch(store, rid, pending, NOT_EXPECTED)
-    title, prompt = identity_lines(store, login, computer)
-    if informed:  # the reach was in our own words window's body before the press, in this same run (C8)
-        prompt = None
-    if prompt is not None and confirm is None:
-        raise SecretStoreError(f"{login} already has computers here, so approving needs the login typed, and "
-                               "this caller has no prompt to type it in; nothing was enrolled")
+    title = identity_lines(store, login, computer)
+    needs_allow = bool(store.team) and login in store.policy.doc["people"] and not informed
 
     def check_replaced() -> None:
         if replaced is not None and replaced():
@@ -374,62 +470,100 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if informed and say is not None:  # the one plain line of the silent cell; nowhere else
         mark = "an administrator" if login in store.policy.doc["administrators"] else "not an administrator"
         say(OWN_REACH.format(computer=computer, login=login, mark=mark))
-    silent = expected is not None and display is None
-    if say is not None and not silent:  # the words window's title, said only where that window is shown
+    silent = expected is not None and display is None  # no words shown here
+    if say is not None and not silent:  # the window's title, said only where the words are shown
         say(title)
     words = transcript_words(req, ans, proof)
-    if silent:
+    still_open = (lambda: not replaced()) if replaced is not None else None
+    grant = None
+    if needs_allow:  # one window: the Allow window, with the words in it where they are compared here
+        grant = grant_of(store, req, pending["request"])
+        words_too = expected is None or display is not None
+        shown = (allow or _default_allow(still_open))(lines(grant, clock()), words if words_too else None,
+                                                      None if words_too else _allow_own())
+    elif silent:
         shown = True  # checked by key, computer and trust root above: no window (finding 1)
     elif display is not None:
         shown = display(title, words)
     else:
-        shown = _default_display(title, words, (lambda: not replaced()) if replaced is not None else None)
+        shown = _default_display(title, words, still_open)
     check_replaced()  # a window closed by a newer request is not a mismatch
     if shown is not True:
+        if needs_allow:  # X16: ended, no mismatch; the request files stay until they expire
+            _end(store, rid)
+            raise Refused(REFUSED)
         _mismatch(store, rid, pending, "the words did not match")
-    if prompt is not None and str(confirm(prompt) or "").strip() != login:
-        check_replaced()
-        _mismatch(store, rid, pending, f"the login typed was not {login}; nothing was enrolled")
     check_replaced()
+    expired = EXPIRED_SILENT if silent else EXPIRED_WORDS
     if clock() > req["expires"]:
         _end(store, rid)
-        raise SecretStoreError(EXPIRED_SILENT if silent else EXPIRED_WORDS)
+        raise SecretStoreError(expired)
 
     def change(doc: dict) -> None:
-        record = doc["people"].setdefault(login, {"computers": {}, "disabled_refresher": []})
+        if needs_allow:  # the Allow path never creates a person (X17)
+            record = doc["people"].get(login)
+            if record is None:
+                raise SecretStoreError(CHANGED)
+        else:
+            record = doc["people"].setdefault(login, {"computers": {}, "disabled_refresher": []})
         if computer in record["computers"]:
             raise SecretStoreError("that computer is already enrolled")
         record["computers"][computer] = req["keys"]
 
+    rechecked: list[bool] = []
+
+    def recheck() -> None:
+        """C3: against the policy _write's sync just verified, before anything is built."""
+        rechecked.append(True)
+        if clock() > req["expires"]:
+            raise SecretStoreError(expired)
+        check_request(req, store.policy.repository, clock())
+        _check_approver(store, req)
+        again = grant_of(store, req, pending["request"])
+        if _replace(again, expires=grant.expires) != grant:
+            raise SecretStoreError(CHANGED)
+        rechecked.clear()
+
     def build() -> tuple[dict, str]:
+        if needs_allow:
+            recheck()
         files = build_policy_change(store.policy, store.checkpoint.objects, change, store._identity().ed25519,
                                     lambda oid: store._open_object(store._tree_object(oid, store.checkpoint)))
         files.update({path: None for path in paths})
         return files, "policy"
 
-    store._write(build)
+    if not needs_allow:
+        store._write(build)
+        _end(store, rid)
+        return
+    try:
+        store._write(build)
+    except SecretStoreError:
+        if rechecked:  # the re-check refused: no commit was made, the attempt ends
+            _end(store, rid)
+        raise
     _end(store, rid)
 
 
 def approve_step(store, rid: str, display: Callable[[str, list[str]], bool] | None = None,
-                 now: float | None = None, confirm: Callable[[str], str] | None = None,
-                 say: Callable[[str], None] | None = None) -> str:
+                 now: float | None = None, say: Callable[[str], None] | None = None,
+                 allow: Callable[[list[str], list[str] | None, str | None], bool] | None = None) -> str:
     """One command for the approver: answer a new request, or compare words and approve an
-    answered one (confirm and say passed to approve). Returns "answered" or "approved"."""
+    answered one (say and allow passed to approve). Returns "answered" or "approved"."""
     store.open()
     if _load_pending(store, rid) is None:
         answer(store, rid, now)
         return "answered"
-    approve(store, rid, display, now, confirm=confirm, say=say)
+    approve(store, rid, display, now, say=say, allow=allow)
     return "approved"
 
 
 def pending(store, now: float | None = None) -> list[dict]:
     """The enrolment requests waiting in the store's clone as last pulled (the caller opens the store):
     each well formed, unexpired and for a computer not yet enrolled, as {"id", "login", "computer",
-    "expires", "stage", "existing", "administrator", "open_here"}. stage is "requested", "answered"
-    or "proved"; existing says the policy already names the person (approval then needs the login
-    typed); open_here says this computer answered it and holds its challenge. Names, ids and times
+    "expires", "stage", "existing", "administrator", "open_here", "join"}. stage is "requested", "answered"
+    or "proved"; existing says the policy already names the person (approval then opens the Allow
+    window); join is the request's join id or None; open_here says this computer answered it and holds its challenge. Names, ids and times
     only. Ordered by login, then computer, then id, as the People screen lists them."""
     now = time.time() if now is None else now
     folder = store.clone / "requests"
@@ -451,5 +585,5 @@ def pending(store, now: float | None = None) -> list[dict]:
         found.append({"id": rid, "login": login, "computer": computer, "expires": req["expires"], "stage": stage,
                       "existing": login in store.policy.doc["people"],
                       "administrator": login in store.policy.doc["administrators"],
-                      "open_here": _pending_path(store, rid).exists()})
+                      "open_here": _pending_path(store, rid).exists(), "join": req.get(JOIN)})
     return sorted(found, key=lambda r: (r["login"], r["computer"], r["id"]))

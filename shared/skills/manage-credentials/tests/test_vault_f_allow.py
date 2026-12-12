@@ -122,7 +122,7 @@ class ApproveTest(AllowCase):
         self.assertEqual(str(caught.exception), REFUSED)
         self.assertNotIn("of 3", str(caught.exception))  # no mismatch counted
         self.assertEqual(enrol.REFUSED, REFUSED)
-        self.assertIsNone(enrol._load_pending(self.fresh_admin(), rid))
+        self.assertIsNone(enrol._load_pending(self.fresh_admin().open(), rid))
         self.assertEqual(self.fresh_admin().open().policy.doc, before)
         self.assertEqual(self.files_of(rid), [True, True, True])
 
@@ -144,7 +144,7 @@ class ApproveTest(AllowCase):
             with self.assertRaises(SecretStoreError) as caught:
                 enrol.approve(admin, rid, display=spy.display, allow=spy.allow, clock=clock)
         self.assertTrue(state["done"], "the store was not synced after the window")
-        self.assertIsNone(enrol._load_pending(self.fresh_admin(), rid))  # the attempt ended
+        self.assertIsNone(enrol._load_pending(self.fresh_admin().open(), rid))  # the attempt ended
         self.assertNotIn(("bob", computer), self.computers())  # no commit
         return str(caught.exception)
 
@@ -279,9 +279,11 @@ class JoinIdTest(AllowCase):
         self.assertNotIn(no_join, said)
         self.assertEqual(len(spy.calls), 1)
 
-        play, _rids = self.player({"old": (self.member("bob-o", "bob", "lapo"), {})})
-        computer, said, spy = self.invite(play)  # (b) a 2.2.x joining computer
-        self.assertEqual(computer, "lapo")
+        # (b) a 2.2.x joining computer: (a)'s computer without the join id asks again; its open request from (a) is
+        # the one invite_member takes up first, and the new one replaces it (same login and computer)
+        play, _rids = self.player({"old": (self.member("bob-n", "bob", "lapn"), {})})
+        computer, said, spy = self.invite(play)
+        self.assertEqual(computer, "lapn", said)
         self.assertEqual(said.count(no_join), 1)
         self.assertEqual(len(spy.calls[0][1]), enrol.WORD_COUNT)
 

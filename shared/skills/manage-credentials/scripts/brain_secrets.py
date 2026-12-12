@@ -18,8 +18,10 @@
   brain_secrets.py enrol-approve [--team] --request ID        approver: answer, later compare words and approve
   brain_secrets.py team-init --owner ORG_OR_LOGIN
   brain_secrets.py invite --login L --group G [--group G ...]
-                                                  administrator: GitHub invitation, then wait for L's computer
-                                                  (setup_store.py --join), compare words, enrol and admit
+                                                  administrator: GitHub invitation and the one line to paste
+                                                  (brain-vault join --login L ... --join ID), then wait for L's
+                                                  computer, compare words (in the Allow window when L already
+                                                  has a computer), enrol and admit a new person
   brain_secrets.py add-computer                   one of your computers: print the personal fingerprint, then
                                                   wait for your new computer (setup_store.py), compare, enrol
   brain_secrets.py team-admit --login L --group G [--group G ...]
@@ -487,10 +489,18 @@ def _unfinished(store, apply_id, discard_id, confirm) -> int:
     return 0
 
 
-def _invite(store, member: str, groups: list[str], display, github=None, wait=None, confirm=None,
+JOIN_LINE = ("On their computer, in a terminal, they paste:\n  brain-vault join --login {login} --team {url} "
+             "--team-fingerprint {fingerprint} --join {join_id}\n(the same line on Windows and Mac; the fingerprint "
+             "names the team's trust root and is not a secret).")
+
+
+def _invite(store, member: str, groups: list[str], display, github=None, wait=None, allow=None,
             say=print, event=None) -> int:
-    """Administrator: check, invite on GitHub, give the message to send (the invitation event), then wait
-    for the member's computer (setup_store.py --join), compare the words, enrol and admit."""
+    """Administrator: check, invite on GitHub, give the message to send (the invitation event, with the join id
+    and the colleague's one line) and print that line, then wait for the member's computer, compare the words
+    (inside the Allow window for a person who already has a computer), enrol and admit."""
+    import secrets as _secrets
+    from secret_store import enrol
     from secret_store import invite
     import team_github
     from team_relay import document as relay_document
@@ -516,11 +526,18 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
         return 1
     print(f"{member} is invited to the team repository on GitHub"
           + (" (and, read only, to its credential relay document)" if relay is not None else "") + ".\n")
-    (event or print_event)("invitation", {"login": member, "fingerprint": opened._pinned, "address": url})
+    join_id = _secrets.token_hex(8)  # routing for the invitation and the joining computer's resume; not a secret
+    fingerprint = enrol.root_of(opened._pinned)
+    command = (f"brain-vault join --login {member} --team {url} --team-fingerprint {fingerprint} "
+               f"--join {join_id}")
+    (event or print_event)("invitation", {"login": member, "fingerprint": opened._pinned, "address": url,
+                                          "join": join_id, "command": command})
+    print(JOIN_LINE.format(login=member, url=url, fingerprint=fingerprint, join_id=join_id) + "\n")
     print(f"This window waits for their computer; leave it open. Their {_word_count()} words come back to you "
           "by message.")
     waiting = {"wait": wait} if wait is not None else {}
-    computer = invite.invite_member(opened, member, groups, display, confirm=confirm, say=say, **waiting)
+    computer = invite.invite_member(opened, member, groups, display, allow=allow, say=say, join_id=join_id,
+                                    **waiting)
     if relay is not None:  # design 8.7: their setup leaves the computer's relay key; it is added here
         print(f"Waiting for {member}/{computer}'s relay key (their setup sends it by itself).")
         relay_join.admit_waiting(opened, member, computer, say=say, **waiting)
@@ -528,11 +545,11 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
     return 0
 
 
-def _add_computer(store, display, wait=None, confirm=None, say=print) -> int:
+def _add_computer(store, display, wait=None, ask=None, say=print, allow=None) -> int:
     """One of the person's computers: own_computer.add_computer (brain-vault add-computer), the one command that
     enrols the new computer in the personal store, the team store and the relay."""
     import own_computer
-    return own_computer.add_computer(store, display, wait=wait, confirm=confirm, say=say)
+    return own_computer.add_computer(store, display, wait=wait, ask=ask, say=say, allow=allow)
 
 
 def _share(args, team_factory=None, personal_factory=None) -> int:
@@ -567,9 +584,10 @@ NEXT_TEAM = ("Next: when the team has a relay, run brain_secrets.py relay-admit 
 
 
 def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=None, display=None, say=print,
-         event=None, relay=None, stage3=None) -> int:
+         event=None, relay=None, stage3=None, allow=None) -> int:
     """Run one command. The hooks (design credential-admin-page.md 1.1): ask opens the masked window,
-    confirm answers a command's own typed prompt, display shows the words window, say takes the progress
+    confirm answers a command's own typed prompt, display shows the words window, allow shows the Allow window
+    of an enrolment (card CARD-20261212-090217; None: secret_window.show_allow), say takes the progress
     lines of a waiting command, event takes the three typed events (print_event, today's text, when None);
     relay is the RelaySide of the Stage 2 commands and team-remove (a new one when None); stage3 is the
     Stage3Side of handover and move (a new one when None)."""
@@ -686,8 +704,7 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
                 print(f"Challenge answered. Compare the {_word_count()} words in the window with the approver's screen; "
                       f"the approver then runs enrol-approve{flag} --request {args.request} again.")
         elif args.command == "enrol-approve":
-            if enrol.approve_step(store, args.request, display=display, confirm=confirm or input,
-                                  say=say) == "answered":
+            if enrol.approve_step(store, args.request, display=display, say=say, allow=allow) == "answered":
                 print(f"Request answered. On the new computer run: brain_secrets.py enrol-request "
                       f"{'--team ' if args.team else ''}--request {args.request}")
             else:
@@ -698,9 +715,9 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
             print("Team trust root fingerprint (compare it on screen when a member joins):")
             print(store.init_team(args.owner))
         elif args.command == "invite":
-            return _invite(store, args.login, args.group, display, confirm=confirm or input, say=say, event=event)
+            return _invite(store, args.login, args.group, display, allow=allow, say=say, event=event)
         elif args.command == "add-computer":
-            return _add_computer(store, display, confirm=confirm or input, say=say)
+            return _add_computer(store, display, ask=confirm or input, say=say, allow=allow)
         elif args.command == "team-admit":
             team_ops.admit(store.open(), args.login, args.group)
             print(f"Admitted {args.login} to " + ", ".join(args.group) + ".")
