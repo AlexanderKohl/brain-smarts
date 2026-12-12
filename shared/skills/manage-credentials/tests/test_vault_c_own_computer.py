@@ -430,5 +430,58 @@ class ForgetTest(TeamByInviteCase):
         self.assertTrue(self.personal_has(NEW))
 
 
+class ForgetRecheckTest(TeamByInviteCase):
+    """Review 1, L3: what the Allow window said is checked again at commit; a change while it is open refuses."""
+    forget = ForgetTest.forget
+
+    def while_open(self, action):
+        """The Allow window: records, lets the change happen while it is open, then allows."""
+        spy = AllowSpy()
+
+        def window(body, words, note):
+            action()
+            return spy(body, words, note)
+        window.calls = spy.calls
+        return window
+
+    def other_keys(self):
+        from secret_store import policy as policy_ops
+        from secret_store import team as team_ops
+        x, e = enrol.keys.generate_key_pairs()
+        keys = policy_ops.public_entry(x.public_key(), e.public_key())
+
+        def change(doc):
+            doc["people"][PERSON]["computers"][NEW] = keys
+        team_ops._transact(self.personal.open(), change)
+        return keys
+
+    def test_keys_replaced_while_the_window_is_open_refuse_and_change_nothing(self):
+        self.first_run()
+        replaced = []
+        code, text, allow = self.forget(["--forget", NEW], self.while_open(lambda: replaced.append(self.other_keys())))
+        self.assertEqual(code, 1, text)
+        self.assertEqual(len(allow.calls), 1)
+        self.assertIn(own_computer.FORGET_OTHER_KEYS.format(login=PERSON, computer=NEW), text)
+        self.assertNotIn("\u2014", own_computer.FORGET_OTHER_KEYS)
+        self.assertEqual(self.keys_of(self.personal), replaced[0])  # the computer now there stays
+        self.assertIsNotNone(self.record())
+        self.assertNotIn("is no longer in your personal store: from now on", text)
+
+    def test_the_team_store_holding_it_once_the_window_is_open_refuses_and_change_nothing(self):
+        self.first_run()
+        before = self.keys_of(self.personal)
+        code, text, allow = self.forget(["--forget", NEW],
+                                        self.while_open(lambda: self.enrol(self.team, self.new_team, self.team_pin)))
+        self.assertEqual(code, 1, text)
+        self.assertEqual(len(allow.calls), 1)
+        self.assertIn("Not in the team store.", allow.calls[0][0])  # what the window said
+        self.assertIn(own_computer.FORGET_NOW_IN_TEAM.format(login=PERSON, computer=NEW), text)
+        self.assertNotIn("\u2014", own_computer.FORGET_NOW_IN_TEAM)
+        self.assertNotIn("staff", own_computer.FORGET_NOW_IN_TEAM)
+        self.assertIn((PERSON, NEW), self.team.open().policy.computers)
+        self.assertEqual(self.keys_of(self.personal), before)
+        self.assertIsNotNone(self.record())
+
+
 if __name__ == "__main__":
     unittest.main()

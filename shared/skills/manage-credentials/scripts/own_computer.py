@@ -40,7 +40,7 @@ TEAM_BY_INVITE = ("Missing here: administrator of the team store. The team step 
                   "its line, and you paste it on the new computer once this personal step is done; its Allow window "
                   "shows them the words your new computer shows you.")
 DONE_BY_INVITE = ("Done: {login}/{computer} is in your personal store and, through the administrator's invitation, "
-                  "in the team store; the relay is theirs too. Nothing more to do here.")
+                  "in the team store. Nothing more to do here.")  # relay.json is not read here (review 1, L7)
 OTHER_KEYS_IN_TEAM = ("The team store holds a {login}/{computer} with other keys than your personal store's; an "
                       "administrator removes that one (brain_secrets.py team-remove --login {login} --computer "
                       "{computer}) before the new one is invited.")
@@ -60,6 +60,10 @@ FORGET_ONLY_WAITING = ("--forget gives up only a new computer of yours that is i
 FORGET_NOTE = ("What it already read stays readable to whoever holds it. If the computer is lost, change those "
                "secrets at their providers.")
 FORGET_REFUSED = "Nothing was forgotten."
+FORGET_OTHER_KEYS = ("{login}/{computer} is no longer in your personal store with the keys the window showed; nothing "
+                     "was forgotten. Run brain-vault add-computer --forget {computer} again to see it as it is now.")
+FORGET_NOW_IN_TEAM = ("{login}/{computer} is no longer only in your personal store: the team store now holds it, so "
+                      "nothing was forgotten. ") + FORGET_TEAM
 FORGET_REFRESHER = "{login}/{computer} refreshes grant {grant}; move its refresher first, then forget it."
 FORGOTTEN = ("{login}/{computer} is no longer in your personal store: from now on it cannot read what changes. What it "
              "could read before stays readable to whoever holds it; if the computer is lost, change these secrets at "
@@ -416,6 +420,7 @@ def forget_computer(store: Any, computer: str, say: Callable[[str], None] = prin
         if refresher.get("person") == person and refresher.get("computer") == computer:
             refuse(FORGET_REFRESHER.format(login=person, computer=computer, grant=grant))
             return 1
+    shown_keys = mine[computer]  # the keys the window below stands for (review 1, L3)
     enc = opened.policy.computers[(person, computer)][0]
     names = team_ops.entry_names(opened)
     exposed = sorted({names[oid] for oid in opened.checkpoint.objects
@@ -434,6 +439,12 @@ def forget_computer(store: Any, computer: str, say: Callable[[str], None] = prin
         entry = doc["people"][person]
         if computer not in entry["computers"]:
             raise SecretStoreError(f"{person}/{computer} is no longer in your personal store")
+        # Review 1, L3: at commit, what the window said still holds: the same keys, and not in the team store (the
+        # team policy read again here, inside the commit, so a retry after a conflict reads it again too).
+        if entry["computers"][computer] != shown_keys:
+            raise SecretStoreError(FORGET_OTHER_KEYS.format(login=person, computer=computer))
+        if team is not None and (person, computer) in team.open().policy.computers:
+            raise SecretStoreError(FORGET_NOW_IN_TEAM.format(login=person, computer=computer))
         del entry["computers"][computer]
         if computer in entry.get("disabled_refresher", []):
             entry["disabled_refresher"].remove(computer)

@@ -158,11 +158,9 @@ class OlderVersionTest(unittest.TestCase):
             self.assertFalse(any(brain_vault_join.OLDER_VERSION in line for line in lines), said)
         code, lines, err = self.run_main(saying(ended_unanswered))  # X12: never answered
         self.assertEqual(code, 1)
-        self.assertEqual(sum(brain_vault_join.OLDER_VERSION in line for line in lines), 1)
-        self.assertIn(brain_vault_join.OLDER_VERSION, err)
+        self.assertEqual(("\n".join(lines) + err).count(brain_vault_join.OLDER_VERSION), 1)  # once (T25)
         _code, lines, err = self.run_main(saying(ended_unanswered), ["--team-words"])  # stage 2a C8: --team-words
-        self.assertIn(brain_vault_join.OLDER_VERSION, err)  # carries root too, so an older approver never answers
-        self.assertEqual(sum(brain_vault_join.OLDER_VERSION in line for line in lines), 1)
+        self.assertEqual(("\n".join(lines) + err).count(brain_vault_join.OLDER_VERSION), 1)  # carries root too
 
     def test_a_words_window_join_does_not_name_it(self):  # finding 3: its request has the 2.1.x shape
         ended_unanswered, = self.need("ENDED_UNANSWERED")
@@ -171,8 +169,7 @@ class OlderVersionTest(unittest.TestCase):
             setup.say("    " + ended_unanswered + " It will show new words.")
             raise SecretStoreError("the team enrolment did not finish within 120 minutes; run the setup again")
         _code, lines, err = self.run_main(join_own, ["--team-words"])  # stage 2a C8: a --team request carries root
-        self.assertIn(brain_vault_join.OLDER_VERSION, err)
-        self.assertEqual(sum(brain_vault_join.OLDER_VERSION in line for line in lines), 1)
+        self.assertEqual(("\n".join(lines) + err).count(brain_vault_join.OLDER_VERSION), 1)
 
     def test_another_stop_does_not_name_it(self):
         def join_own(_setup):

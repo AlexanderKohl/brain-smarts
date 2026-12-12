@@ -257,7 +257,7 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
     except Exception as error:  # noqa: BLE001 - only the expected kinds are reported plainly
         if not isinstance(error, errors):
             raise
-        older = carried and TIMED_OUT in str(error) and not said["answered"]  # X12: on the stop line too
+        older = (carried and TIMED_OUT in str(error) and not said["answered"] and not said["older"])  # once (T25)
         print(f"Join stopped: {error}" + (f" {OLDER_VERSION}" if older else ""), file=sys.stderr)
         if record is not None:
             print(GRANTED.format(**_granted(setup)), file=sys.stderr)  # X12, X13: what this computer holds, from the stores
