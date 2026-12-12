@@ -86,10 +86,16 @@ def admitted(clone: Path, person: str, computer: str, public: str, policy: Any) 
     return doc["computers"].get(person, {}).get(computer) == public
 
 
+# Card CARD-20261212-090217, C11: who adds the key, named by the caller (an administrator's invitation, or the
+# person's own computer that approves the join).
+RELAY_WAIT = "This computer's relay key is made; waiting for {who} to add it."
+
+
 def join_relay(team: Any, github: Any, team_url: str, clone: Path, say: Callable[[str], None] = print,
                poll: float = POLL, wait: float = WAIT, clock: Callable[[], float] = time.time,
-               sleep: Callable[[float], None] = time.sleep) -> None:
-    """The member's whole part: invitation, clone, key, enrolment, and the wait for the administrator."""
+               sleep: Callable[[float], None] = time.sleep, who: str = "the administrator's computer") -> None:
+    """The member's whole part: invitation, clone, key, enrolment, and the wait for the computer that adds the key
+    (who, said in RELAY_WAIT)."""
     from . import keys
     repository = relay_repository(github.repository_of(team_url))
     deadline = clock() + wait
@@ -110,7 +116,7 @@ def join_relay(team: Any, github: Any, team_url: str, clone: Path, say: Callable
         return
     leave_enrolment(team)
     public = keys.public_text(keys.load(me.person, me.computer))
-    say("This computer's relay key is made; waiting for the administrator's computer to add it.")
+    say(RELAY_WAIT.format(who=who))
     while not admitted(clone, me.person, me.computer, public, team.policy):
         if clock() > deadline:
             raise SecretStoreError("the administrator's computer did not add this computer to the relay in time; "

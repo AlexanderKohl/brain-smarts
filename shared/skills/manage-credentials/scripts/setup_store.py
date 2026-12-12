@@ -249,6 +249,13 @@ class Setup:
         on = {"enabled": True} if force_on else {}
         return SecretStore(brain_root=self.root, **on), TeamStore(brain_root=self.root, **on)
 
+    @property
+    def checkpoint_dir(self) -> Path:
+        """The personal store's state folder (its checkpoint, pin and enrolment records), read from the
+        configuration even while the store is switched off; brain-vault join keeps its join record beneath it."""
+        personal, _team = self.stores(force_on=True)
+        return Path(personal.config["checkpoint_dir"])
+
     # -- helpers ----------------------------------------------------------------------------------
     @contextmanager
     def step(self, text: str) -> Iterator[None]:
@@ -482,7 +489,12 @@ class Setup:
                     raise SetupError(f"the migration stopped (code {code}; see the lines above). Nothing more "
                                      "was changed; run this command again once it is fixed")
 
-    def join(self, url: str, fingerprint: str | None) -> list[str]:
+    def join(self, url: str, fingerprint: str | None, join_id: str | None = None,
+             after_team: Callable[[], None] | None = None) -> list[str]:
+        """A colleague joins the team store and its relay. join_id (the invitation line's, card CARD-20261212-090217
+        C8) is carried by the team request so the administrator's invite answers the request its own line produced;
+        with the fingerprint given no question is asked. after_team is called once this computer is in the team
+        store, before the relay step (brain-vault join's record)."""
         repository = self.github.repository_of(url)
         if self.github.can_write(repository):
             self.skip(f"Getting access to {repository} on GitHub")
@@ -504,12 +516,14 @@ class Setup:
                 raise SetupError("no fingerprint was given; nothing was requested")
         from secret_store import invite
         with self.step("Joining the team store (a words window opens: send its six words to the administrator)"):
-            groups = invite.join_team(team, fingerprint, say=lambda text: self.say("    " + text))
+            groups = invite.join_team(team, fingerprint, join_id=join_id, say=lambda text: self.say("    " + text))
             self.say(f"    You are in: {', '.join(groups)}")
+        if after_team is not None:
+            after_team()
         from team_relay import join as relay_join
         with self.step("Joining the team credential relay (nothing to do: the administrator's computer adds you)"):
             relay_join.join_relay(team, self.github, url, self.relay_clone(),
-                                  say=lambda text: self.say("    " + text))
+                                  say=lambda text: self.say("    " + text), who="the administrator's computer")
         return groups
 
     def _remove_new_team_clone(self, clone: Path) -> None:
@@ -579,7 +593,8 @@ class Setup:
         self.say(f"    You are in: {', '.join(groups)}" if groups else
                  "    This computer is in the team store; to see team entries, an administrator adds you to a group.")
         with self.step("Joining the team credential relay (nothing to do: your other computer adds you)"):
-            relay_join.join_relay(team, self.github, url, self.relay_clone(), say=say)
+            relay_join.join_relay(team, self.github, url, self.relay_clone(), say=say,
+                                  who="the computer that approves this join")
         return groups
 
     def restart_agent(self, team: bool) -> None:

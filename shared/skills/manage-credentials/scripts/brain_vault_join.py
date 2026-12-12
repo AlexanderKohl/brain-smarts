@@ -2,6 +2,12 @@
 stage1-plan.md 1, 8).
 
   brain-vault join [--personal-fingerprint P] [--team URL --team-fingerprint F] [--team-words]
+  brain-vault join --login L --team URL --team-fingerprint F --join ID [--personal-fingerprint P]
+
+The second form is a colleague's one join (card CARD-20261212-090217, C8): the line an administrator's invite prints.
+It asks nothing, checks the GitHub login against L first, and keeps a join record (checkpoint_dir/enrolment/
+join-<ID>.json: names, a fingerprint, its state and step names, no secret) so the same line resumes after a stop; a
+stop says what was granted so far, read from the stores.
 
 Run on the new computer, with the line brain-vault add-computer printed on your other computer. Composed from
 setup_store.py's steps, each skipped when the stores show it done, so the command can be run again after a stop:
@@ -12,6 +18,9 @@ in the team store (with --team, no window: your other computer checks the reques
 
 from __future__ import annotations
 
+import datetime
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -19,14 +28,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import setup_store  # noqa: E402
 
-USAGE = "Usage: brain-vault join [--personal-fingerprint P] [--team URL --team-fingerprint F] [--team-words]"
-FLAGS = ("--personal-fingerprint", "--team", "--team-fingerprint")
-# A 2.1.x approver refuses a request that carries the trust root (plan 8, finding 1) and cannot be changed, so the
-# joining side says it when its request is ended unanswered or its wait runs out with no answer ever seen: on the
-# silent path only, the one request a 2.1.x approver could be asked to answer with the root in it (stage 1 review,
-# finding 3). An answer means the other computer is not an older version (card CARD-20261211-054345, C5).
-OLDER_VERSION = ("If the other computer runs an older Vault version, update it there first (the tray offers the "
+USAGE = ("Usage: brain-vault join [--personal-fingerprint P] [--team URL --team-fingerprint F] [--team-words]\n"
+         "       brain-vault join --login L --team URL --team-fingerprint F --join ID [--personal-fingerprint P]")
+FLAGS = ("--personal-fingerprint", "--team", "--team-fingerprint", "--login", "--join")
+# A 2.1.x approver refuses a request that carries the trust root (plan 8, finding 1), and a 2.2.x one a request that
+# carries a join id (card CARD-20261212-090217, C10); neither can be changed, so the joining side says it once when
+# a request carrying either is ended unanswered or its wait runs out with no answer ever seen. An answer means the
+# other computer is not an older version (card CARD-20261211-054345, C5).
+OLDER_VERSION = ("If the approving computer runs an older Vault version, update it there first (the tray offers the "
                  "update), then run this again.")
+# The colleague's one join (card CARD-20261212-090217, C8 and C12).
+JOIN_ID = re.compile(r"[0-9a-f]{16}")
+JOIN_STEPS = ("login", "personal", "team", "relay", "agent")
+STATES = ("open", "consumed", "cancelled")
+WRONG_LOGIN = ("This computer is signed in to GitHub as {person}; this line is for {login}. Sign gh in as {login} "
+               "(gh auth login) and paste the line again.")
+CANCELLED = "The earlier join {old} for this team is cancelled; this line's join {id} continues from what is done."
+ALREADY = "Join {id} is done on this computer; nothing to do. brain-vault check shows what this computer has."
+NEED_PERSONAL = ("Your personal store exists on another computer: run brain-vault add-computer there, paste its line "
+                 "here first, then paste this one again.")
+GRANTED = ("Granted so far: personal store {personal}; team store {team}; relay {relay}. Paste the same line again "
+           "to continue.")
+NOT_WRITTEN = "the join record could not be written ({error}); paste the line again"
 ENDED = "ended before any computer answered it"  # invite.ENDED_UNANSWERED: a request ended or expired unanswered
 TIMED_OUT = "did not finish within"  # invite._tick's sentence when the wait runs out
 # Parts of invite.ANSWERED and invite.ENDED_ANSWERED, matched as text: secret_store is imported only after
@@ -67,7 +90,99 @@ def parse(words: list[str]) -> dict | None:
             return None
     if ("--team" in found) != ("--team-fingerprint" in found):
         return None
+    if ("--login" in found) != ("--join" in found):  # the colleague's line carries both, never one alone
+        return None
+    if "--join" in found and not (JOIN_ID.fullmatch(found["--join"]) and "--team" in found
+                                  and not found["--team-words"]):
+        return None
     return found
+
+
+class JoinRecord:
+    """checkpoint_dir/enrolment/join-<ID>.json on the joining computer: the line's names and fingerprint, its state
+    (open, consumed, cancelled) and the steps done in this run. Never the source of what was granted (GRANTED reads
+    the stores); a record of another shape is ignored and rewritten."""
+
+    def __init__(self, folder: Path, join_id: str, login: str, team: str, fingerprint: str) -> None:
+        self.folder, self.id = Path(folder) / "enrolment", join_id
+        self.path = self.folder / f"join-{join_id}.json"
+        self.data = {"id": join_id, "login": login, "team": team, "team_fingerprint": fingerprint, "state": "open",
+                     "done": [], "started": _now(), "updated": _now()}
+
+    @staticmethod
+    def _read(path: Path) -> dict | None:
+        try:
+            data = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            return None
+        fields = {"id", "login", "team", "team_fingerprint", "state", "done", "started", "updated"}
+        if not (isinstance(data, dict) and set(data) == fields and data["state"] in STATES
+                and all(isinstance(data[k], str) for k in fields - {"done"}) and isinstance(data["done"], list)
+                and all(step in JOIN_STEPS for step in data["done"]) and JOIN_ID.fullmatch(data["id"])
+                and path.name == f"join-{data['id']}.json"):
+            return None
+        return data
+
+    def _write(self, path: Path, data: dict) -> None:
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+        except OSError as error:
+            raise setup_store.SetupError(NOT_WRITTEN.format(error=error)) from None
+
+    def begin(self, say) -> bool:
+        """Cancels another open join for this team, then opens this one (done: login). False when this id is
+        consumed here already (ALREADY said)."""
+        mine = self._read(self.path)
+        if mine is not None and mine["state"] == "consumed":
+            say(ALREADY.format(id=self.id))
+            return False
+        if self.folder.is_dir():
+            for path in sorted(self.folder.glob("join-*.json")):
+                other = self._read(path)
+                if path == self.path or other is None or other["state"] != "open" or other["team"] != self.data["team"]:
+                    continue
+                other.update(state="cancelled", updated=_now())
+                self._write(path, other)
+                say(CANCELLED.format(old=other["id"], id=self.id))
+        if mine is not None:
+            self.data["started"] = mine["started"]
+        self.step("login")
+        return True
+
+    def step(self, name: str, state: str = "open") -> None:
+        if name not in self.data["done"]:
+            self.data["done"].append(name)
+        self.data.update(state=state, updated=_now())
+        self._write(self.path, self.data)
+
+
+def _now() -> str:
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _granted(setup) -> str:
+    """What this computer holds, read from the stores (never from the join record): its personal store, the team
+    store with its templates, and the relay. Anything that cannot be read counts as not granted."""
+    personal = team = relay = "no"
+    try:
+        personal = "yes" if setup.own_store_ready() else "no"
+    except Exception:  # noqa: BLE001 - a store that cannot be read is reported as not granted
+        pass
+    try:
+        _personal, store = setup.stores()
+        opened = store.open()
+        me = (opened.config["person"], opened.config["computer"])
+        if me in opened.policy.computers:
+            from secret_store import invite
+            team = f"yes (templates: {', '.join(invite.groups_of(opened, me[0])) or 'none'})"
+            from team_relay import join as relay_join
+            from team_relay import keys
+            public = keys.public_text(keys.load(*me))
+            relay = "yes" if relay_join.admitted(setup.relay_clone(), *me, public, opened.policy) else "no"
+    except Exception:  # noqa: BLE001 - as above
+        pass
+    return GRANTED.format(personal=personal, team=team, relay=relay)
 
 
 def main(words: list[str] | None = None, setup: setup_store.Setup | None = None, platform: str = sys.platform) -> int:
@@ -86,7 +201,10 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
         setup = setup_store.Setup(installed if setup_store._from_copy(installed) else setup_store._brain_root(),
                                   installed=installed, platform=platform)
     errors: tuple = (setup_store.SetupError, team_github.GitHubError)
-    silent = "--team" in args and not args["--team-words"]
+    colleague = "--login" in args
+    # The request names the trust root on every --team line (by key, with or without words) and carries the join id
+    # on the colleague's line: an older approver never answers either (C10).
+    carried = "--team" in args
     said = {"older": False, "answered": False}
     plain_say = setup.say
 
@@ -94,10 +212,11 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
         plain_say(text)
         if any(mark in text for mark in ANSWERED_MARKS):
             said["answered"] = True
-        if silent and ENDED in text and not said["older"]:  # the first request ended unanswered: once, after its sentence
+        if carried and ENDED in text and not said["older"]:  # the first request ended unanswered: once, after it
             said["older"] = True
             plain_say("    " + OLDER_VERSION)
     setup.say = say
+    record = None
     try:
         if setup.tray:
             setup.tray_command()  # Windows: refuses, with its sentence, without an installed copy
@@ -106,6 +225,15 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
         from secret_store import SecretStoreError
         errors = (*errors, SecretStoreError, CredentialError)
         person = setup.person()
+        if colleague:
+            if person != args["--login"]:  # X21: nothing written, no record
+                raise setup_store.SetupError(WRONG_LOGIN.format(person=person, login=args["--login"]))
+            opening = JoinRecord(setup.checkpoint_dir, args["--join"], args["--login"], args["--team"],
+                                 args["--team-fingerprint"])
+            if not opening.begin(say):  # NOT_WRITTEN before anything else when the record cannot be written
+                return 0  # ALREADY
+            record = opening
+            return _colleague(setup, person, args, record)
         setup.switch_on(person)
         if setup.own_store_ready():
             setup.skip("Your personal store")
@@ -123,9 +251,35 @@ def main(words: list[str] | None = None, setup: setup_store.Setup | None = None,
     except Exception as error:  # noqa: BLE001 - only the expected kinds are reported plainly
         if not isinstance(error, errors):
             raise
-        older = silent and TIMED_OUT in str(error) and not said["answered"]
+        older = (carried and TIMED_OUT in str(error) and not said["answered"] and not said["older"])
         print(f"Join stopped: {error}" + (f" {OLDER_VERSION}" if older else ""), file=sys.stderr)
+        if record is not None:
+            print(_granted(setup), file=sys.stderr)  # X12, X13: what this computer holds, from the stores
         return 1
+    return 0
+
+
+def _colleague(setup, person: str, args: dict, record: JoinRecord) -> int:
+    """The colleague's line after the login check (C8 steps 3 and 4): every step skipped when the stores show it
+    done, so the same line resumes; the record names the steps of this run and ends consumed."""
+    setup.switch_on(person)
+    if setup.own_store_ready():  # a second computer that pasted its own add-computer line first (C6)
+        setup.skip("Your personal store")
+    elif setup.joins_existing_store(person):
+        fingerprint = args.get("--personal-fingerprint")
+        if not fingerprint:
+            raise setup_store.SetupError(NEED_PERSONAL)  # X22: the record stays open with ["login"]
+        setup.add_this_computer(f"{person}/brain-secrets", fingerprint=fingerprint)
+    else:
+        setup.personal_store(person, joining=False)  # the recovery words window, as today
+    record.step("personal")
+    groups = setup.join(args["--team"], args["--team-fingerprint"], join_id=args["--join"],
+                        after_team=lambda: record.step("team"))
+    record.step("team")
+    record.step("relay")
+    setup.restart_agent(team=True)
+    setup.entries(groups)
+    record.step("agent", state="consumed")
     return 0
 
 

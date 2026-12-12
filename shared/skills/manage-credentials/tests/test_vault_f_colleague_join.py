@@ -3,7 +3,7 @@
 checkpoint_dir/enrolment/join-<ID>.json goes open, consumed or cancelled, a stop reports what was granted from the
 stores, and the join id reaches invite.join_team through Setup.join. With E19 and E32 on the administrator's side:
 an existing person's new computer is answered through the invitation's join id, its words in the Allow window, and
-never admitted to a template (C5). A fake Setup or test_setup_store.py's FakeSetup on the joining side; real
+never admitted to a template (C5); ThreeRunsTest plays E19's three runs on one set of stores. A fake Setup or test_setup_store.py's FakeSetup on the joining side; real
 throwaway stores on the administrator's side. Every name and value is fictional."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import contextlib
@@ -23,10 +23,12 @@ from test_secret_store_team import TeamCase, match
 from test_setup_store import FakeGitHub, FakeSetup
 from test_stage2_documents_access import THIRD, to_templates
 from test_vault_f_allow import JOIN_ID, Spy, _Stop
+from test_vault_c_own_computer import NEW as OWN_NEW, PERSON as OWN_PERSON, TeamByInviteCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import brain_vault_join  # noqa: E402
 import console_check  # noqa: E402
+import own_computer  # noqa: E402
 import setup_store  # noqa: E402
 from secret_store import SecretStoreError, enrol, invite  # noqa: E402
 from secret_store import team as team_ops  # noqa: E402
@@ -219,6 +221,51 @@ class SecondComputerTest(AdministratorSideCase):
         setup.add_this_computer.assert_not_called()
         self.assertEqual(setup.join.call_args.kwargs.get("join_id"), JOIN_ID)
         self.assertEqual(joining.record()["state"], "consumed")
+
+
+class ThreeRunsTest(TeamByInviteCase):
+    def test_e19_three_runs_add_computer_the_invitation_and_the_second_paste(self):  # T28, E19 end to end
+        self.first_run()  # run 1, on the first computer: today's line, TEAM_BY_INVITE, the record ["personal"]
+        self.assertIn(self.text("TEAM_BY_INVITE"), self.said)
+        self.assertNotIn((OWN_PERSON, OWN_NEW), self.team.open().policy.computers)
+
+        rids = {}
+
+        def play(clock):  # the new computer's second paste: a team request with the join id and no root
+            if "rid" not in rids:
+                rids["rid"] = enrol.request(self.new_team, self.team_pin, clock.now, join=JOIN_ID)
+                return
+            try:
+                enrol.prove(self.new_team, rids["rid"], display=match, now=clock.now)
+            except SecretStoreError:
+                pass
+            if clock.ticks > 30:
+                raise _Stop()
+        clock, said, spy = Clock(play), [], Spy()
+        with mock.patch.object(enrol, "request", wraps=enrol.request) as requested:
+            computer = invite.invite_member(self.team, OWN_PERSON, [], match, allow=spy.allow, join_id=JOIN_ID,
+                                            say=said.append, clock=clock, sleep=clock.sleep)  # run 2, the invitation
+        self.assertEqual(computer, OWN_NEW)
+        self.assertEqual(requested.call_args.kwargs.get("join"), JOIN_ID)
+        self.assertFalse(requested.call_args.kwargs.get("root", False))
+        self.assertEqual(len(spy.calls), 1)  # one Allow window, the words lap shows in it
+        self.assertEqual(len(spy.calls[0][1]), enrol.WORD_COUNT)
+        self.assertIn((OWN_PERSON, OWN_NEW), self.team.open().policy.computers)
+
+        joining = ColleagueCase("run")  # the joining side of the second paste: the personal store skipped
+        joining.setUp()
+        self.addCleanup(shutil.rmtree, joining.root, ignore_errors=True)
+        setup = joining.make_setup(person=OWN_PERSON, own_ready=True)
+        code, text = joining.run_main(line(login=OWN_PERSON), setup)
+        self.assertEqual(code, 0, text)
+        setup.personal_store.assert_not_called()
+        self.assertEqual(joining.record()["state"], "consumed")
+
+        self.said.clear()  # run 3, on the first computer again: the record dropped, DONE_BY_INVITE, 0
+        with mock.patch.object(own_computer, "_is_admin", return_value=False):
+            self.assertEqual(self.add_allow(Clock()), 0)
+        self.assertEqual(self.said, [self.text("DONE_BY_INVITE")])
+        self.assertIsNone(self.record())
 
 
 class NoTemplateTest(AdministratorSideCase):

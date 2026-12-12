@@ -152,7 +152,7 @@ def _installed_python(installed: Path | None) -> Path | None:
 
 
 def _python_item(installed: Path | None) -> tuple[Item, list[str] | None]:
-    name = "Connectors' Python"
+    name = "Python for the connectors"
     python = _installed_python(installed)
     if python is None:
         return Item(name, False, NO_INSTALLED), None
@@ -199,7 +199,7 @@ def _install(python: str, missing: list[str], environ: Mapping[str, str]) -> Non
 
 
 def _packages_item(python: list[str] | None, environ: Mapping[str, str]) -> Item:
-    name = "Locked packages there"
+    name = "Packages the connectors need"
     if python is None:
         return Item(name, False, "There is no connectors' Python to check.")
     from install import deps
@@ -251,16 +251,16 @@ def _relay_items(setup, team, opened, url: str) -> list[Item]:
     person, computer = team.config["person"], team.config["computer"]
     sentence = NOT_ADMITTED.format(login=person, computer=computer)
     if opened is None:
-        relay = Item("relay.json names this key", False, sentence)
+        relay = Item("The relay knows this computer", False, sentence)
     elif not has_clone:
-        relay = Item("relay.json names this key", False, "The relay clone is missing; run brain-vault check --fix.")
+        relay = Item("The relay knows this computer", False, "The relay clone is missing; run brain-vault check --fix.")
     else:
         try:
             public = _relay_public(person, computer)
         except SecretStoreError:
-            relay = Item("relay.json names this key", False, sentence)
+            relay = Item("The relay knows this computer", False, sentence)
         else:
-            relay = Item("relay.json names this key", _admitted(clone, person, computer, public, opened.policy),
+            relay = Item("The relay knows this computer", _admitted(clone, person, computer, public, opened.policy),
                          "")
             if not relay.ok:
                 relay.sentence = sentence
