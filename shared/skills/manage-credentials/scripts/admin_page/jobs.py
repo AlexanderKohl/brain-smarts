@@ -1,6 +1,6 @@
 """Jobs of the admin page (design credential-admin-page.md 1.1 and 1.4): one form submission runs
-today's command, brain_secrets.main(argv, ask=, confirm=, display=, event=), in a job thread, with
-the four hooks rebound and the fifth, event, recorded as a typed event.
+today's command, brain_secrets.main(argv, ask=, confirm=, display=, allow=, event=), in a job thread, with
+the five hooks rebound and the sixth, event, recorded as a typed event.
 
   runner = jobs.Runner(main=None, host=None, echo=None)
                                     main: brain_secrets.main when None; host: a windows.Host;
@@ -8,7 +8,9 @@ the four hooks rebound and the fifth, event, recorded as a typed event.
   runner.start(command, argv, fields) -> job     one job at a time, else codes.Refused("job-running")
   runner.answer(job_id, prompt_id, text) -> job  only the waiting prompt's one-use id; a late or
                                     mis-addressed answer is codes.Refused("wrong-prompt") and the job
-                                    keeps waiting; an approve prompt takes "approve" or "reject"
+                                    keeps waiting; an approve prompt takes "approve" or "reject"; an
+                                    allow prompt takes nothing (codes.Refused("bad-request")): the Allow
+                                    window on this computer answers it
   runner.cancel(job_id) -> job      only while the job waits for the page or a window, else
                                     codes.Refused("not-waiting"); the waiting hook raises JobCancelled
   runner.get(job_id) -> job         codes.Refused("no-job") for an unknown id
@@ -21,7 +23,9 @@ terminal has those). Rejection returns each callback's own value: ask None, conf
 False. Cancel raises JobCancelled, a BaseException, so no `except Exception` or `except
 SecretStoreError` in a command catches it. The words window offers Approve only once the host reports
 the window on the screen; a window that cannot open raises NoWindow, so the job fails with "no-window"
-(1.7) and the command never counts it as words that did not match.
+(1.7) and the command never counts it as words that did not match. The allow hook (card stage 2a, C9)
+opens the host's Allow window with the window body and the words or the note; the page shows its text
+with no button, and only the window's Allow (True) or Refuse (False) answers it.
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ from typing import Any, Callable
 
 from . import codes
 from .codes import Refused
-from .windows import ASK, WORDS, NoWindow
+from .windows import ALLOW, ASK, WORDS, NoWindow
 
 RUNNING, NEEDS_INPUT, DONE, FAILED, CANCELLED = "running", "needs-input", "done", "failed", "cancelled"
 ACTIVE = (RUNNING, NEEDS_INPUT)
@@ -45,6 +49,7 @@ PROMPT_LIMIT = 2000
 ANSWER_LIMIT = 1000
 FIELD_LIMIT = 300
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+ALLOW_PAGE = "Answer Allow or Refuse in the window on this computer."
 
 
 class JobCancelled(BaseException):
@@ -131,6 +136,8 @@ class Runner:
                 raise Refused("wrong-prompt")
             if type(text) is not str or len(text) > ANSWER_LIMIT:
                 raise Refused("bad-request")
+            if job.prompt["kind"] == "allow":  # only the Allow window on this computer answers it
+                raise Refused("bad-request")
             if job.prompt["kind"] == "approve" and text not in ("approve", "reject"):
                 raise Refused("bad-request")
             job.prompt, job.answer = None, text     # the id is spent
@@ -174,6 +181,7 @@ class Runner:
         hooks = {"ask": lambda title, fields, *_: self._ask(job, title, fields),
                  "confirm": lambda text: self._confirm(job, text),
                  "display": lambda title, words: self._display(job, title, words),
+                 "allow": lambda body, words, note: self._allow(job, body, words, note),
                  "event": lambda kind, params=None: self._event(job, kind, params)}
         main = self._main or _default_main()
         try:
@@ -268,11 +276,39 @@ class Runner:
                 self._leave_page(job)
                 pending.close()
 
+    def _allow(self, job: _Job, body: Any, words: Any, note: Any) -> bool:
+        """The Allow window (C9): the body lines, then a blank line and the words, or the note; shown on this
+        computer only. The page shows ALLOW_PAGE and cannot answer; True only for the window's Allow."""
+        from secret_window import ALLOW_TITLE
+        items = [*(body or []), *(["", *words] if words else [note or ""])]
+        pending = self._window(job, ALLOW, ALLOW_TITLE, items)
+        with self._lock:
+            job.waiting = "window"
+            try:  # the page says where to answer only once the window is on the screen
+                self._wait(job, lambda: pending.shown or pending.done)
+            except JobCancelled:
+                pending.close()
+                raise
+            finally:
+                job.waiting = None
+            if not pending.shown:  # the window could not open: no-window (1.7), nothing allowed
+                pending.close()
+                error = getattr(pending, "error", None)
+                raise error if isinstance(error, NoWindow) else NoWindow()
+            self._code(job, "window-open")
+            self._ask_page(job, "allow", ALLOW_PAGE)
+            try:
+                self._wait(job, lambda: pending.done)
+                return pending.take() is True
+            finally:
+                self._leave_page(job)
+                pending.close()
+
     def _ask_page(self, job: _Job, kind: str, text: str) -> None:
         job.answer = None
         job.prompt = {"id": secrets.token_hex(8), "text": text, "kind": kind}
         job.state, job.waiting = NEEDS_INPUT, "page"
-        self._code(job, "prompt" if kind == "confirm" else "approve")
+        self._code(job, {"confirm": "prompt", "allow": "allow"}.get(kind, "approve"))
 
     def _leave_page(self, job: _Job) -> None:
         job.prompt, job.answer, job.waiting = None, None, None

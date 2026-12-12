@@ -26,7 +26,7 @@ from test_admin_page_forms import sample_fields  # noqa: E402
 TERMINAL = ("done", "failed", "cancelled")
 
 
-def hostile_main(argv, ask, confirm, display, event):
+def hostile_main(argv, ask, confirm, display, event, allow=None):
     """Every hook the command may call, then output and a refusal carrying the sentinel and hostile text."""
     print(fx.SENTINEL, fx.HOSTILE)
     sys.stderr.write(fx.SENTINEL + fx.HOSTILE)
@@ -38,6 +38,7 @@ def hostile_main(argv, ask, confirm, display, event):
         confirm("Type the name again to go on: ")  # the command's own prompt text is shown, by design
     if form in ("invite", "enrol-approve", "add-computer"):
         display("Enrolment words", ["xylophone", "yonder", "zealous", "quaver"])
+        allow(["Person: " + fx.HOSTILE], ["xylophone", "yonder", "zealous", "quaver"], None)  # the Allow window (C9)
     if form in ("invite", "team-remove", "relay-signin"):
         event("invitation", {"login": fx.SENTINEL, "fingerprint": fx.HOSTILE, "address": fx.HOSTILE})
     if len(argv) % 2:

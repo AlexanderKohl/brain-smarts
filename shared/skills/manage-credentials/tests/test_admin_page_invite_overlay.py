@@ -57,20 +57,24 @@ def run_node(calls: list) -> list:
 
 class InviteRun:
     """A jobs.Runner running a command that calls its hooks in _invite's order: the invitation event, a
-    wait of its own for the person's computer, the words window, the typed login, the end."""
+    wait of its own for the person's computer, then the words window (a new person), or, for a person
+    already in the team store (card CARD-20261212-090217 C3), the one Allow window with the words in it
+    where the typed login stood; the end."""
 
-    def __init__(self, approve=True):
+    def __init__(self, existing=False):
         self.host = fx.FakeHost()
         self.arrived = threading.Event()
-        self.approve = approve
 
-        def main(argv, ask=None, confirm=None, display=None, event=None, **_):
+        def main(argv, ask=None, confirm=None, display=None, allow=None, event=None, **_):
             event("invitation", dict(INVITATION))
             self.arrived.wait(10)  # the command waits by itself: no hook, not cancellable
-            if display("ann-example / laptop", ["alpha", "bravo", "charlie", "delta"]) is not True:
+            words = ["alpha", "bravo", "charlie", "delta"]
+            if existing:
+                if allow(["Person: ann-example (not an administrator)", "New computer: laptop"], words, None) \
+                        is not True:
+                    raise SecretStoreError("refused in the Allow window; nothing was enrolled")
+            elif display("ann-example / laptop", words) is not True:
                 raise SecretStoreError("the words did not match")
-            if confirm("Type the login to approve") != "ann-example":
-                raise SecretStoreError("the login typed was not ann-example")
             return 0
 
         self.runner = jobs.Runner(main=main, host=self.host, poll=0.01)
@@ -93,14 +97,19 @@ class Stages(unittest.TestCase):
         snapshots["words"] = run.get()
         self.assertEqual(snapshots["words"]["prompt"]["kind"], "approve")
         run.runner.answer(run.job["id"], snapshots["words"]["prompt"]["id"], "approve")
-        fx.wait_for(lambda: (run.get()["prompt"] or {}).get("kind") == "confirm")
-        snapshots["login"] = run.get()
-        run.runner.answer(run.job["id"], snapshots["login"]["prompt"]["id"], "ann-example")
         fx.wait_for(lambda: run.get()["state"] not in jobs.ACTIVE)
         snapshots[4] = run.get()
+        allowed = InviteRun(existing=True)  # a person already in the team store: the Allow window is stage 3
+        fx.wait_for(lambda: allowed.get()["events"])
+        allowed.arrived.set()
+        fx.wait_for(lambda: (allowed.get()["prompt"] or {}).get("kind") == "allow")
+        snapshots["allow"] = allowed.get()
+        allowed.host.requests[0].resolve(True)  # the host window's Allow
+        fx.wait_for(lambda: allowed.get()["state"] not in jobs.ACTIVE)
+        self.assertEqual(allowed.get()["exit_code"], 0)
         before = dict(snapshots[2], events=[])  # the same job before the command had the invitation
         got = run_node([["stage", before], ["stage", snapshots[2]], ["stage", snapshots["words"]],
-                        ["stage", snapshots["login"]], ["stage", snapshots[4]],
+                        ["stage", snapshots["allow"]], ["stage", snapshots[4]],
                         ["login", before], ["login", snapshots[2]], ["succeeded", snapshots[4]],
                         ["ending", snapshots[4]], ["overlay", snapshots[2]]])
         self.assertEqual(got[:5], [1, 2, 3, 3, 4])

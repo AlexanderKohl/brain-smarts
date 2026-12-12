@@ -1,8 +1,9 @@
 """Jobs, prompts, windows and cancellation of the credential admin page (design credential-admin-page.md
 1.1, 1.4, 1.7 and 1.9, "Thinness" and "Cancellation"; packet 1G).
 
-A job runs today's command with exactly the four hooks rebound; a confirm prompt takes only its own
-one-use id; rejection returns each callback's own value (ask None, confirm "", display False);
+A job runs today's command with exactly the five hooks rebound (allow added by card CARD-20261212-090217
+C9, in place of the typed login of invite, add-computer and enrol-approve); a confirm prompt takes only its own
+one-use id; an allow prompt takes no answer from the page; rejection returns each callback's own value (ask None, confirm "", display False);
 Cancel raises JobCancelled, which no `except Exception` or `except SecretStoreError` in a command
 catches, invite_member's retry handler included, and a cancelled invite reports the invitations as
 still in effect; Cancel is refused while the command polls on its own; the job as the browser sees it
@@ -395,6 +396,7 @@ class Cancel(unittest.TestCase):
 
         class Store:
             policy = Policy()
+            team = True  # a team store: invite_member records whether the person is new (card C5)
 
             def open(self):
                 return self
@@ -423,7 +425,8 @@ class Cancel(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for patch in patches:
                 stack.enter_context(patch)
-            runner = runner_for(main)
+            self.host = fx.FakeHost()
+            runner = runner_for(main, self.host)
             job = runner.start("invite", ["invite", "--login", "bob", "--group", "ops"], {"login": "bob"})
             fx.wait_for(lambda: (runner.get(job["id"])["prompt"] or {}).get("kind") == wait_kind)
             runner.cancel(job["id"])
@@ -446,6 +449,12 @@ class Cancel(unittest.TestCase):
         done = self.run_invite_cancel(approve, "allow")
         self.assertEqual(done["state"], "cancelled")
         self.assertIn("invitations-in-effect", [c["code"] for c in done["codes"]])
+        self.assertEqual([c["code"] for c in done["codes"]][:3], ["started", "window-open", "allow"])
+        self.assertNotIn("prompt", [c["code"] for c in done["codes"]])  # no typed login was asked
+        request, = self.host.requests
+        self.assertEqual(request.kind, windows.ALLOW)
+        self.assertTrue(request.closed)  # Cancel closes the Allow window
+        self.assertEqual(fx.validate(done, JOB), [])
 
     def test_reject_at_the_invite_words_window_keeps_todays_mismatch(self):
         calls = []

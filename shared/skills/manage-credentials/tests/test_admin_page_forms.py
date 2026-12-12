@@ -114,9 +114,9 @@ class EveryForm(unittest.TestCase):
 
     def test_the_hooks_a_form_declares_are_the_commands_own(self):
         for form_id, form in forms.REGISTRY.items():
-            self.assertTrue(set(form.hooks) <= {"ask", "confirm", "display", "event"}, form_id)
+            self.assertTrue(set(form.hooks) <= {"allow", "ask", "confirm", "display", "event"}, form_id)
         self.assertEqual(forms.get("put").hooks, ("ask",))
-        self.assertEqual(forms.get("invite").hooks, ("display", "confirm", "event"))
+        self.assertEqual(forms.get("invite").hooks, ("display", "allow", "event"))  # card CARD-20261212-090217 C9
         self.assertEqual(forms.get("relay-signin").hooks, ("confirm", "event"))
         self.assertEqual(forms.get("team-remove").hooks, ("event",))
 

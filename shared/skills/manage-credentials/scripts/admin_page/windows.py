@@ -4,15 +4,18 @@ background thread, the main thread runs tkinter, one window at a time.
   host = windows.Host()             backend: TkBackend by default, any object with the Backend methods
   host.serve(stop=None)             on the main thread, until host.stop() or the stop event is set
   pending = host.request(kind, title, items)   from a job thread; kind "ask" (items: field names; the
-                                    masked window) or "words" (items: the enrolment words, shown on
-                                    this computer only; the page's Approve and Reject answer them)
+                                    masked window), "words" (items: the enrolment words, shown on
+                                    this computer only; the page's Approve and Reject answer them) or
+                                    "allow" (items: the Allow window's body, then a blank line and the
+                                    words, or the note; only the window's Allow and Refuse answer it)
   pending.wait(timeout) -> bool     True once the window has its answer
   pending.shown                     True once the window is on the screen: the host opened it; a request
                                     that ends without it (pending.error is NoWindow) never showed
   pending.take()                    the answer, once, then forgotten: for "ask" ({field: value}, None)
                                     as secret_window.ask_secrets returns it, or None when the person
                                     closes or cancels the window; for "words" False when the person
-                                    closes it (the page's answer is the job's, not the window's)
+                                    closes it (the page's answer is the job's, not the window's); for
+                                    "allow" True for Allow, False for Refuse, Return, Escape or closing
   pending.close()                   close the window from the job thread (Cancel, or the page answered)
   pending.forget()                  drop an answer nobody will take
 
@@ -28,7 +31,7 @@ import threading
 import time
 from typing import Any
 
-ASK, WORDS = "ask", "words"
+ASK, WORDS, ALLOW = "ask", "words", "allow"
 WORDS_INTRO = ("Compare these words with the words on the other computer's screen, then press Approve or "
                "Reject on the admin page. They are shown only here, never on the page or in the chat.")
 
@@ -107,7 +110,7 @@ class Host:
         self.available = True
 
     def request(self, kind: str, title: str, items: list[str]) -> Pending:
-        if kind not in (ASK, WORDS):
+        if kind not in (ASK, WORDS, ALLOW):
             raise ValueError("unknown window kind")
         if not self.available or self._stop.is_set():
             raise NoWindow()
@@ -226,6 +229,9 @@ class TkBackend:
             clear = getattr(window, "_clear_fields", None)
             if clear is not None:
                 clear()
+            stop_timers = getattr(window, "_stop_timers", None)  # the Allow window's poll
+            if stop_timers is not None:
+                stop_timers()
             try:
                 window.destroy()
             except self.tk.TclError:
@@ -235,7 +241,7 @@ class TkBackend:
         if self.root is None:
             raise NoWindow()
         try:
-            (self._ask if pending.kind == ASK else self._words)(pending)
+            {ASK: self._ask, ALLOW: self._allow}.get(pending.kind, self._words)(pending)
         except self.tk.TclError as error:
             raise NoWindow() from error
 
@@ -314,4 +320,105 @@ class TkBackend:
         window.bind("<Escape>", closed)
         window.protocol("WM_DELETE_WINDOW", closed)
         window.lift()
+        window.update()  # drawn before open() returns, so the host reports it shown only once it is
+
+    def _allow(self, pending: Pending) -> None:
+        """The Allow window of secret_window.show_allow in a Toplevel of the host (card stage 2a, C2 and C9): the
+        same layout, the same AllowGate, the same focus poll read as a Tk path and the same bindings; no forced
+        focus, no -topmost. Resolves True on Allow while armed, False on Refuse, Return, Escape or closing."""
+        from secret_window import (ALLOW, ALLOW_HINT, ALLOW_POLL_MS, ALLOW_TITLE, ALLOW_WORDS, REFUSE,
+                                   AllowGate)
+        tk, items = self.tk, pending.items
+        words = "" in items  # jobs._allow: the body, "" and the words; or the body and the note
+        cut = items.index("") if words else len(items) - 1
+        body, rest = items[:cut], items[cut + 1:] if words else items[cut:]
+        window = tk.Toplevel(self.root)  # not self._window: no -topmost, no lift, no focus_force
+        window.title(pending.title)
+        window.resizable(False, False)
+        pending.handle = window
+        gate = AllowGate()
+        timers: dict[str, Any] = {}
+        state = {"allow": "disabled", "closed": False}
+        frame = tk.Frame(window, padx=16, pady=12)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text=ALLOW_TITLE, font=("TkDefaultFont", 11, "bold"), justify="left",
+                 wraplength=480).pack(anchor="w", pady=(0, 6))
+        for line in body:
+            tk.Label(frame, text=line, justify="left", wraplength=480).pack(anchor="w")
+        if words:  # the words to compare
+            tk.Label(frame, text=ALLOW_WORDS, justify="left", wraplength=480).pack(anchor="w", pady=(8, 4))
+            tk.Label(frame, text="  ".join(rest), font=("Courier", 14, "bold")).pack(pady=(0, 6))
+        else:  # the note (secret_window.ALLOW_OWN)
+            tk.Label(frame, text=rest[0] if rest else "", justify="left", wraplength=480).pack(anchor="w", pady=(8, 4))
+        tk.Label(frame, text=ALLOW_HINT, justify="left", wraplength=480).pack(anchor="w", pady=(0, 8))
+        buttons = tk.Frame(frame)
+        buttons.pack(anchor="e")
+
+        def stop_timers() -> None:
+            state["closed"] = True
+            for name in list(timers):
+                try:
+                    window.after_cancel(timers.pop(name))
+                except tk.TclError:
+                    pass
+
+        window._stop_timers = stop_timers
+
+        def refuse(_event=None) -> None:
+            stop_timers()
+            pending.resolve(False)
+
+        def press_allow() -> None:
+            if state["closed"] or state["allow"] != "normal" or not gate.armed:
+                return
+            stop_timers()
+            pending.resolve(True)
+
+        refuse_button = tk.Button(buttons, text=REFUSE, width=10, command=refuse, default="active")
+        refuse_button.pack(side="left", padx=4)
+        allow_button = tk.Button(buttons, text=ALLOW, width=10, command=press_allow, state="disabled", takefocus=0)
+        allow_button.pack(side="left")
+
+        def set_allow(value: str) -> None:
+            if state["allow"] != value:
+                state["allow"] = value
+                allow_button.config(state=value)
+
+        def poll() -> None:
+            timers.pop("poll", None)
+            try:  # focus on this window or any child of it counts, read as a Tk path
+                path = str(window.tk.call("focus", "-displayof", window._w))
+                gate.focus(path != "" and str(window.tk.call("winfo", "toplevel", path)) == window._w)
+                set_allow("normal" if gate.armed else "disabled")
+            except Exception:  # noqa: BLE001 - any error disarms; the poll goes on while the window stands
+                gate.reset()
+                try:
+                    set_allow("disabled")
+                except Exception:  # noqa: BLE001
+                    state["allow"] = "disabled"
+            finally:
+                if not state["closed"]:
+                    timers["poll"] = window.after(ALLOW_POLL_MS, poll)
+
+        def unmapped(event=None) -> None:
+            if event is not None and event.widget is window:
+                gate.reset()
+                set_allow("disabled")
+
+        def visibility(event=None) -> None:
+            if event is not None and event.widget is window and getattr(event, "state", None) != "VisibilityUnobscured":
+                gate.reset()
+                set_allow("disabled")
+
+        def motion(_event=None) -> None:
+            gate.moved()
+
+        timers["poll"] = window.after(ALLOW_POLL_MS, poll)
+        for key in ("<Return>", "<KP_Enter>", "<Escape>"):
+            window.bind(key, refuse)
+        window.bind("<Unmap>", unmapped)
+        window.bind("<Visibility>", visibility)
+        window.bind("<Motion>", motion)
+        window.protocol("WM_DELETE_WINDOW", refuse)
+        refuse_button.focus_set()
         window.update()  # drawn before open() returns, so the host reports it shown only once it is

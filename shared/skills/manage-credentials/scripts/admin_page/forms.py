@@ -112,7 +112,7 @@ class Form:
     who: str                       # one of WHO
     fields: tuple[Field, ...] = ()
     fixed: tuple[str, ...] = ()    # argv tokens after the command, before the fields
-    hooks: tuple[str, ...] = ()    # the hooks the command calls: ask, confirm, display, event
+    hooks: tuple[str, ...] = ()    # the hooks the command calls: ask, confirm, display, allow, event
     one_of: tuple[str, ...] = ()   # at least one of these fields must be given
 
     def argv(self, fields: Any, identity: Any, spool: Callable[[str], str] | None = None) -> list[str]:
@@ -249,9 +249,10 @@ def _forms() -> list[Form]:
         Form("share-accept-list", "share-accept", "Logins shared with you", personal, own),
         Form("share-accept", "share-accept", "Take a shared login", personal, own,
              (_f("file", "--file", "share-path"), _f("as", "--as", required=False))),
-        Form("add-computer", "add-computer", "Enrol your new computer", personal, own, hooks=("display",)),
+        Form("add-computer", "add-computer", "Enrol your new computer", personal, own,
+             hooks=("display", "allow")),
         Form("enrol-approve", "enrol-approve", "Approve your waiting computer", personal, own, (REQUEST,),
-             hooks=("display", "confirm")),
+             hooks=("display", "allow")),
         Form("handover-release", "handover-release", "Release a sign-in this computer refreshes", personal, own,
              (ENTRY, TO)),
         Form("replace-signin", "replace-signin", "End an uncertain sign-in", personal, admin,
@@ -286,9 +287,9 @@ def _forms() -> list[Form]:
         Form("recovery-package-team", "recovery-package", "Write a fresh team recovery package", team, member,
              fixed=("--team",)),
         Form("invite", "invite", "Invite a person", team, admin, (LOGIN, _f("group", "--group", many=True)),
-             hooks=("display", "confirm", "event")),
+             hooks=("display", "allow", "event")),
         Form("enrol-approve-team", "enrol-approve", "Approve a waiting computer", team, admin, (REQUEST,),
-             fixed=("--team",), hooks=("display", "confirm")),
+             fixed=("--team",), hooks=("display", "allow")),
         Form("team-admit", "team-admit", "Admit a person to their first groups", team, admin,
              (LOGIN, _f("group", "--group", many=True))),
         # team-groups (set, create) is gone in Stage 2 (packet 2E): templates replace groups

@@ -26,7 +26,7 @@
     "state": {"enum": ["running", "needs-input", "done", "failed", "cancelled"]},
     "codes": {
       "type": "array",
-      "description": "In order: started; window-open, prompt and approve as the command waits; then finished with exit_code (done), refused or no-window with reason (failed), or cancelled (and invitations-in-effect for a cancelled invite).",
+      "description": "In order: started; window-open, prompt, approve and allow as the command waits; then finished with exit_code (done), refused or no-window with reason (failed), or cancelled (and invitations-in-effect for a cancelled invite).",
       "items": {"$ref": "code.json#/$defs/job_code"}
     },
     "events": {
@@ -35,7 +35,7 @@
       "items": {"$ref": "code.json#/$defs/event"}
     },
     "prompt": {
-      "description": "While state is needs-input: the one-use id the answer must carry, and either the command's own confirm prompt (kind confirm; the typed text goes back unchanged, empty text declines) or the words window's question (kind approve; answer approve or reject).",
+      "description": "While state is needs-input: the one-use id the answer must carry, and either the command's own confirm prompt (kind confirm; the typed text goes back unchanged, empty text declines) or the words window's question (kind approve; answer approve or reject), or the Allow window's notice (kind allow; the page takes no answer, only the window on this computer answers it).",
       "anyOf": [
         {"type": "null"},
         {
@@ -45,7 +45,7 @@
           "properties": {
             "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
             "text": {"type": "string", "maxLength": 2000},
-            "kind": {"enum": ["confirm", "approve"]}
+            "kind": {"enum": ["confirm", "approve", "allow"]}
           }
         }
       ]

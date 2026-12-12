@@ -92,6 +92,7 @@
     "window-open": "A window is open on this computer. Look for it; it may be behind this browser.",
     "prompt": "The command asks a question below.",
     "approve": "Compare the words in the window on this computer, then approve or reject here.",
+    "allow": "Answer Allow or Refuse in the window on this computer; this page has no button for it.",
     "finished": "Finished.",
     "refused": "The command refused. The terminal that started the page shows why.",
     "cancelled": "Cancelled.",

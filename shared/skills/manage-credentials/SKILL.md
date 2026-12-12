@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.2.1
+  version: 2.3.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-10T15:40:00+10:00
+  updated: 2026-12-12T18:30:00+10:00
 ---
 
 # Credential Management
@@ -544,15 +544,26 @@ old vault is left as it is and never copied over the store, which may be newer.
 With a team store this computer administers, `brain-vault add-computer` run from a terminal also enrols the
 new computer there. On its first run the personal words window says, before "They match" can be pressed, that
 the press also enrols the computer in the team store with everything the login can read there; the team step of
-that same run then asks nothing more, no typed login, and says in one line what it is doing. A rerun, a resume
-after a stop, and "Enrol your new computer" on the admin page still ask for the login to be typed.
+that same run then asks nothing more, no typed login, and says in one line what it is doing. From 2.3.0 a rerun,
+a resume after a stop, and "Enrol your new computer" on the admin page show the Allow window where the typed
+login stood (described below): on a resume it names the new computer by its keys, with no words; on a rerun the
+words are in it. On a computer that is not a team administrator, `add-computer` enrols the new computer in the
+personal store and then says that the team step is an administrator's invitation; once that invitation has gone
+through, the next `add-computer` says the new computer is done and forgets its record. To give up a new computer
+that waits for the invitation (lost, or never invited), run `brain-vault add-computer --forget COMPUTER`: after
+its own Allow window it removes that computer from your personal store, lists what it could read, and the next
+`add-computer` starts fresh. It takes only a computer that is in your personal store and not yet in the team
+store; a computer the team store holds is removed by an administrator (`brain_secrets.py team-remove`).
 
 On an administrator's computer, `python brain_secrets.py invite --login L --group G` invites the
 person on GitHub, prints the message to send them (the team fingerprint and the `setup_store.py
---join` command), then waits: it answers their request, shows the four words to compare with the words
-they send back, enrols the computer and admits the person to their first groups, or to their first templates once the team has
-switched (see *Sharing, requests and the switch to templates*); a second computer of a member keeps what the
-person already has. The fingerprint and the four words are not secrets, so a message app carries
+--join` command) and, from 2.3.0, the one line they paste (`brain-vault join --login L --team URL
+--team-fingerprint F --join ID`), then waits: it answers their request, shows the four words to compare with the
+words they send back, enrols the computer and admits the person to their first groups, or to their first templates
+once the team has switched (see *Sharing, requests and the switch to templates*). The person pastes the line and is
+asked nothing; if it stops, the same line continues and says what was granted so far. For a person already in the
+team store the words are in the Allow window, and the new computer keeps what the person already has: an
+invitation never adds an existing person to a template without a request and that window. The fingerprint and the four words are not secrets, so a message app carries
 them; the person's passphrase and recovery words never leave their own windows. Both ends must finish
 within the enrolment's ten minutes once the request is written, the comparison of the words included;
 an expired request is replaced by a new one (with new words where a words window is shown). `invite` answers only the request it chose
@@ -560,10 +571,23 @@ for that login: if the request changes between choosing and answering, the attem
 stopped between enrolment and admission is finished by running `invite` again.
 
 Before a computer is enrolled (from 0.8.0), the words window and the terminal name the person's login
-and the computer's name. When the person is already in the team, they also say that the new computer
-gets everything that person can read, and whether the person is an administrator; the administrator
-then types the person's login to approve. A wrong login enrols nothing. `invite` and `enrol-approve`
-both ask this way.
+and the computer's name. When the person is already in the team (from 2.3.0), one Allow window takes the place of
+the typed login: it names the person and whether they are an administrator, their computers in the team store
+now, the new computer, the team store, and what it will read (their templates and the number of credentials
+shared with them directly), with the four words to compare in it. Refuse is the default; Allow works only once the
+window has the focus and the pointer has moved over it, after a moment. Refuse, Enter, Escape or closing the window enrols nothing.
+Just before the commit the store checks again that the request has not expired and that what the computer
+would get has not changed; if it has, nothing is enrolled. `invite`, `enrol-approve`, `add-computer` and the
+admin page all ask this way; the admin page opens the window on this computer and shows no button for it.
+
+A colleague's second computer (until stage 2b) joins the team store through an invitation, as their first
+did, with two lines pasted on the new computer. On their first computer they run `brain-vault add-computer`
+and paste its line on the new computer first: that enrols it in their personal store. An administrator then
+runs `brain-vault invite --login L` and sends the invitation line; the colleague pastes it on the new
+computer, which is asked nothing. The administrator compares the words the new computer shows in their Allow
+window, with no typed login. One click for a colleague's second computer comes with stage 2b. While the
+invitation has not happened, `brain-vault add-computer --forget COMPUTER` on the first computer gives the
+new computer up (above).
 
 The rehearsal (rehearsal/README.md) is not part of a person's setup: it tests a new version of the
 store's code with throwaway secrets, and whoever changes that code runs it on that commit before the
@@ -975,13 +999,14 @@ folder, or a setting the clone should not have). Make each repair, or ask an adm
 the command again. When it refuses, no key has been loaded and no credential touched. Your Git name and e-mail must be
 set in your global Git settings.
 
-## The brain-vault command (2.2.0)
+## The brain-vault command (2.2.0, 2.3.0)
 
 One short command for this skill, `brain-vault`, in any terminal:
 
 - `brain-vault version` prints the skill's version; `brain-vault <script>.py <args>` runs one of `start.py`'s cli commands (for example `brain-vault vault_credentials.py get ENTRY`).
 - `brain-vault check`, `brain-vault join` and `brain-vault add-computer` are the one-command join (design `credential-one-command-join.md`); a verb this version does not have yet says "<verb> is not built in this version." and exits 2.
-- Update the computer that approves before the computer that joins: a 2.1.x approver refuses a 2.2.0 join request, so `brain-vault join` says so when its request goes unanswered.
+- `brain-vault join --login L --team URL --team-fingerprint F --join ID` (2.3.0) is the colleague's one line that `invite` prints: the GitHub login must be `L`, nothing is asked, and a stopped join continues from the same line; the join is recorded on that computer only (`enrolment/join-<ID>.json`, no secret).
+- Update the computer that approves before the computer that joins: an older approver never answers a request carrying a join id, so `brain-vault join` says so; every older computer still reads both stores. A 2.1.x approver likewise never answers a 2.2.0 join request.
 - **Windows.** Every switch writes `brain-vault.cmd` in the installed root (`scripts/install/launcher.py`). It names the current copy's Python and `start.py` by absolute path, never a bare `python`, and exits 2 with one sentence when either is missing. Started from a checkout, `scripts/brain_vault.py` forwards the command to the installed copy as an argument list and returns its exit code; a layout that cannot be given exits 2 and nothing runs from the checkout. The checkout refusal of a key-opening script names the `brain-vault` line, and the long `start.py` line too while `brain-vault.cmd` does not exist yet.
 - **macOS.** `scripts/brain-vault` is a POSIX script: it runs `brain_vault.py` beside it with the Python the Vault Agent's login item names, else `python3`. Link it into a folder on PATH. Not yet run on a Mac.
 

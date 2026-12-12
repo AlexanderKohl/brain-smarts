@@ -13,7 +13,7 @@ window.AdminPageJobs = function (core) {
   // this block under Node: which jobs show as the overlay, the stage a job is in, and the message to send.
   const INVITE_STAGES = function (active) {
     const OVERLAY = ["invite"];  // the jobs whose command waits by itself for another person's computer
-    const WORDS = ["window-open", "approve"];  // the codes the words window adds (jobs.py _display)
+    const WORDS = ["window-open", "approve", "allow"];  // the codes the words and Allow windows add (jobs.py _display, _allow)
     const ENDS = ["cancelled", "finished", "no-window", "refused"];  // the first code a job ends with (jobs.py _run)
     const invitation = (job) => (job.events || []).find((event) => event.kind === "invitation") || null;
     // 1 before the command has the invitation; 2 once it waits with the message given; 3 once the words window
@@ -27,8 +27,10 @@ window.AdminPageJobs = function (core) {
       invitation, stage,
       overlay: (job) => !!job && OVERLAY.includes(job.command),
       login: (job) => { const event = invitation(job); return (event && event.params && event.params.login) || (job.fields || {}).login || ""; },
-      // the message the command displays, as its terminal prints it: the fingerprint and the setup_store.py --join line
-      message: (params, texts) => texts.lines.map((line) => line.replace("{fingerprint}", params.fingerprint).replace("{address}", params.address)).join("\n"),
+      // the message the command displays, as its terminal prints it: the fingerprint and the setup_store.py --join line,
+    // then the colleague's one brain-vault join line when the command sent it (an older command sends none)
+      message: (params, texts) => texts.lines.map((line) => line.replace("{fingerprint}", params.fingerprint).replace("{address}", params.address)).join("\n") +
+        (params.command ? "\n\nOn their computer, in a terminal, they paste:\n  " + params.command : ""),
       succeeded: (job) => job.state === "done" && job.exit_code === 0,
       ending: (job) => { const codes = job.codes || []; const at = codes.findIndex((c) => ENDS.includes(c.code)); return at < 0 ? [] : codes.slice(at); },
     };
@@ -126,6 +128,9 @@ window.AdminPageJobs = function (core) {
 
   function promptPart(job) {
     if (!job.prompt || job.state !== "needs-input") return null;
+    if (job.prompt.kind === "allow") {  // only the Allow window on this computer answers: the text alone, no button
+      return h("div", {class: "prompt"}, h("p", {}, job.prompt.text));
+    }
     if (job.prompt.kind === "approve") {
       return h("div", {class: "prompt"}, h("p", {}, job.prompt.text),
         h("button", {class: "act primary", type: "button", onclick: () => answerPrompt("approve")}, "Approve"),

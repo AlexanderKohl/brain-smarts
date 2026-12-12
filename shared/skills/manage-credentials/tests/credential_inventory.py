@@ -760,3 +760,17 @@ for _endpoint, _callers in _join.JOIN_DIRECT_CALLERS.items():
     DIRECT_CALLERS[_endpoint].update(_callers)
 CREDENTIAL.update(_join.JOIN_CREDENTIAL)
 NO_CREDENTIAL.update(_join.JOIN_NO_CREDENTIAL)
+
+# Stage 2a of the one-command join (card CARD-20261212-090217): the colleague's join record, the granted-so-far report
+# and the narrow --forget of an own computer that waits for the team store.
+FORMS["terminal"] = FORMS["terminal"] | {
+    ("own_computer.py", "forget_computer"),  # FORGOTTEN and the refusals: names and entry names only, never a value
+}
+FORMS["file-write"] = FORMS["file-write"] | {
+    # checkpoint_dir/enrolment/join-<id>.json: names, a fingerprint, state and step names; no secret
+    ("brain_vault_join.py", "JoinRecord._write"),
+}
+DIRECT_CALLERS["relay-keychain-read"][("brain_vault_join.py", "_granted")] = (
+    "this computer's relay key, only to compute its public text and compare it with relay.json for the granted-so-far "
+    "line, as brain_vault_check.py _relay_public does; the private key never leaves the function and only the GRANTED "
+    "line, with relay yes or no, is returned")
