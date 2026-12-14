@@ -4,14 +4,14 @@ title: Processor load is checked, computer-wide, before any work starts
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: implemented
 owner: brain-owner
 created: 2026-12-15T07:23:34+10:00
-updated: 2026-12-15T07:23:34+10:00
+updated: 2026-12-15T08:02:28+10:00
 rule_id: SMART-RULE-0037
-accepted_by: null
-accepted_at: null
-implemented_at: null
+accepted_by: brain-owner
+accepted_at: 2026-12-15T08:02:28+10:00
+implemented_at: 2026-12-15T08:02:28+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.10.0
 target_files:
@@ -113,8 +113,8 @@ busy computer, recording the load seen at each start.
 
 ## Acceptance
 
-Not yet requested. Ask one direct question that identifies this proposal. Do not treat silence, adjacent approval or general agreement as acceptance.
+Accepted on 15 December 2026: "Accept both", in answer to "Do you accept both, PROPOSAL-processor-load-before-starting-work and PROPOSAL-cloud-for-work-that-will-run-there, as worded above?", which followed the full before-and-after wording.
 
 ## Implementation record
 
-Not implemented.
+The rule wording was applied to `/RULES.md` on 15 December 2026, word for word, and the packs regenerated. The scripts that carry the check out (the computer-wide processor sampler read by `machine_check`, `waves` and `test_shards_local`) are built from a development card under the owner's task for it; until then the processor condition is checked by hand before a start.
