@@ -382,6 +382,20 @@ def _default_allow(still_open: Callable[[], bool] | None) -> Callable[[list[str]
     return allow
 
 
+def _call_allow(allow: Callable[..., bool], body: list[str], words: list[str] | None, note: str | None,
+                still_open: Callable[[], bool] | None) -> bool:
+    """The allow hook, given still_open as a keyword when it names one (the admin page's, review L6), so its window
+    closes once the request is replaced; a three-argument hook is called as before."""
+    import inspect
+    try:
+        params = inspect.signature(allow).parameters.values()
+    except (TypeError, ValueError):
+        params = ()
+    if any(p.name == "still_open" or p.kind is p.VAR_KEYWORD for p in params):
+        return allow(body, words, note, still_open=still_open)
+    return allow(body, words, note)
+
+
 def _allow_own() -> str:
     from secret_window import ALLOW_OWN
     return ALLOW_OWN
@@ -479,8 +493,8 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if needs_allow:  # one window: the Allow window, with the words in it where they are compared here
         grant = grant_of(store, req, pending["request"])
         words_too = expected is None or display is not None
-        shown = (allow or _default_allow(still_open))(lines(grant, clock()), words if words_too else None,
-                                                      None if words_too else _allow_own())
+        shown = _call_allow(allow or _default_allow(still_open), lines(grant, clock()),
+                            words if words_too else None, None if words_too else _allow_own(), still_open)
     elif silent:
         shown = True  # checked by key, computer and trust root above: no window (finding 1)
     elif display is not None:

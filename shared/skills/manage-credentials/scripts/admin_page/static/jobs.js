@@ -30,7 +30,8 @@ window.AdminPageJobs = function (core) {
       // the message the command displays, as its terminal prints it: the fingerprint and the setup_store.py --join line,
     // then the colleague's one brain-vault join line when the command sent it (an older command sends none)
       message: (params, texts) => texts.lines.map((line) => line.replace("{fingerprint}", params.fingerprint).replace("{address}", params.address)).join("\n") +
-        (params.command ? "\n\nOn their computer, in a terminal, they paste:\n  " + params.command : ""),
+        (params.command ? "\n\nOn their computer, in a terminal, they paste:\n  " + params.command +
+          (texts.version ? "\n" + texts.version : "") : ""),  // review 1, L4: the version the line needs
       succeeded: (job) => job.state === "done" && job.exit_code === 0,
       ending: (job) => { const codes = job.codes || []; const at = codes.findIndex((c) => ENDS.includes(c.code)); return at < 0 ? [] : codes.slice(at); },
     };

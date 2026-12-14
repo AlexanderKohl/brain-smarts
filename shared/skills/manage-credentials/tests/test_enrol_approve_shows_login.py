@@ -158,6 +158,18 @@ class InviteMember(TeamCase):
         self.assertEqual(len(spy.allows), 1)
         self.assertIn(("bob", "lap"), self.admin.open().policy.computers)
 
+    def test_a_hook_that_names_still_open_gets_it(self):  # review L6
+        class Watching(Spy):
+            def allow(self, body, words, note, still_open=None):
+                self.still_open = still_open
+                self.standing = None if still_open is None else still_open()
+                return super().allow(body, words, note)
+        spy = Watching()
+        computer, _said = self.run_invite(spy)
+        self.assertEqual(computer, "lap")
+        self.assertTrue(callable(spy.still_open))  # invite_member follows replacement: the page's window can close
+        self.assertIs(spy.standing, True)  # a three-argument hook (Spy.allow, above) is called as before
+
     def test_a_refusal_through_the_invitation_enrols_nothing(self):
         spy = Spy(allowed=False)
         computer, said = self.run_invite(spy)

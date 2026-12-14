@@ -415,7 +415,7 @@ class Cancel(unittest.TestCase):
                                      lambda *a, newer_than=None, **k: None if newer_than else ("0123456789abcdef", "h")),
                    mock.patch.object(invite.enrol, "answer", lambda *a, **k: None),
                    mock.patch.object(invite.enrol, "_load_pending", lambda *a: {"request": "h"}),
-                   mock.patch.object(invite, "_read", lambda *a: {"expires": time.time() + 600, "computer": "lap"}),
+                   mock.patch.object(invite, "_read", lambda *a: {"expires": time.time() + 600, "computer": "lap", "login": "bob"}),
                    mock.patch.object(invite, "_request_path", lambda *a: Proof()),
                    mock.patch.object(invite.enrol, "approve", approve)]
         return main, patches

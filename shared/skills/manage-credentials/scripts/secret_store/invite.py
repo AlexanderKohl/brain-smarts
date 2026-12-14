@@ -104,8 +104,9 @@ def open_request(store, login: str, now: float, computer: str | None = None,
         if not enrol._ID.fullmatch(rid) or _request_path(store, rid, ".answer").exists():
             continue  # an answer or proof file, or a request already answered
         request = _read(store, rid)
-        if not isinstance(request, dict) or request.get("login") != login:
-            continue
+        if not isinstance(request, dict) or not isinstance(request.get("login"), str) \
+                or request["login"].casefold() != login.casefold():
+            continue  # GitHub logins ignore case (review 1, L5); the request carries GitHub's own spelling
         if computer is not None and request.get("computer") != computer:
             continue  # the request switch follows one computer only (plan finding 3)
         if expected is not None and not expected.matches(request):
@@ -122,6 +123,11 @@ def open_request(store, login: str, now: float, computer: str | None = None,
             continue
         found.append((request["expires"], rid, object_hash(request)))
     return max(found)[1:] if found else None
+
+
+def _spelled(names, login: str) -> str:
+    """The spelling of login among names when one of them differs from it in case only, else login."""
+    return next((name for name in sorted(names) if name.casefold() == login.casefold()), login)
 
 
 def groups_of(store, login: str) -> list[str]:
@@ -158,7 +164,7 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
     admitted to anything here (KEEPS); the existing-person shortcut runs only for an older caller (join_id None)."""
     store.open()
     check_can_invite(store, groups)
-    was_new = login not in store.policy.doc["people"] if store.team else None
+    login = _spelled(store.policy.doc["people"], login)  # the store's spelling of a person it names (L5)
     unadmitted = sorted(store.policy.doc["people"].get(login, {}).get("computers", {}))
     if unadmitted and not groups_of(store, login):
         if join_id is None:  # an earlier run stopped between enrolment and admission (older callers only)
@@ -244,6 +250,11 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
             elif _request_path(store, rid, ".proof").exists():
                 say(WINDOW_OPEN.format(login=login, computer=request.get("computer"),
                                        source=source.format(login=login)))
+                # Review 1, L2: new or existing is decided at approval time, against the policy just pulled, never
+                # when the invitation started: a person who became existing while it waited is shown the Allow
+                # window, which names no group, so they are admitted to nothing.
+                person = request["login"]
+                existed = person in store.policy.doc["people"]
                 try:
                     enrol.approve(store, rid, display, clock=clock, say=say, replaced=replaced, allow=allow)
                 except enrol.Replaced:
@@ -255,11 +266,13 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                         followed.update(rid=None, computer=None, expires=None)
                 else:
                     computer = request["computer"]
-                    say(f"{login}/{computer} is enrolled.")
-                    if store.team and not was_new:  # an invitation never widens an existing person's access (C5)
-                        say(KEEPS.format(login=login))
+                    say(f"{person}/{computer} is enrolled.")
+                    # Also existing when the policy enrol.approve committed to names another computer of theirs.
+                    others = set(store.policy.doc["people"].get(person, {}).get("computers", {})) - {computer}
+                    if store.team and (existed or others):  # an invitation never widens an existing person's access (C5)
+                        say(KEEPS.format(login=person))
                     else:
-                        _admit(store, login, groups, say)
+                        _admit(store, person, groups, say)
                     return computer
         if now > deadline:
             raise SecretStoreError(f"no enrolment from {login} finished within {int(wait // 60)} minutes; "

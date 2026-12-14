@@ -372,7 +372,9 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
     or the note, then ALLOW_HINT, Refuse (the focused default) and Allow (disabled until AllowGate arms it). Enter,
     Escape and the close box refuse; nothing on the keyboard reaches Allow. The window takes no forced focus. Every
     ALLOW_POLL_MS it reads the focus as a Tk path (tk.call("focus", "-displayof", ...), never focus_displayof) and
-    counts focus on itself or any of its children; any error there disarms it and the reading goes on. still_open,
+    counts focus on itself or any of its children; any error there disarms it and the reading goes on. A press of
+    Allow reads the focus again the same way and presses nothing unless it is here; <FocusOut> disarms at once
+    (review L1: a click that brings a window forward from behind another never presses it). still_open,
     when given, is asked every STILL_OPEN_POLL_MS: once False the window closes and the result is False. True only
     when Allow was pressed while enabled; nothing is printed, logged or returned beyond that."""
     tkinter, root = _tk()
@@ -411,8 +413,23 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
             closed.append(True)
             _close()
 
+        def disarm(_event=None) -> None:
+            gate.reset()
+            try:
+                set_allow("disabled")
+            except Exception:  # noqa: BLE001
+                state["allow"] = "disabled"
+
         def press_allow() -> None:
             if closed or state["allow"] != "normal" or not gate.armed:
+                return
+            try:  # the focus now, not as the last poll read it (review L1)
+                path = str(root.tk.call("focus", "-displayof", root._w))
+                here = path != "" and str(root.tk.call("winfo", "toplevel", path)) == root._w
+            except Exception:  # noqa: BLE001 - an error is no focus
+                here = False
+            if not here:
+                disarm()
                 return
             allowed.append(True)
             closed.append(True)
@@ -436,11 +453,7 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
                 gate.focus(path != "" and str(root.tk.call("winfo", "toplevel", path)) == root._w)
                 set_allow("normal" if gate.armed else "disabled")
             except Exception:  # noqa: BLE001 - any error disarms; the loop goes on while the window stands
-                gate.reset()
-                try:
-                    set_allow("disabled")
-                except Exception:  # noqa: BLE001
-                    state["allow"] = "disabled"
+                disarm()
             finally:
                 if not closed:
                     timers["poll"] = root.after(ALLOW_POLL_MS, poll)
@@ -474,6 +487,7 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
         root.bind("<Unmap>", unmapped)
         root.bind("<Visibility>", visibility)
         root.bind("<Motion>", motion)
+        root.bind("<FocusOut>", disarm)  # only ever disarms; arming is the poll's alone
         root.protocol("WM_DELETE_WINDOW", refuse)
         refuse_button.focus_set()
         root.mainloop()

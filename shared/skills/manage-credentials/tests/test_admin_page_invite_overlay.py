@@ -196,6 +196,19 @@ class JoinCommandTest(unittest.TestCase):
         message, = run_node([["message", params, explain["events"]["invitation"]]])
         self.assertIn(self.command(), message)
 
+    def test_the_version_sentence_is_the_terminals(self):  # review 1, L4: the same words as JOIN_LINE's
+        explain = json.loads((PAGE / "static" / "explain.json").read_text("utf-8"))
+        self.assertEqual(explain["events"]["invitation"]["version"], brain_secrets.JOIN_VERSION)
+
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_the_overlay_says_which_version_the_line_needs(self):  # review 1, L4
+        explain = json.loads((PAGE / "static" / "explain.json").read_text("utf-8"))
+        params = {**INVITATION, "join": self.JOIN, "command": self.command()}
+        with_line, without = run_node([["message", params, explain["events"]["invitation"]],
+                                       ["message", INVITATION, explain["events"]["invitation"]]])
+        self.assertTrue(with_line.endswith(self.command() + "\n" + brain_secrets.JOIN_VERSION), with_line)
+        self.assertNotIn("2.3.0", without)  # an older command sends no line, so no version sentence either
+
 
 if __name__ == "__main__":
     unittest.main()

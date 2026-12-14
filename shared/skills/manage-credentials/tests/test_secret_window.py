@@ -530,15 +530,18 @@ class ShowAllowTest(unittest.TestCase):
     def texts(self):
         return [w.kwargs["text"] for w in AllowWidget.made if "text" in w.kwargs and "command" not in w.kwargs]
 
-    def common(self, root):
+    def common(self, root, pressed_while_normal=False):
         refuse, allow = self.button(secret_window.REFUSE), self.button(secret_window.ALLOW)
         self.assertEqual(refuse.kwargs.get("default"), "active")
         self.assertTrue(refuse.focused)
         self.assertEqual(allow.kwargs.get("takefocus"), 0)
-        self.assertTrue(all(state == "disabled" for state in allow.clicks), allow.clicks)
+        if not pressed_while_normal:  # review L1 presses a "normal" Allow whose focus has gone
+            self.assertTrue(all(state == "disabled" for state in allow.clicks), allow.clicks)
         self.assertEqual(root.forbidden, [])  # no -topmost, lift, focus_force or focus_displayof
         bound = set(root.binds) | {s for w in AllowWidget.made for s in w.binds}
-        self.assertFalse(bound & {"<FocusIn>", "<FocusOut>"})
+        self.assertNotIn("<FocusIn>", bound)  # a focus event never arms; only the poll's reading does
+        self.assertEqual({s for w in AllowWidget.made for s in w.binds} & {"<FocusOut>"}, set())
+        self.assertIn("<FocusOut>", root.binds)  # review L1: on the window itself, and it only disarms
         for key in ("<Return>", "<KP_Enter>", "<Escape>"):
             self.assertIn(key, root.binds)
         self.assertIn("WM_DELETE_WINDOW", root.protocols)
@@ -641,6 +644,40 @@ class ShowAllowTest(unittest.TestCase):
         destroyed = [event for event in root.events if event[0] == "destroy"]
         self.assertEqual(destroyed[0][1], {})  # every after id was cancelled before destroy
         self.assertIn("after_cancel", [event[0] for event in root.events])
+
+    def test_show_allow_reads_the_focus_again_when_allow_is_pressed_and_focus_out_disarms(self):  # review L1
+        def focus_gone_since_the_poll(root):  # armed at the last poll; the focus left before the click
+            self.arm(root)
+            self.assertEqual(self.button(secret_window.ALLOW).kwargs.get("state"), "normal")
+            root.focus_path = ".!toplevel2"  # no poll in between: the click must read it itself
+            self.click(secret_window.ALLOW)
+            self.assertEqual(self.button(secret_window.ALLOW).kwargs.get("state"), "disabled")
+            root.focus_path = self.refuse_path()
+            self.click(secret_window.ALLOW)  # disabled now, and the gate has to arm afresh
+            root.protocols["WM_DELETE_WINDOW"]()
+
+        def focus_error_on_press(root):
+            self.arm(root)
+            root.focus_error = self.tkinter.TclError("bad window path name")
+            self.click(secret_window.ALLOW)
+            root.protocols["WM_DELETE_WINDOW"]()
+
+        def focus_out(root):
+            self.arm(root)
+            self.fire(root, "<FocusOut>")
+            self.assertEqual(self.button(secret_window.ALLOW).kwargs.get("state"), "disabled")
+            self.click(secret_window.ALLOW)
+            self.poll(root)  # the focus is back on the window, but the pause and the movement start again
+            self.click(secret_window.ALLOW)
+            root.protocols["WM_DELETE_WINDOW"]()
+
+        for name, script in (("gone", focus_gone_since_the_poll), ("error", focus_error_on_press),
+                             ("focus-out", focus_out)):
+            with self.subTest(case=name):
+                AllowWidget.made = []
+                result, root = self.show(script)
+                self.assertIs(result, False)
+                self.common(root, pressed_while_normal=name != "focus-out")
 
     def test_show_allow_closes_when_still_open_says_no_and_places_the_note(self):  # T4, E4
         def closed(root):

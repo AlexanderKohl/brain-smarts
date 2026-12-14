@@ -196,7 +196,8 @@
         "  On a Mac (Terminal):",
         "  python3 shared/skills/manage-credentials/scripts/setup_store.py --join {address} --fingerprint \"{fingerprint}\""
       ],
-      "note": "The message must reach the person unchanged. The fingerprint lets their computer check it joins this team."
+      "note": "The message must reach the person unchanged. The fingerprint lets their computer check it joins this team.",
+      "version": "Their brain-vault must be at 2.3.0 or later (the tray offers the update); if it prints a usage line, update it and paste the line again."
     },
     "signin-disclosure": {
       "text": "Your own account will be connected to the team credential relay. The relay keeps your sign-in, not your computer, and uses it only for your own brain's calls. Whoever runs the relay (its administrator, with the relay's server and database) could read the mail, calendar and files this sign-in reaches. You can disconnect at any time with relay-signout, or by removing the app in your account's security settings."

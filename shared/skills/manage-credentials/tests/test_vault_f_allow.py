@@ -354,6 +354,7 @@ class InviteLineTest(unittest.TestCase):
         url, fingerprint = "https://github.com/example-org/brain-team-secrets.git", "c" * 64
         opened = mock.Mock(_pinned=fingerprint)
         opened._remote_url.return_value = url
+        opened.policy.doc = {"people": {}}  # nobody yet: bob keeps the spelling typed (review 1, L5)
         store = mock.Mock()
         store.open.return_value = opened
 
@@ -368,6 +369,10 @@ class InviteLineTest(unittest.TestCase):
             @classmethod
             def invite(cls, repository, member, permission=None):
                 cls.invited.append((repository, member))
+
+            @staticmethod
+            def pending(repository):  # the invitations GitHub lists, with its own spelling (review 1, L5)
+                return ["bob"]
         events, spy, out = [], Spy(), io.StringIO()
         with mock.patch.object(invite, "check_can_invite"), \
                 mock.patch.object(invite, "invite_member", return_value="lap") as member, \

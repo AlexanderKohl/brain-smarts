@@ -137,29 +137,56 @@ class InviteTests(unittest.TestCase):
         import tempfile
         self._tmp = tempfile.mkdtemp()
 
-    def _run(self, has_relay: bool):
+    def _run(self, has_relay: bool, typed: str = "carol", pending=(), people=None, seen=None):
         import brain_secrets
         from team_relay import document, join as relay_join
         calls = []
         github = mock.Mock(GitHubError=RuntimeError, repository_of=lambda url: "example-org/brain-team-secrets")
         github.invite.side_effect = lambda repo, member, **kw: calls.append(("invite", repo, kw.get("permission")))
-        opened = mock.Mock(_pinned="fingerprint")
+        github.pending.return_value = list(pending)
+        opened = mock.Mock(_pinned="fingerprint", policy=mock.Mock(doc={"people": people or {}}))
         opened._remote_url.return_value = "https://github.com/example-org/brain-team-secrets"
         store = mock.Mock(open=lambda: opened)
         clone = Path(self._tmp) / "brain-team-relay"
         if has_relay:
             (clone / ".git").mkdir(parents=True)
+        seen = seen if seen is not None else {}
         with mock.patch.object(document, "clone_path", lambda *_a: clone), \
                 mock.patch.object(document, "pull", lambda _c: calls.append(("pull",))), \
                 mock.patch.object(document, "read", lambda _c: {"computers": {}} if has_relay else None), \
                 mock.patch("secret_store.invite.check_can_invite"), \
-                mock.patch("secret_store.invite.invite_member", return_value="laptop"), \
+                mock.patch("secret_store.invite.invite_member",
+                           side_effect=lambda _s, member, *_a, **_k: seen.setdefault("member", member) and "laptop"), \
                 mock.patch("secret_store.invite.groups_of", return_value=["shared"]), \
                 mock.patch.object(relay_join, "admit_waiting",
                                   lambda *a, **k: calls.append(("admit",) + a[1:])), \
-                mock.patch("builtins.print"):
-            self.assertEqual(brain_secrets._invite(store, "carol", ["shared"], None, github=github), 0)
+                mock.patch("builtins.print", lambda *a, **_k: seen.setdefault("printed", []).append(" ".join(a))):
+            self.assertEqual(brain_secrets._invite(store, typed, ["shared"], None, github=github,
+                                                   event=lambda _k, p: seen.setdefault("event", p)), 0)
         return calls
+
+    def test_the_line_names_the_version_the_colleague_needs(self):  # review 1, L4
+        import brain_secrets
+        seen = {}
+        self._run(False, seen=seen)
+        line = next(p for p in seen["printed"] if "brain-vault join --login" in p)
+        self.assertIn(brain_secrets.JOIN_VERSION, line)
+        self.assertEqual(brain_secrets.JOIN_VERSION, "Their brain-vault must be at 2.3.0 or later (the tray offers "
+                         "the update); if it prints a usage line, update it and paste the line again.")
+
+    def test_a_login_typed_in_another_case_takes_githubs_spelling(self):  # review 1, L5
+        for pending, people in ((["carol"], None), ([], {"carol": {"computers": {"desk": {}}}})):
+            seen = {}
+            self._run(False, typed="Carol", pending=pending, people=people, seen=seen)
+            line = next(p for p in seen["printed"] if "brain-vault join --login" in p)
+            self.assertIn("--login carol ", line)
+            self.assertIn("--login carol ", seen["event"]["command"])
+            self.assertEqual((seen["event"]["login"], seen["member"]), ("carol", "carol"))
+
+    def test_a_login_github_does_not_list_is_kept_as_typed(self):
+        seen = {}
+        self._run(False, typed="Carol", pending=["dave"], seen=seen)
+        self.assertEqual(seen["member"], "Carol")
 
     def test_a_team_with_a_relay_invites_read_only_and_admits_the_key(self):
         self.assertEqual(self._run(True), [("pull",), ("invite", "example-org/brain-team-relay", "pull"),

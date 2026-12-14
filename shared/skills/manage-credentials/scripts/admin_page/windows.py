@@ -325,7 +325,8 @@ class TkBackend:
     def _allow(self, pending: Pending) -> None:
         """The Allow window of secret_window.show_allow in a Toplevel of the host (card stage 2a, C2 and C9): the
         same layout, the same AllowGate, the same focus poll read as a Tk path and the same bindings; no forced
-        focus, no -topmost. Resolves True on Allow while armed, False on Refuse, Return, Escape or closing."""
+        focus, no -topmost. A press of Allow reads the focus again and presses nothing unless it is here; <FocusOut>
+        disarms (review L1). Resolves True on Allow while armed, False on Refuse, Return, Escape or closing."""
         from secret_window import (ALLOW, ALLOW_HINT, ALLOW_POLL_MS, ALLOW_TITLE, ALLOW_WORDS, REFUSE,
                                    AllowGate)
         tk, items = self.tk, pending.items
@@ -368,8 +369,23 @@ class TkBackend:
             stop_timers()
             pending.resolve(False)
 
+        def disarm(_event=None) -> None:
+            gate.reset()
+            try:
+                set_allow("disabled")
+            except Exception:  # noqa: BLE001
+                state["allow"] = "disabled"
+
         def press_allow() -> None:
             if state["closed"] or state["allow"] != "normal" or not gate.armed:
+                return
+            try:  # the focus now, not as the last poll read it (review L1)
+                path = str(window.tk.call("focus", "-displayof", window._w))
+                here = path != "" and str(window.tk.call("winfo", "toplevel", path)) == window._w
+            except Exception:  # noqa: BLE001 - an error is no focus
+                here = False
+            if not here:
+                disarm()
                 return
             stop_timers()
             pending.resolve(True)
@@ -391,11 +407,7 @@ class TkBackend:
                 gate.focus(path != "" and str(window.tk.call("winfo", "toplevel", path)) == window._w)
                 set_allow("normal" if gate.armed else "disabled")
             except Exception:  # noqa: BLE001 - any error disarms; the poll goes on while the window stands
-                gate.reset()
-                try:
-                    set_allow("disabled")
-                except Exception:  # noqa: BLE001
-                    state["allow"] = "disabled"
+                disarm()
             finally:
                 if not state["closed"]:
                     timers["poll"] = window.after(ALLOW_POLL_MS, poll)
@@ -419,6 +431,7 @@ class TkBackend:
         window.bind("<Unmap>", unmapped)
         window.bind("<Visibility>", visibility)
         window.bind("<Motion>", motion)
+        window.bind("<FocusOut>", disarm)  # only ever disarms; arming is the poll's alone
         window.protocol("WM_DELETE_WINDOW", refuse)
         refuse_button.focus_set()
         window.update()  # drawn before open() returns, so the host reports it shown only once it is

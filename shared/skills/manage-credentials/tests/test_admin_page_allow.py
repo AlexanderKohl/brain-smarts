@@ -8,8 +8,11 @@ import contextlib
 import io
 import re
 import sys
+import threading
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent
@@ -20,6 +23,7 @@ sys.path.insert(0, str(HERE))
 
 import admin_page_fixtures as fx  # noqa: E402
 import secret_window  # noqa: E402
+import test_secret_window as harness  # noqa: E402 (the fake Tk root of show_allow's tests, review M2)
 from admin_page import codes, forms, jobs, windows  # noqa: E402
 from admin_page.codes import Refused  # noqa: E402
 
@@ -92,7 +96,7 @@ class PageAllowTest(unittest.TestCase):
         self.assertIn("AllowGate", allow_source)
         self.assertNotIn("focus_displayof", source)
         self.assertNotIn("<FocusIn>", source)
-        self.assertNotIn("<FocusOut>", source)
+        self.assertIn("<FocusOut>", allow_source)  # review L1: it only disarms (HostAllowTest)
         for event in ("<Unmap>", "<Visibility>", "<Motion>"):
             self.assertIn(event, allow_source)
 
@@ -119,6 +123,216 @@ class PageAllowTest(unittest.TestCase):
         self.assertRegex(script, r'const WORDS = [^;]*"allow"')
         branch = script[script.index('prompt.kind === "allow"'):][:400]
         self.assertNotIn("Approve", branch.split("}")[0])  # the allow branch renders the text alone
+
+
+class PageAllowStillOpenTest(unittest.TestCase):
+    """Review L6: the allow hook takes still_open; once it says False the job closes the host window and the hook
+    answers False, as show_words does on the terminal."""
+
+    def run_still_open(self, answers):
+        got, host, asked = {}, fx.FakeHost(), []
+
+        def still_open():
+            asked.append(True)
+            return answers()
+
+        def main(argv, allow, **h):
+            got["answer"] = allow(list(BODY), WORDS, None, still_open=still_open)
+            return 0
+        runner = jobs.Runner(main=main, host=host, poll=0.01, still_open_every=0.01)
+        job = runner.start("invite", ["invite"], {})
+        fx.wait_for(lambda: runner.get(job["id"])["state"] == "needs-input")
+        return runner, job, host, got, asked
+
+    def test_a_replaced_request_closes_the_allow_window(self):
+        replaced = threading.Event()
+        runner, job, host, got, asked = self.run_still_open(lambda: not replaced.is_set())
+        fx.wait_for(lambda: asked)
+        self.assertFalse(host.requests[0].closed)  # still the request it was opened for
+        replaced.set()
+        done = runner.join(job["id"], 10)
+        self.assertIs(got["answer"], False)
+        self.assertTrue(host.requests[0].closed)
+        self.assertEqual(done["state"], "done")
+        self.assertEqual(fx.validate(done, JOB), [])
+
+    def test_allow_still_answers_while_the_request_stands(self):
+        runner, job, host, got, asked = self.run_still_open(lambda: True)
+        fx.wait_for(lambda: len(asked) >= 2)
+        host.requests[0].resolve(True)
+        runner.join(job["id"], 10)
+        self.assertIs(got["answer"], True)
+
+
+class HostAllowTest(unittest.TestCase):
+    """Review M2: TkBackend._allow, the admin page's copy of show_allow, driven on show_allow's fake Tk root
+    (tests/test_secret_window.py AllowRoot and AllowWidget) and resolving a real windows.Pending. No window is shown;
+    every name and word is fictional."""
+
+    def setUp(self):
+        harness.AllowWidget.made = []
+        self.windows, self.clock = [], harness.FakeClock()
+        module = types.ModuleType("tkinter")
+        module.TclError = type("TclError", (Exception,), {})
+        module.Frame = module.Label = module.Button = harness.AllowWidget
+
+        def toplevel(_parent=None, **_):
+            window = harness.AllowRoot()
+            self.windows.append(window)
+            return window
+        module.Toplevel = toplevel
+        self.tkinter = module
+        real_gate = secret_window.AllowGate
+        gate = mock.patch.object(secret_window, "AllowGate", lambda clock=None: real_gate(clock=self.clock))
+        gate.start()
+        self.addCleanup(gate.stop)
+        self.backend = windows.TkBackend()
+        self.backend.tk, self.backend.root = module, object()
+
+    def open(self, words=WORDS, note=None):
+        items = [*BODY, *(["", *words] if words else [note or ""])]
+        pending = windows.Pending(windows.Host(self.backend), windows.ALLOW, secret_window.ALLOW_TITLE, items)
+        self.backend.open(pending)
+        return pending, self.windows[-1]
+
+    # the verbs, as in test_secret_window.ShowAllowTest
+    def button(self, text):
+        return next(w for w in harness.AllowWidget.made if w.kwargs.get("text") == text and "command" in w.kwargs)
+
+    def click(self, text):
+        widget = self.button(text)
+        widget.clicks.append(widget.kwargs.get("state", "normal"))
+        if widget.kwargs.get("state", "normal") != "disabled":
+            widget.kwargs["command"]()
+
+    def allow_state(self):
+        return self.button(secret_window.ALLOW).kwargs.get("state")
+
+    def poll(self, window):
+        for timer, (_ms, callback) in list(window.pending.items()):
+            if timer in window.pending:
+                del window.pending[timer]
+                callback()
+
+    def fire(self, window, sequence, **event):
+        callback = window.binds.get(sequence)
+        self.assertIsNotNone(callback, sequence)
+        callback(types.SimpleNamespace(widget=window, **event))
+
+    def child(self):
+        return self.button(secret_window.REFUSE)._w
+
+    def arm(self, window):
+        window.focus_path = self.child()  # the default button: a child of the window
+        self.poll(window)
+        self.fire(window, "<Motion>")
+        self.clock.now += secret_window.ALLOW_ARM_S + 0.1
+        self.poll(window)
+        self.assertEqual(self.allow_state(), "normal")
+
+    def common(self, window):
+        refuse, allow = self.button(secret_window.REFUSE), self.button(secret_window.ALLOW)
+        self.assertEqual(refuse.kwargs.get("default"), "active")
+        self.assertTrue(refuse.focused)
+        self.assertEqual(allow.kwargs.get("takefocus"), 0)
+        self.assertEqual(window.forbidden, [])  # no -topmost, lift, focus_force or focus_displayof
+        self.assertNotIn("<FocusIn>", window.binds)
+        for key in ("<Return>", "<KP_Enter>", "<Escape>", "<Unmap>", "<Visibility>", "<Motion>", "<FocusOut>"):
+            self.assertIn(key, window.binds)
+
+    def test_return_escape_and_close_refuse(self):
+        for action in ("<Return>", "<KP_Enter>", "<Escape>", "close"):
+            with self.subTest(action=action):
+                harness.AllowWidget.made = []
+                pending, window = self.open()
+                self.arm(window)  # even armed, the keyboard and the close box only refuse
+                if action == "close":
+                    window.protocols["WM_DELETE_WINDOW"]()
+                else:
+                    self.fire(window, action)
+                self.assertTrue(pending.done)
+                self.assertIs(pending.take(), False)
+                self.assertEqual(window.pending, {})  # the poll stopped
+                self.common(window)
+
+    def test_allow_with_focus_on_a_child_after_motion_and_pause(self):
+        pending, window = self.open(words=None, note=secret_window.ALLOW_OWN)
+        self.click(secret_window.ALLOW)  # disabled at first: the click is ignored
+        self.assertFalse(pending.done)
+        self.arm(window)
+        self.click(secret_window.ALLOW)
+        self.assertIs(pending.take(), True)
+        self.assertEqual(window.pending, {})
+        self.assertIn("after_cancel", [event[0] for event in window.events])
+        self.common(window)
+
+    def test_no_focus_focus_elsewhere_unmap_and_obscured_never_allow(self):
+        def no_focus(window):
+            window.focus_path = ""
+            self.poll(window)
+            self.fire(window, "<Motion>")
+            self.clock.now += secret_window.ALLOW_ARM_S + 1
+            self.poll(window)
+
+        def focus_elsewhere(window):
+            self.arm(window)
+            window.focus_path = ".!toplevel2"
+            self.poll(window)
+
+        def unmapped(window):
+            self.arm(window)
+            self.fire(window, "<Unmap>")
+
+        def obscured(window):
+            self.arm(window)
+            self.fire(window, "<Visibility>", state="VisibilityPartiallyObscured")
+
+        def focus_out(window):  # review L1
+            self.arm(window)
+            self.fire(window, "<FocusOut>")
+            self.poll(window)  # focus back: the pause and the movement start again
+
+        def gone_since_the_poll(window):  # review L1: the click reads the focus itself
+            self.arm(window)
+            window.focus_path = ".!toplevel2"
+
+        for script in (no_focus, focus_elsewhere, unmapped, obscured, focus_out, gone_since_the_poll):
+            with self.subTest(case=script.__name__):
+                harness.AllowWidget.made = []
+                pending, window = self.open()
+                script(window)
+                self.click(secret_window.ALLOW)
+                self.assertFalse(pending.done)
+                self.assertEqual(self.allow_state(), "disabled")
+                self.common(window)
+
+    def test_a_poll_error_disarms_and_the_poll_goes_on(self):
+        pending, window = self.open()
+        self.arm(window)
+        window.focus_error = self.tkinter.TclError("bad window path name")
+        self.poll(window)
+        self.assertEqual(self.allow_state(), "disabled")
+        self.click(secret_window.ALLOW)
+        self.assertFalse(pending.done)
+        window.focus_error = None
+        before = window.tk.focus_calls
+        self.poll(window)
+        self.clock.now += secret_window.ALLOW_ARM_S + 1
+        self.poll(window)
+        self.assertEqual(window.tk.focus_calls, before + 2)  # the loop went on after the raise
+        self.assertEqual(self.allow_state(), "disabled")  # no fresh movement: it has to arm afresh
+        self.fire(window, "<Motion>")
+        self.clock.now += secret_window.ALLOW_ARM_S + 0.1
+        self.poll(window)
+        self.click(secret_window.ALLOW)
+        self.assertIs(pending.take(), True)
+
+    def test_closing_from_the_job_stops_the_poll(self):
+        pending, window = self.open()
+        self.backend.close(pending)
+        self.assertEqual(window.pending, {})
+        self.assertIn("destroy", [event[0] for event in window.events])
+        self.assertIsNone(pending.handle)
 
 
 def no_stage_2b_words(case, name, text):

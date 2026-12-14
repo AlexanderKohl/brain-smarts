@@ -25,7 +25,9 @@ SecretStoreError` in a command catches it. The words window offers Approve only 
 the window on the screen; a window that cannot open raises NoWindow, so the job fails with "no-window"
 (1.7) and the command never counts it as words that did not match. The allow hook (card stage 2a, C9)
 opens the host's Allow window with the window body and the words or the note; the page shows its text
-with no button, and only the window's Allow (True) or Refuse (False) answers it.
+with no button, and only the window's Allow (True) or Refuse (False) answers it. Given still_open, the
+hook asks it every still_open_every seconds (secret_window.STILL_OPEN_POLL_MS by default) and closes the
+window with the answer False once it says False: a replaced request closes the window (C3, review L6).
 """
 
 from __future__ import annotations
@@ -103,8 +105,9 @@ def _default_main() -> Callable[..., Any]:
 class Runner:
     def __init__(self, main: Callable[..., Any] | None = None, host: Any = None,
                  echo: Callable[[str, dict], None] | None = None, clock: Callable[[], float] = time.time,
-                 keep: int = KEEP, poll: float = 0.1) -> None:
+                 keep: int = KEEP, poll: float = 0.1, still_open_every: float | None = None) -> None:
         self._main, self.host, self.echo, self.clock, self.keep, self.poll = main, host, echo, clock, keep, poll
+        self.still_open_every = still_open_every  # seconds; None: secret_window.STILL_OPEN_POLL_MS
         self._lock = threading.Condition()
         self._jobs: list[_Job] = []
 
@@ -181,7 +184,7 @@ class Runner:
         hooks = {"ask": lambda title, fields, *_: self._ask(job, title, fields),
                  "confirm": lambda text: self._confirm(job, text),
                  "display": lambda title, words: self._display(job, title, words),
-                 "allow": lambda body, words, note: self._allow(job, body, words, note),
+                 "allow": lambda body, words, note, still_open=None: self._allow(job, body, words, note, still_open),
                  "event": lambda kind, params=None: self._event(job, kind, params)}
         main = self._main or _default_main()
         try:
@@ -213,14 +216,19 @@ class Runner:
     def _code(self, job: _Job, code: str) -> None:
         job.codes.append({"code": codes.emit(code)})
 
-    def _wait(self, job: _Job, done: Callable[[], bool]) -> None:
-        """Under the lock: wait until done() or Cancel; Cancel raises JobCancelled."""
+    def _wait(self, job: _Job, done: Callable[[], bool], timeout: float | None = None) -> bool:
+        """Under the lock: wait until done() or Cancel; Cancel raises JobCancelled. With a timeout, False
+        once it has passed and done() is still False; True otherwise."""
+        end = None if timeout is None else time.monotonic() + timeout
         while not done():
             if job.cancel:
                 raise JobCancelled()
+            if end is not None and time.monotonic() >= end:
+                return False
             self._lock.wait(self.poll)
         if job.cancel and job.answer is None:
             raise JobCancelled()
+        return True
 
     def _window(self, job: _Job, kind: str, title: Any, items: Any):
         if self.host is None:
@@ -276,10 +284,14 @@ class Runner:
                 self._leave_page(job)
                 pending.close()
 
-    def _allow(self, job: _Job, body: Any, words: Any, note: Any) -> bool:
+    def _allow(self, job: _Job, body: Any, words: Any, note: Any,
+               still_open: Callable[[], bool] | None = None) -> bool:
         """The Allow window (C9): the body lines, then a blank line and the words, or the note; shown on this
-        computer only. The page shows ALLOW_PAGE and cannot answer; True only for the window's Allow."""
-        from secret_window import ALLOW_TITLE
+        computer only. The page shows ALLOW_PAGE and cannot answer; True only for the window's Allow. still_open,
+        when given, is asked outside the lock (it may pull the team store); once False the window closes and the
+        answer is False, whatever the window says (review L6)."""
+        from secret_window import ALLOW_TITLE, STILL_OPEN_POLL_MS
+        every = self.still_open_every if self.still_open_every is not None else STILL_OPEN_POLL_MS / 1000
         items = [*(body or []), *(["", *words] if words else [note or ""])]
         pending = self._window(job, ALLOW, ALLOW_TITLE, items)
         with self._lock:
@@ -298,7 +310,15 @@ class Runner:
             self._code(job, "window-open")
             self._ask_page(job, "allow", ALLOW_PAGE)
             try:
-                self._wait(job, lambda: pending.done)
+                while not self._wait(job, lambda: pending.done, None if still_open is None else every):
+                    self._lock.release()
+                    try:
+                        standing = still_open()
+                    finally:
+                        self._lock.acquire()
+                    if not standing:  # a newer request replaced this one: close its window (finally)
+                        pending.forget()
+                        return False
                 return pending.take() is True
             finally:
                 self._leave_page(job)

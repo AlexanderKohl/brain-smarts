@@ -144,6 +144,44 @@ class AdministratorTest(InviteCase):
         self.assertEqual(invite.groups_of(self.admin.open(), "bob"), ["finance"])
         self.assertIn(invite.KEEPS.format(login="bob"), self.said)  # card CARD-20261212-090217 C5: nothing applied
 
+    def test_a_person_who_becomes_existing_during_the_wait_is_admitted_to_nothing(self):
+        # Review 1, L2: bob is new when the invitation starts; while it waits, his first computer is enrolled
+        # elsewhere, so his laptop's request goes through the Allow window, which never showed the groups.
+        laptop, rid, allowed = self.member("bob-lap", "bob", "lap"), {}, []
+
+        def play(clock):
+            if clock.ticks == 1:
+                rid["id"] = enrol.request(laptop, self.pinned, clock.now)
+            elif clock.ticks == 2:
+                self.enrol_member(self.admin, self.pinned, "bob-pc", "bob", "desk")  # another administrator's run
+                enrol.prove(laptop, rid["id"], display=match, now=clock.now)
+
+        clock = Clock(play)
+        computer = invite.invite_member(self.admin, "bob", ["ops"], match, say=self.said.append, clock=clock,
+                                        sleep=clock.sleep, allow=lambda _b, _w, _n: allowed.append(True) or True)
+        self.assertEqual((computer, allowed), ("lap", [True]))
+        self.assertEqual(invite.groups_of(self.admin.open(), "bob"), [])
+        self.assertIn(invite.KEEPS.format(login="bob"), self.said)
+
+    def test_a_login_typed_in_another_case_is_followed_and_admitted_as_github_spells_it(self):
+        # Review 1, L5: GitHub logins ignore case; the request carries GitHub's own spelling.
+        member, rid = self.member("bob-pc", "bob", "desk"), {}
+
+        def play(clock):
+            if clock.ticks == 1:
+                rid["id"] = enrol.request(member, self.pinned, clock.now)
+            elif clock.ticks == 2:
+                enrol.prove(member, rid["id"], display=match, now=clock.now)
+
+        clock = Clock(play)
+        computer = invite.invite_member(self.admin, "Bob", ["ops"], match, say=self.said.append, clock=clock,
+                                        sleep=clock.sleep)
+        self.assertEqual(computer, "desk")
+        opened = self.admin.open()
+        self.assertIn(("bob", "desk"), opened.policy.computers)
+        self.assertNotIn("Bob", opened.policy.doc["people"])
+        self.assertEqual(invite.groups_of(opened, "bob"), ["ops"])
+
     def test_checks_before_anyone_waits(self):
         with self.assertRaisesRegex(SecretStoreError, "no such group"):
             invite.invite_member(self.admin, "bob", ["sales"], match, sleep=self.fail)

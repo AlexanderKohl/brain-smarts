@@ -489,9 +489,26 @@ def _unfinished(store, apply_id, discard_id, confirm) -> int:
     return 0
 
 
+# Review 1, L4: an older brain-vault answers the line with its own usage text; the admin page says the same words.
+JOIN_VERSION = ("Their brain-vault must be at 2.3.0 or later (the tray offers the update); if it prints a usage line, "
+                "update it and paste the line again.")
 JOIN_LINE = ("On their computer, in a terminal, they paste:\n  brain-vault join --login {login} --team {url} "
              "--team-fingerprint {fingerprint} --join {join_id}\n(the same line on Windows and Mac; the fingerprint "
-             "names the team's trust root and is not a secret).")
+             "names the team's trust root and is not a secret).\n" + JOIN_VERSION)
+
+
+def _github_spelling(github, opened, repository: str, member: str) -> str:
+    """Review 1, L5: GitHub logins ignore case, and the joining computer signs in with GitHub's own spelling. The
+    store's spelling of a person it already names, else the one GitHub lists for the invitation just sent, else the
+    login as typed (a collaborator already: invite_member then follows the request's own spelling)."""
+    from secret_store import invite
+    spelled = invite._spelled(opened.policy.doc["people"], member)
+    if spelled != member:
+        return spelled
+    try:
+        return invite._spelled(github.pending(repository), member)
+    except github.GitHubError:
+        return member
 
 
 def _invite(store, member: str, groups: list[str], display, github=None, wait=None, allow=None,
@@ -524,6 +541,7 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
     except github.GitHubError as error:
         print(f"Secrets store: {error}", file=sys.stderr)
         return 1
+    member = _github_spelling(github, opened, github.repository_of(url), member)
     print(f"{member} is invited to the team repository on GitHub"
           + (" (and, read only, to its credential relay document)" if relay is not None else "") + ".\n")
     join_id = _secrets.token_hex(8)  # routing for the invitation and the joining computer's resume; not a secret
@@ -538,6 +556,7 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
     waiting = {"wait": wait} if wait is not None else {}
     computer = invite.invite_member(opened, member, groups, display, allow=allow, say=say, join_id=join_id,
                                     **waiting)
+    member = invite._spelled(opened.policy.doc["people"], member)  # as enrolled, should GitHub not have listed it
     if relay is not None:  # design 8.7: their setup leaves the computer's relay key; it is added here
         print(f"Waiting for {member}/{computer}'s relay key (their setup sends it by itself).")
         relay_join.admit_waiting(opened, member, computer, say=say, **waiting)
