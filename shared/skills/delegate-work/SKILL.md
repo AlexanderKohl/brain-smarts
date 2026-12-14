@@ -20,7 +20,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/test_shards_local.py
   - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-11T03:39:04+10:00
+updated: 2026-12-15T06:53:16+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -743,7 +743,10 @@ cannot see.
 
 **Leaving a thread (the conductor):**
 
-1. Read the clock with `date`; every stamp comes from it.
+1. Read the clock in the owner's home zone (`timezone` in `/memory/OWNER.md`) with Python, for
+   example `python -c "from datetime import datetime; from zoneinfo import ZoneInfo;
+   print(datetime.now(ZoneInfo('<zone>')).isoformat(timespec='seconds'))"`, never with `date`:
+   Git Bash on Windows can ignore `TZ` and print UTC under the home offset. Every stamp comes from it.
 2. Update the owning node's `STATE.md` under `## Handover`: active conductor and other live
    sessions, method in one line, what is in flight (runs and packets, pending result files,
    branches, builds and the folder the owner loaded), owner steps outstanding, open

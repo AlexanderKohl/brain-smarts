@@ -56,7 +56,10 @@ FIELDS = ["title", "kind", "area", "audience", "visibility", "look_out_for", "au
           "commits", "versions", "workflows", "opened"]
 ENVIRONMENTS = release_choices.ENVIRONMENTS
 PREFIX = "release-choices-"
-TRAILER = re.compile(r"^Release-note:\s*(\S+)\s*$", re.M)
+# The trailer names a note by its slug. A path to the note (`release-notes/unreleased/<slug>.md`,
+# with either slash) is read as the same slug: the path form looks right and was written by mistake,
+# and a commit already pushed cannot be reworded.
+TRAILER = re.compile(r"^Release-note:\s*(?:\S*[/\\])?([^\s/\\]+?)(?:\.md)?\s*$", re.M)
 
 
 class Refused(Exception):
