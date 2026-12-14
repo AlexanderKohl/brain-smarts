@@ -11,6 +11,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/results.py
   - /shared/skills/delegate-work/scripts/full_run.py
   - /shared/skills/delegate-work/scripts/machine_check.py
+  - /shared/skills/delegate-work/scripts/processor_load.py
   - /shared/skills/delegate-work/scripts/cards.py
   - /shared/skills/delegate-work/scripts/packet_text.py
   - /shared/skills/delegate-work/scripts/slices.py
@@ -20,7 +21,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/test_shards_local.py
   - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-15T06:53:16+10:00
+updated: 2026-12-15T09:58:34+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -178,6 +179,9 @@ python shared/skills/delegate-work/scripts/test_shards.py run --shard K --shards
 python shared/skills/delegate-work/scripts/test_shards_local.py [--remainder]
 python shared/skills/delegate-work/scripts/test_shards_read.py --commit SHA
 
+# the computer-wide processor load (SMART-RULE-0037)
+python shared/skills/delegate-work/scripts/processor_load.py read [--dir DIR] [--no-start]
+
 # tests
 python -m unittest discover -s shared/skills/delegate-work/scripts/tests
 ```
@@ -196,6 +200,8 @@ number by processors, and the number allowed. RUN.md records them as `machine:` 
 `free_mb`, `margin_mb`, `session_cost_mb`, `logical_processors`, `by_memory`, `by_processors`,
 `allowed`, `tight`). A computer with no recorded cost, or memory that cannot be measured, is
 refused more than one worker. `--owner-override REASON` proceeds and records `owner_override`.
+
+Before any of `new-run`, `next-wave` and `test_shards_local.py` starts work, it reads the computer's processor load from `scripts/processor_load.py`: one sampler per computer, started on demand, keeps a one-minute average in a per-user temp folder (`BRAIN_MACHINE_DIR` overrides it); a reading older than ten seconds is replaced by a five-second sample. Work starts only below 75 % busy; otherwise the script waits, printing the figures every 30 s, for up to 10 minutes, then refuses naming the figures. `--owner-override REASON` (`--override` for the shards) starts without waiting. A computer whose load cannot be measured prints a warning and goes on. RUN.md's `machine:` records `processor_busy_percent`, `processor_window_seconds`, `processor_waited_seconds` and `processor_unmeasured`.
 
 ## The full-run lock
 
