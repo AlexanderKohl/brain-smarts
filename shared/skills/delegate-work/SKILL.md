@@ -11,6 +11,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/results.py
   - /shared/skills/delegate-work/scripts/full_run.py
   - /shared/skills/delegate-work/scripts/machine_check.py
+  - /shared/skills/delegate-work/scripts/processor_load.py
   - /shared/skills/delegate-work/scripts/cards.py
   - /shared/skills/delegate-work/scripts/packet_text.py
   - /shared/skills/delegate-work/scripts/slices.py
@@ -20,7 +21,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/test_shards_local.py
   - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-11T03:39:04+10:00
+updated: 2026-12-15T10:09:07+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -178,6 +179,9 @@ python shared/skills/delegate-work/scripts/test_shards.py run --shard K --shards
 python shared/skills/delegate-work/scripts/test_shards_local.py [--remainder]
 python shared/skills/delegate-work/scripts/test_shards_read.py --commit SHA
 
+# the computer-wide processor load (SMART-RULE-0037)
+python shared/skills/delegate-work/scripts/processor_load.py read [--dir DIR] [--no-start]
+
 # tests
 python -m unittest discover -s shared/skills/delegate-work/scripts/tests
 ```
@@ -186,16 +190,12 @@ The script uses only the Python standard library.
 
 ## The machine check
 
-`new-run` (through `scripts/machine_check.py`) measures free memory and logical processors (Windows: `GlobalMemoryStatusEx`; POSIX:
-`MemAvailable` in `/proc/meminfo`, else `os.sysconf`), reads `agent_session_cost_mb` from the
-`machines` row of `/memory/OWNER.md` whose `hostname` matches this computer (case-insensitive,
-domain ignored), and applies `SMART-RULE-0037`'s formula. A run whose `max_workers` (the
-default, `--max-workers`, `--plan` or `--trial-workers`) exceeds the result is refused with the
-figures: free MB, MB kept back, MB per session, the number by memory, logical processors, the
-number by processors, and the number allowed. RUN.md records them as `machine:` (`hostname`,
-`free_mb`, `margin_mb`, `session_cost_mb`, `logical_processors`, `by_memory`, `by_processors`,
-`allowed`, `tight`). A computer with no recorded cost, or memory that cannot be measured, is
-refused more than one worker. `--owner-override REASON` proceeds and records `owner_override`.
+`new-run`, `next-wave` and `test_shards_local.py` check before they start work, as
+`SMART-RULE-0037` asks: free memory against the recorded session cost (`scripts/machine_check.py`),
+and the processors' one-minute load against 75 % (`scripts/processor_load.py`, one sampler per
+computer). A busy computer makes them wait up to 10 minutes, then refuse with the figures;
+`--owner-override REASON` (`--override` for the shards) starts at once. Formula, fields, files and
+messages: [`references/machine-check.md`](references/machine-check.md).
 
 ## The full-run lock
 
@@ -743,7 +743,10 @@ cannot see.
 
 **Leaving a thread (the conductor):**
 
-1. Read the clock with `date`; every stamp comes from it.
+1. Read the clock in the owner's home zone (`timezone` in `/memory/OWNER.md`) with Python, for
+   example `python -c "from datetime import datetime; from zoneinfo import ZoneInfo;
+   print(datetime.now(ZoneInfo('<zone>')).isoformat(timespec='seconds'))"`, never with `date`:
+   Git Bash on Windows can ignore `TZ` and print UTC under the home offset. Every stamp comes from it.
 2. Update the owning node's `STATE.md` under `## Handover`: active conductor and other live
    sessions, method in one line, what is in flight (runs and packets, pending result files,
    branches, builds and the folder the owner loaded), owner steps outstanding, open

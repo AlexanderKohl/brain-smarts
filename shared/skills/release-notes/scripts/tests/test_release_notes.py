@@ -262,6 +262,15 @@ class Linking(Brain):
         named = rn.release_link.named_by(self.repo, rn.git, "dev", rn.TRAILER)
         self.assertEqual(rn.release_link.link(rn.load_notes(self.cfg.folder(self.cfg.projects["app"]) / "unreleased"), named, rn.write_note), [])
 
+    def test_a_trailer_that_names_the_notes_path_links_the_note(self):
+        rn.new_note(self.cfg, self.cfg.projects["app"], "weather", "Weather")
+        first = self.release("1.1.0", "site weather\n\nRelease-note: release-notes/unreleased/weather.md")
+        second = self.release("1.2.0", "more weather\n\nRelease-note: release-notes\\unreleased\\weather.md")
+        third = self.release("1.3.0", "weather again\n\nRelease-note: weather")
+        self.assertEqual(rn.main(["--root", str(self.root), "link", "app"]), 0)
+        note = rn.load_notes(self.cfg.folder(self.cfg.projects["app"]) / "unreleased")[0]
+        self.assertEqual(note["front"]["commits"], [first, second, third])
+
     def test_versions_sort_as_versions(self):
         self.assertEqual(sorted(["1.10.0", "1.9.0", "1.9.10", "1.9.2"], key=rn.release_link.version_key),
                          ["1.9.0", "1.9.2", "1.9.10", "1.10.0"])

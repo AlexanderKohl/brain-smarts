@@ -10,7 +10,7 @@ metadata:
   status: active
   scope: core
   owner: brain-owner
-  version: 0.4.3
+  version: 0.4.4
   canonical_source: /shared/skills/release-notes
   script_paths:
     - /shared/skills/release-notes/scripts/release_notes.py
@@ -24,7 +24,7 @@ metadata:
     - /library/skills/ui-mockup
     - /shared/skills/owner-board
   created: 2026-09-25T13:31:04+10:00
-  updated: 2026-11-29T21:47:58+10:00
+  updated: 2026-12-15T06:53:16+10:00
 ---
 
 # Release Notes
@@ -45,7 +45,8 @@ words, with no code terms.
 - **One note per outcome, never per commit.** Six commits that together change how production is
   estimated make one note. Each commit names its note with the trailer `Release-note: <slug>`;
   the note's `commits` and `versions` are generated from those trailers by `link`, never kept by
-  hand.
+  hand. A trailer that gives the note's path instead (`release-notes/unreleased/<slug>.md`) is read
+  as its slug, so a commit already pushed that way still links; write the slug.
 - **No note** for refactors, tests, tooling, dependency bumps, or fixes no user could have met.
 - **The test:** can it be written as "You can now… / X now… / Watch out for…" without a code term?
   If not, it is probably not a note.

@@ -9,21 +9,27 @@ refusal, except N08, which stops the wave after the packets already written. A c
 `project_root` gets its paths under that folder, a test command that starts there and
 `--project-root` on every packet; `--dry-run` makes the checks of the real call and stops at N11.
 
-This module imports `delegation`, `cards`, `results`, `slices` and `machine_check` at module top;
-it is imported late, inside `cards.add_parsers`, so the cycle with `delegation` is the one `cards`
-already lives with. Standard library only.
+Before any packet is written, the computer-wide processor gate of SMART-RULE-0037 runs once per
+call (`processor_load.wait_for_processors`, card C5 of the processor-check card); its lines go to
+stderr only, so stdout is as it was.
+
+This module imports `delegation`, `cards`, `results`, `slices`, `machine_check` and
+`processor_load` at module top; it is imported late, inside `cards.add_parsers`, so the cycle with
+`delegation` is the one `cards` already lives with. Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
 import cards
 import context_guard
 import delegation
 import machine_check
+import processor_load
 import results
 import slices
 from delegation import discover_root, now_stamp, root_path, run_dir
@@ -102,6 +108,31 @@ def _machine(root: Path, in_flight: int) -> tuple[int, int]:
         cap = machine_check.machine_capacity(free, logical, cost)
         memory_room, by_processors = cap["by_memory"], cap["by_processors"]
     return memory_room, by_processors - in_flight
+
+
+def _say(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def _processor_gate(args) -> None:
+    """C5 (SMART-RULE-0037): the computer-wide processor gate, once per call; stdout is never written.
+
+    The real call waits through processor_load and refuses with L02 before any packet is written;
+    `--dry-run` takes one reading without waiting or starting a sampler and says L08 when it is at
+    or above the start threshold, L04 when it cannot be measured.
+    """
+    if args.dry_run:
+        try:
+            reading = processor_load.current_load(start=False)
+        except processor_load.Unsampled as exc:
+            _say(processor_load.unmeasured_message(exc))
+            return
+        if reading["busy"] >= processor_load.START_THRESHOLD:
+            _say(processor_load.dry_run_message(reading))
+        return
+    figures = processor_load.wait_for_processors("next-wave", _say, args.owner_override)
+    if not figures["passed"]:
+        raise SystemExit(processor_load.refusal_message("next-wave", figures, "--owner-override"))
 
 
 def _context_argv(args) -> list[str]:
@@ -225,6 +256,7 @@ def cmd_next_wave(args) -> int:
                              f"still needs {needed}: open the run with --max-workers {count + needed}")
         memory_room, cpu_room = _machine(root, in_flight)
         why = f"machine: memory allows {memory_room}, processors allow {cpu_room} with {in_flight} in flight"
+        _processor_gate(args)
         return (len(ready) if args.owner_override else max(min(memory_room, cpu_room), 0)), why
 
     written_word = "would write" if args.dry_run else "written"

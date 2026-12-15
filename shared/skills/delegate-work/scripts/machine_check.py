@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The machine check of new-run (SMART-RULE-0037): measure this computer, read its recorded
-session cost from /memory/OWNER.md, and refuse more workers than it can carry.
+session cost from /memory/OWNER.md, and refuse more workers than it can carry; then wait, through
+processor_load.wait_for_processors, until the computer's processors are below the start threshold.
 
-Used by delegation.py; tests inject the measurement by patching measure_machine here.
-Standard library only, Windows and POSIX.
+Used by delegation.py; tests inject the measurement by patching measure_machine here, and the
+processor reading by patching processor_load.current_load. Standard library only, Windows and POSIX.
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ import os
 import socket
 import sys
 from pathlib import Path
+
+import processor_load
 
 
 def unquote(value: str) -> str:
@@ -111,8 +114,25 @@ def machine_capacity(free_mb: int, logical: int, cost_mb: int) -> dict:
             "allowed": allowed, "tight": by_memory < 1}
 
 
+def _say(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def processor_gate(override: str | None) -> dict:
+    """SMART-RULE-0037's processor check for new-run (card C4): wait until the processors are below the
+    start threshold, or refuse naming the figures. Returns the four processor fields of the figures."""
+    processors = processor_load.wait_for_processors("new-run", _say, override)
+    if not processors["passed"]:
+        raise SystemExit(processor_load.refusal_message("new-run", processors, "--owner-override"))
+    return {"processor_busy_percent": processors["busy_percent"],
+            "processor_window_seconds": processors["window_seconds"],
+            "processor_waited_seconds": processors["waited_seconds"],
+            "processor_unmeasured": processors["unmeasured"]}
+
+
 def machine_check(root: Path, workers: int, override: str | None) -> dict:
-    """Refuse a run of more workers than this machine can carry, naming the figures.
+    """Refuse a run of more workers than this machine can carry, naming the figures; then wait for
+    the processors (a run refused by memory never waits).
 
     Returns the figures to record in the run. --owner-override REASON proceeds past a refusal.
     """
@@ -131,7 +151,7 @@ def machine_check(root: Path, workers: int, override: str | None) -> dict:
                              "cost first, or --max-workers 1, or --owner-override REASON.")
         if workers > 1:
             print(f"warning: machine check skipped ({missing}); owner override recorded", file=sys.stderr)
-        return figures
+        return {**figures, **processor_gate(override)}
     figures = machine_capacity(int(measured["free_mb"]), int(measured["logical_processors"]), cost)
     figures = {"hostname": host, **figures}
     detail = (f"{figures['free_mb']} MB free, {figures['margin_mb']} MB kept back, "
@@ -147,4 +167,4 @@ def machine_check(root: Path, workers: int, override: str | None) -> dict:
               "owner override recorded", file=sys.stderr)
     elif figures["tight"]:
         print(f"warning: even one session is tight on this machine ({detail})", file=sys.stderr)
-    return figures
+    return {**figures, **processor_gate(override)}

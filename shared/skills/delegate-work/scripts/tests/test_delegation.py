@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -22,18 +23,26 @@ sys.path.insert(0, str(SCRIPTS))
 
 import delegation  # noqa: E402
 import machine_check  # noqa: E402
+import processor_load  # noqa: E402
 
 NOW = "2026-09-15T08:00:00+10:00"
 TEST_COMMAND = "python scripts/affected_tests.py --worker --base origin/main"
 
 
+def quiet_processors(busy: float = 0.1) -> dict:
+    """A fresh sampler reading of the computer-wide processor load (card C8)."""
+    return {"busy": busy, "window_seconds": 60, "measured_at": time.time(), "source": "sampler"}
+
+
 def roomy_machine(case: unittest.TestCase) -> None:
     """Give new-run's machine check (SMART-RULE-0037) a measured fixture with room for eight
-    workers, so these tests never depend on this computer's memory or on an owner profile."""
-    for name, value in (("measure_machine", {"free_mb": 64000, "logical_processors": 32,
-                                             "hostname": "example-host"}),
-                        ("recorded_session_cost", 500)):
-        patcher = mock.patch.object(machine_check, name, return_value=value)
+    workers and quiet processors, so these tests never depend on this computer's memory or load,
+    never start a processor sampler, and never need an owner profile."""
+    for target, name, value in ((machine_check, "measure_machine", {"free_mb": 64000, "logical_processors": 32,
+                                                                    "hostname": "example-host"}),
+                                (machine_check, "recorded_session_cost", 500),
+                                (processor_load, "current_load", quiet_processors())):
+        patcher = mock.patch.object(target, name, return_value=value)
         patcher.start()
         case.addCleanup(patcher.stop)
 

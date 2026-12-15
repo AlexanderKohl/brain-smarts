@@ -1,12 +1,14 @@
 """Tests of test_shards_local.py (card CARD-20261210-210340, T11-T13, T17, T20 and T21).
 
 Every run calls the real test_shards.py on a fixture brain in a temporary folder; full_run.py is a
-stub on the fixture's expected path that records its call and runs its command, and the load
-sampler is patched. The one stand-in for test_shards.py is E25's hanging child (--scripts-dir).
+stub on the fixture's expected path that records its call and runs its command, and the processor
+reading is patched (card CARD-20261215-083935, C8): processor_load's read_times and pause, its folder
+a temp folder of the fixture, and no sampler is started; T14, T15 and T17 of that card are here. The one stand-in for test_shards.py is E25's hanging child (--scripts-dir).
 """
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import re
@@ -75,11 +77,6 @@ S1, S2 = "shared/skills/s/tests/test_s1.py", "shared/skills/s/tests/test_s2.py"
 QUIET = ((0, 0), (100, 100))          # 0 % busy
 HALF = ((0, 0), (50, 100))            # 50 % busy
 
-def proc_stat(values: list[int]) -> str:
-    """A /proc/stat text whose first line holds these counters (built here so no long digit run sits in the source)."""
-    return "cpu  " + " ".join(str(v) for v in values) + "\ncpu0 1 2 3 4 5\n"
-
-
 STAND_IN = '''import json, os, subprocess, sys, time
 from pathlib import Path
 REAL = {real!r}
@@ -141,12 +138,25 @@ class Fixture(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
+    def machine_dir(self) -> Path:
+        """The fixture's processor folder: no reading file unless a test writes one."""
+        folder = self.base / "machine"
+        folder.mkdir(exist_ok=True)
+        return folder
+
+    def processor_patches(self, readings):
+        """C8: the readers and the pause of processor_load, its folder, and no sampler start."""
+        return (mock.patch.object(local.processor_load, "read_times", side_effect=readings),
+                mock.patch.object(local.processor_load, "pause"),
+                mock.patch.object(local.processor_load, "default_dir", return_value=self.machine_dir()),
+                mock.patch.object(local.processor_load, "start_sampler", return_value=None))
+
     def run_local(self, *argv: str, free=13678, logical=16, readings=QUIET):
         measured = {"free_mb": free, "logical_processors": logical, "hostname": "fixture-host"}
         out, err = io.StringIO(), io.StringIO()
+        times, paused, folder, sampler = self.processor_patches(readings)
         with mock.patch.object(local.machine_check, "measure_machine", return_value=measured), \
-                mock.patch.object(local, "read_times", side_effect=readings), \
-                mock.patch.object(local, "pause"), redirect_stdout(out), redirect_stderr(err):
+                times, paused, folder, sampler, redirect_stdout(out), redirect_stderr(err):
             code = local.main(["--root", str(self.root), "--out", str(self.out), "--state-dir", str(self.state),
                                *argv])
         return code, out.getvalue(), err.getvalue()
@@ -175,7 +185,7 @@ class LocalRun(Fixture):
         code, out, err = self.run_local()
         folder = self.only_folder()
         self.assertIn("shards: 8 (by memory 19: 13678 MB free, 2735 MB kept back, 558 MB per shard; "
-                      "by processors 8: 16 logical; by idle processors 8: 0 % busy over 3.0 s, 16 idle; "
+                      "by processors 8: 16 logical; by idle processors 8: 0 % busy over 5 s, 16 idle; "
                       "decided by processors)", out)
         under = out.split("shards: 8 (", 1)[1]
         lines = [line for line in under.splitlines()[1:] if line.strip()]
@@ -279,9 +289,9 @@ class ShardCount(Fixture):
         record, allowed, figures = local.count_shards(13678, 16, 558, 0.5)
         self.assertEqual(allowed, 4)
         self.assertEqual(record, {"by_memory": 19, "by_processors": 8, "by_idle": 4, "busy_percent": 50.0,
-                                  "sample_seconds": 3.0, "decided_by": "idle processors", "override": None})
+                                  "sample_seconds": 5, "decided_by": "idle processors", "override": None})
         self.assertEqual(figures, "by memory 19: 13678 MB free, 2735 MB kept back, 558 MB per shard; "
-                                  "by processors 8: 16 logical; by idle processors 4: 50 % busy over 3.0 s, "
+                                  "by processors 8: 16 logical; by idle processors 4: 50 % busy over 5 s, "
                                   "8 idle; decided by idle processors")
         record, allowed, figures = local.count_shards(13678, 16, 558, None)
         self.assertEqual((allowed, record["by_idle"], record["busy_percent"]), (8, 8, None))
@@ -295,12 +305,12 @@ class ShardCount(Fixture):
         self.standard()
         code, out, err = self.run_local(readings=HALF)
         self.assertIn("shards: 4 (by memory 19: ", out)
-        self.assertIn("by idle processors 4: 50 % busy over 3.0 s, 8 idle; decided by idle processors)", out)
+        self.assertIn("by idle processors 4: 50 % busy over 5 s, 8 idle; decided by idle processors)", out)
         folder = self.only_folder()
         self.assertEqual(len(list(folder.glob("shard-*-of-4.json"))), 4)
         self.assertEqual(self.load(folder / "summary.json")["shard_count"],
                          {"by_memory": 19, "by_processors": 8, "by_idle": 4, "busy_percent": 50.0,
-                          "sample_seconds": 3.0, "decided_by": "idle processors", "override": None})
+                          "sample_seconds": 5, "decided_by": "idle processors", "override": None})
         self.assertEqual(code, 0)
 
     def test_e19_an_unsampled_load_falls_back_to_the_processors(self) -> None:
@@ -308,9 +318,9 @@ class ShardCount(Fixture):
         with mock.patch.object(local, "count_shards", wraps=local.count_shards) as counted:
             measured = {"free_mb": 13678, "logical_processors": 16, "hostname": "h"}
             err = io.StringIO()
+            times, paused, folder, sampler = self.processor_patches(OSError("no reading"))
             with mock.patch.object(local.machine_check, "measure_machine", return_value=measured), \
-                    mock.patch.object(local, "read_times", side_effect=OSError("no reading")), \
-                    mock.patch.object(local, "pause"), redirect_stdout(io.StringIO()), redirect_stderr(err):
+                    times, paused, folder, sampler, redirect_stdout(io.StringIO()), redirect_stderr(err):
                 code = local.main(["--root", str(self.root), "--shards", "9"])  # refused: nothing runs
         self.assertEqual(code, 2)
         self.assertIn("test_shards: warning: processor load could not be sampled (no reading); "
@@ -318,26 +328,71 @@ class ShardCount(Fixture):
         self.assertIn("decided by processors (load unsampled)", err.getvalue())
         self.assertIsNone(counted.call_args.args[3])
 
-    def test_the_load_sample_from_recorded_readings(self) -> None:
-        windows = [local.times_from_filetimes(1_000_000, 3_000_000, 1_000_000),
-                   local.times_from_filetimes(1_500_000, 4_000_000, 1_000_000)]
-        self.assertEqual(windows[0], (1_000_000, 4_000_000))
-        self.assertAlmostEqual(local.busy_between(*windows), 0.5)
-        first = local.times_from_proc_stat(proc_stat([100, 0, 100, 700, 100, 0, 0, 0, 0, 0]))
-        second = local.times_from_proc_stat(proc_stat([250, 0, 250, 850, 150, 0, 0, 0, 0, 0]))
-        self.assertEqual(first, (800, 1000))
-        self.assertAlmostEqual(local.busy_between(first, second), 0.6)
-        with self.assertRaises(local.Unsampled):
-            local.busy_between((5, 10), (5, 10))
-        with self.assertRaises(local.Unsampled):
-            local.times_from_proc_stat("intr 1 2 3\n")
-        with mock.patch.object(local, "read_times", side_effect=[(0, 0), (25, 100)]), \
-                mock.patch.object(local, "pause") as paused:
-            self.assertAlmostEqual(local.sample_load(), 0.75)
-        paused.assert_called_once_with(3.0)
-        if sys.platform == "win32" or sys.platform.startswith("linux"):
-            idle, total = local.read_times()  # the real reading on this computer
-            self.assertGreaterEqual(total, idle)
+
+class Recorded:
+    """read_times as a recorder: each call answers the next of `readings`, or `step` times the call count."""
+
+    def __init__(self, readings=(), step=None) -> None:
+        self.readings, self.step, self.calls = list(readings), step, 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.step is not None:
+            return self.step[0] * self.calls, self.step[1] * self.calls
+        return self.readings[self.calls - 1]
+
+
+class ProcessorGate(Fixture):
+    """T14 and T15 of CARD-20261215-083935: outer() reads the computer-wide load once, then gates."""
+
+    def test_t14_a_fresh_sample_is_read_once_over_five_seconds(self) -> None:  # E13
+        self.standard()
+        times = Recorded([(0, 0), (75, 100)])  # 25 % busy
+        code, out, err = self.run_local(readings=times)
+        self.assertEqual(times.calls, 2)  # one fresh sample, handed to the gate: no second reading
+        self.assertIn("by idle processors 6: 25 % busy over 5 s, 12 idle; decided by idle processors)", out)
+        self.assertNotIn("waiting for the processors", err)
+        self.assertEqual(self.load(self.only_folder() / "summary.json")["shard_count"]["sample_seconds"], 5)
+        self.assertEqual(code, 0)
+
+    def test_t14_a_sampler_reading_is_used_with_its_window(self) -> None:  # E23
+        self.standard()
+        written = time.time() - 2
+        (self.machine_dir() / "processor-load.json").write_text(json.dumps(
+            {"busy": 0.5, "window_seconds": 60, "samples": 12, "measured_at": written, "pid": 4242,
+             "started_at": written - 60}), encoding="utf-8")
+        times = Recorded()
+        code, out, err = self.run_local(readings=times)
+        self.assertEqual(times.calls, 0)  # no times are read
+        self.assertIn("by idle processors 4: 50 % busy over 60 s, 8 idle; decided by idle processors)", out)
+        self.assertEqual(self.load(self.only_folder() / "summary.json")["shard_count"]["sample_seconds"], 60)
+        self.assertEqual(code, 0)
+
+    def test_t15_a_busy_computer_is_refused_before_full_run(self) -> None:  # E14
+        self.standard()
+        clock = [0.0]
+
+        def advance(seconds: float) -> None:
+            clock[0] += seconds
+
+        gate = functools.partial(local.processor_load.wait_for_processors, now=lambda: clock[0], pause=advance)
+        with mock.patch.object(local.processor_load, "wait_for_processors", side_effect=gate):
+            code, out, err = self.run_local(readings=Recorded(step=(20, 100)))  # 80 % busy at every reading
+        self.assertIn("shards: 1 (by memory 19: ", out)
+        self.assertIn("by idle processors 1: 80 % busy over 5 s, 3 idle; decided by idle processors)", out)
+        self.assertIn("test_shards: error: test_shards refused: the processors stayed at or above 75 % for 600 s "
+                      "(last reading 80 % over 5 s); wait for the load to drop, or --override REASON", err)
+        waits = [line for line in err.splitlines() if "waiting for the processors" in line]
+        self.assertEqual(len(waits), 20)  # at 0 s and every 30 s up to 570 s
+        self.assertIn("80 % busy over the last 5 s, the start threshold is 75 % (SMART-RULE-0037); "
+                      "waited 0 s of 600 s", waits[0])
+        self.assertTrue(waits[-1].endswith("waited 570 s of 600 s"), waits[-1])
+        for line in waits:  # the prefix appears once: say adds it, the gate's own label is dropped
+            self.assertTrue(line.startswith("test_shards: waiting for the processors: "), line)
+            self.assertEqual(line.count("test_shards:"), 1, line)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.calls(), [])  # full_run.py was never started
+        self.assertEqual(self.run_folders(), [])
 
 
 class Remainder(Fixture):
