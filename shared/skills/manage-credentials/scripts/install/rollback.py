@@ -330,6 +330,9 @@ def install_locked(root: Path, start: ModuleType, git_env: dict, *, commit: str 
     if not (confirm or start.confirm_window)(offer):
         say("Nothing installed.")
         return None
+    if offer.name == start._name(root, "previous"):  # 2.3.1: installed, gone back from, offered again (12 Dec)
+        # the owner has just confirmed this version: switch back to the verified copy instead of refusing
+        return rollback_locked(root, start, confirm=lambda _offer: True, say=say)
     current = start._name(root)
     previous = root / "versions" / current if current else None
     python = switch.python_of(root, current)

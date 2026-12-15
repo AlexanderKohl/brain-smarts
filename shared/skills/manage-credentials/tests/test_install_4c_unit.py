@@ -126,6 +126,34 @@ class AskNowTest(unittest.TestCase):  # 2.3.0: the update window, Install now or
         self.assertIn("Test Person", shown["text"])
 
 
+class PreviousOfferedAgainTest(unittest.TestCase):  # 2.3.1: the version gone back from, offered and confirmed again
+    def test_it_switches_back_to_the_verified_copy_instead_of_refusing(self):
+        from install import layout, mirror, rollback, source
+        offered = SimpleNamespace(name="2.2.1-5749079c7d98", version="2.2.1", commit="5" * 40)
+        start = SimpleNamespace(_name=lambda root, which="current": {"current": "2.1.1-76e7f1527869",
+                                                                     "previous": offered.name}[which],
+                                build_version=mock.Mock(), Refused=RuntimeError)
+        with mock.patch.object(layout, "paths"), mock.patch.object(mirror, "create"), \
+                mock.patch.object(mirror, "fetch"), mock.patch.object(source, "offer", return_value=offered), \
+                mock.patch.object(rollback, "rollback_locked", return_value=offered.name) as back:
+            self.assertEqual(rollback.install_locked(Path("C:/root"), start, {}, commit=offered.commit,
+                                                     confirm=lambda offer: True, say=lambda line: None), offered.name)
+        back.assert_called_once()
+        self.assertTrue(back.call_args.kwargs["confirm"](offered))
+        start.build_version.assert_not_called()
+
+    def test_a_refusal_switches_nothing(self):
+        from install import layout, mirror, rollback, source
+        offered = SimpleNamespace(name="2.2.1-5749079c7d98", version="2.2.1", commit="5" * 40)
+        start = SimpleNamespace(_name=lambda root, which="current": offered.name, build_version=mock.Mock())
+        with mock.patch.object(layout, "paths"), mock.patch.object(mirror, "create"), \
+                mock.patch.object(mirror, "fetch"), mock.patch.object(source, "offer", return_value=offered), \
+                mock.patch.object(rollback, "rollback_locked") as back:
+            self.assertIsNone(rollback.install_locked(Path("C:/root"), start, {}, confirm=lambda offer: False,
+                                                      say=lambda line: None))
+        back.assert_not_called()
+
+
 class OldBehaviourRemovedTest(unittest.TestCase):
     """Design 8: agent_update greps clean of relaunch on TRAY, os.getcwd() and __file__-relative paths."""
 
