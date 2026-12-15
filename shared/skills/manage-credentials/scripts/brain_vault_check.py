@@ -10,13 +10,21 @@ the lines carry names, paths, versions and yes or no. The connectors' Python (de
 as stage 1 goes) is only the installed copy's interpreter, the file the launcher runs (switch.python_of; stage 1
 review, finding 2): never a program found on the PATH and never a path a program prints. It runs only as an argument
 list with -I, and --fix installs into it nothing but the locked packages it lacks, by hash. Without an installed
-copy (macOS), or when that file is missing, the item is no and --fix runs no pip. A Python on the PATH is reported
-as information only, labelled as not checked by the vault, with the command the person can run themselves."""
+copy, or when that file is missing, the item is no and --fix runs no pip. A Python on the PATH is reported
+as information only, labelled as not checked by the vault, with the command the person can run themselves.
+
+On macOS (stage 3, card C12): the Python is <root>/python/<v>/bin/python3.13; the launcher items are "Launcher
+current", "Launcher on PATH" (/usr/local/bin/brain-vault a symbolic link to <root>/brain-vault; --fix links it when
+that folder exists and is writable, else the item says the one line to run by hand, CHK01: check never runs sudo)
+and "Login item current" (the LaunchAgent plist against autostart_mac.text; --fix rewrites it through
+switch.AUTOSTART). --fix first admits the tools again and records runtime/tool-path (tools.record_tool_path, the one
+caller besides first.py). The Windows registry (the user's Path) is read and written only on Windows."""
 
 from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -139,14 +147,14 @@ def _version(command: list[str]) -> str | None:
 
 
 def _installed_python(installed: Path | None) -> Path | None:
-    """The installed copy's python.exe, the file the launcher runs (setup_store.installed_command); None without
+    """The installed copy's python.exe (bin/python3.13 on macOS, card C1), the file the launcher runs (setup_store.installed_command); None without
     an installed copy or when current.json or the version's MANIFEST.json names none."""
     if installed is None:
         return None
-    from install import switch
+    from install import layout, switch
 
     try:
-        return switch.python_of(installed, switch.current_name(installed, required=True)) / "python.exe"
+        return layout.interpreter(switch.python_of(installed, switch.current_name(installed, required=True)))
     except switch.SwitchError:
         return None
 
@@ -286,6 +294,8 @@ def _launcher_items(installed: Path) -> list[Item]:
     current = (Item("Launcher current", True) if problem is None else
                Item("Launcher current", False, problem.rstrip(".") + "; brain-vault check --fix writes it.",
                     lambda: _write_launcher(installed)))
+    if os.name != "nt":
+        return [current, _link_item(installed), _login_item(installed)]
     try:
         value, _kind = _user_path()
     except OSError as error:
@@ -294,6 +304,89 @@ def _launcher_items(installed: Path) -> list[Item]:
             Item("Root on PATH", False, f"{installed} is not on your user Path; brain-vault check --fix adds it "
                  "(open a new terminal afterwards).", lambda: _append_path(installed)))
     return [current, path]
+
+
+LINK_FOLDER = "/usr/local/bin"
+LINK = LINK_FOLDER + "/brain-vault"
+CHK01 = ('{link} is not a link to {target}; run: sudo mkdir -p {folder} && sudo ln -sf {target} {link}')
+
+
+def _link_item(installed: Path) -> Item:
+    """Launcher on PATH (macOS, C12): /usr/local/bin/brain-vault a symbolic link to <root>/brain-vault. --fix links
+    it only when the folder exists and this user may write to it; otherwise CHK01's line (L8: a fresh Apple-silicon
+    Mac has no /usr/local/bin), which the person runs: check never runs sudo nor mkdir."""
+    from install import launcher
+
+    name = "Launcher on PATH"
+    target = str(installed / launcher.POSIX_NAME)
+    try:
+        linked = os.path.islink(LINK) and os.path.normpath(os.readlink(LINK)) == os.path.normpath(target)
+    except OSError:
+        linked = False
+    if linked:
+        return Item(name, True)
+    if os.path.isdir(LINK_FOLDER) and os.access(LINK_FOLDER, os.W_OK):
+        return Item(name, False, f"{LINK} is not a link to {target}; brain-vault check --fix links it.",
+                    lambda: _link(target))
+    return Item(name, False, CHK01.format(link=LINK, target=shlex.quote(str(target)), folder=LINK_FOLDER))
+
+
+def _link(target: str) -> None:
+    try:
+        if os.path.islink(LINK):
+            os.unlink(LINK)
+        os.symlink(target, LINK)
+    except OSError as error:
+        raise FixFailed(f"{LINK} could not be linked ({error.strerror or error})") from None
+
+
+def _login_item(installed: Path) -> Item:
+    """Login item current (macOS, C12, H2): the LaunchAgent plist is the one the switch would write now
+    (autostart_mac.text of the current version, its PATH the recorded tool path); --fix rewrites it through
+    switch.AUTOSTART."""
+    name = "Login item current"
+    try:
+        from install import autostart_mac, switch
+
+        current = switch.current_name(installed, required=True)
+        wanted = autostart_mac.text(installed, current)
+        path = autostart_mac.plist_path()
+    except Exception as error:  # noqa: BLE001 - the item cannot be read: never "no", which invites a repair
+        return Item(name, None, f"the login item cannot be compared ({type(error).__name__}: {error})")
+    try:
+        held = path.read_bytes()
+    except FileNotFoundError:
+        held = None
+    except OSError as error:
+        return Item(name, None, f"{path} cannot be read ({error.strerror or error})")
+    if held == wanted:
+        return Item(name, True)
+    why = "does not exist" if held is None else "names another Python, start.py or PATH than the current copy"
+    return Item(name, False, f"{path} {why}; brain-vault check --fix writes it.",
+                lambda: _rewrite_login_item(installed, current))
+
+
+def _rewrite_login_item(installed: Path, current: str) -> None:
+    from install import switch
+
+    try:
+        switch.AUTOSTART(installed, current)
+    except (switch.SwitchError, OSError) as error:
+        raise FixFailed(f"the login item could not be written ({error})") from None
+
+
+def _refresh_tools(installed: Path) -> None:
+    """macOS --fix (C12, H2, N10): admit git, gh and ssh again and record runtime/tool-path, which the launcher and
+    the plist then carry. FixFailed with the refusal's lines."""
+    from install import start, tools
+
+    try:
+        admitted = tools.admit(installed, start)
+        tools.record_tool_path(installed, admitted["tools"])
+    except start.Refused as refused:
+        raise FixFailed("; ".join(str(line) for line in refused.problems)) from None
+    except OSError as error:
+        raise FixFailed(f"runtime/tool-path could not be written ({error})") from None
 
 
 def _write_launcher(installed: Path) -> None:
@@ -329,6 +422,12 @@ def items(root: str | os.PathLike, environ: Mapping[str, str]) -> list[Item]:
     return found
 
 
+def _installed(environ: Mapping[str, str]) -> Path | None:
+    import setup_store
+
+    return setup_store._installed_root(environ=environ)
+
+
 def _root(environ: Mapping[str, str]) -> Path:
     import setup_store
 
@@ -344,6 +443,12 @@ def main(words: list[str] | None = None, environ: Mapping[str, str] | None = Non
     environ = os.environ if environ is None else environ
     try:
         root = _root(environ)
+        installed = _installed(environ)
+        if words == ["--fix"] and os.name != "nt" and installed is not None:
+            try:
+                _refresh_tools(installed)
+            except FixFailed as error:
+                print(f"Tools: fix failed: {error}")
         found = items(root, environ)
         if words == ["--fix"]:
             for item in found:

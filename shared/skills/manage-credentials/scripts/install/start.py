@@ -4,9 +4,11 @@ packet 4B; review round 1 findings 1, 2, 5, 6, 8, 11, 12).
   <root>\\python\\<v>\\pythonw.exe -I -B <root>\\start.py tray
   <root>\\python\\<v>\\python.exe  -I -B <root>\\start.py agent|page|cli <command> ...|install|rollback|status
   <python> -I -B <root>\\versions\\<name>[.partial]\\skill\\scripts\\install\\start.py --self-check
+  <root>/python/<v>/bin/python3.13 -I -S -B <root>/start.py ...   (a Mac, stage 3: interpreter(), python_flags())
 
 Every start, in this order:
-  1. Windows only (decision 6).
+  1. Windows or macOS (stage 3; FIRST02 elsewhere). On a Mac HOME must be absolute, and the umask is 077 until
+     the entry runs (C2, L12).
   2. Boot: the few standard-library modules the start needs before the rest is verified (BOOT_MODULES:
      install's layout, manifest and switch, admin_page's proof) are hashed against the version's
      MANIFEST.json, compiled copies included, and only then imported from that version.
@@ -34,25 +36,25 @@ Every start, in this order:
   10. The entry runs (runpy, as __main__, sys.argv the entry's own arguments). The start prunes nothing:
      the tray does, once its agent has written its state file (install/prune.py).
 
-rollback (install/rollback.py) does not verify or boot the current copy, which may be the reason for going
-back: it boots from previous whenever previous's boot modules match their manifest (status boots current
-first and previous only when current fails), verifies previous, refuses unless this process is previous's
-own start.py on previous's own Python, sets the path to previous and goes back; no tool is admitted and no
-autostart retried on the way. Every refusal ends with one row of the recovery table (RECOVERY here for the
-rows met before any boot, install/recovery.py for the rest; review round 3): an ordinary start whose current
-copy fails names the go-back command when previous verifies and can run, else first.py from the checkout.
-install and rollback take install.lock (secret_store.repo.repo_lock) first, so a second one is refused at
-once, then ask for the typed version in the confirmation window (install_confirm.ask, packet 4C); each
-exits 0 only once the switch is made, 1 when nothing changed and 2 when refused. Review round 4 narrowed
-the automation: every verify line carries its path and kind (manifest.Problem), the row for a failing root
-is chosen from them by install/rollback.py root_row (rights-outside, layout-unproven, previous-verifies,
-python-folder-bad, no-copy-starts), a repair's journal left with nothing booting is the pre-boot row
-repair-journal-left, and the tools' admission (install/tools.py) and the locked operations (install/rollback.py
-install_locked, rollback_locked) were moved out, so this file stays under 800 lines. tray runs
-vault_tray.main(argv) in this very process, so ending the start.py tray process ends the tray
-(agent_update.hand_over relies on it). cli takes the script with or without .py. --self-check is the gate an
-install passes before the switch (install/rollback.py self_check). A refusal goes to stderr, or under
-pythonw to the tray's log. Before the verification only the standard library is imported here.
+rollback (install/rollback.py) does not verify or boot the current copy, which may be the reason for going back: it
+boots from previous whenever previous's boot modules match their manifest (status boots current first and previous
+only when current fails), verifies previous, refuses unless this process is previous's own start.py on previous's own
+Python, sets the path to previous and goes back; no tool is admitted and no autostart retried on the way. Every
+refusal ends with one row of the recovery table (RECOVERY here for the rows met before any boot, install/recovery.py
+for the rest; review round 3): an ordinary start whose current copy fails names the go-back command when previous
+verifies and can run, else first.py from the checkout. install and rollback take install.lock
+(secret_store.repo.repo_lock) first, so a second one is refused at once, then ask for the typed version in the
+confirmation window (install_confirm.ask, packet 4C); each exits 0 only once the switch is made, 1 when nothing
+changed and 2 when refused. Review round 4 narrowed the automation: every verify line carries its path and kind
+(manifest.Problem), the row for a failing root is chosen from them by install/rollback.py root_row (rights-outside,
+layout-unproven, previous-verifies, python-folder-bad, no-copy-starts), a repair's journal left with nothing booting
+is the pre-boot row repair-journal-left, and the tools' admission (install/tools.py) and the locked operations
+(install/rollback.py install_locked, rollback_locked) were moved out, as stage 3 moved check_interpreter's work
+(switch.interpreter_problems), so this file stays under 800 lines. tray runs vault_tray.main(argv) in this very
+process, so ending the start.py tray process ends the tray (agent_update.hand_over relies on it). cli takes the script
+with or without .py. --self-check is the gate an install passes before the switch (install/rollback.py self_check). A
+refusal goes to stderr, or under pythonw to the tray's log. Before the verification only the standard library is
+imported here.
 """
 from __future__ import annotations
 
@@ -79,6 +81,10 @@ COMMANDS = ("agent", "cli", "install", "page", "rollback", "status", "tray")
 AUTOSTART_RETRIED = ("agent", "install")  # the retry runs PowerShell: never in cli or page; the tray retries itself
 BOOT_FALLBACK = ("status",)  # boots from previous when current fails; rollback boots previous first (boot_version)
 TRAY_LOG = (".portable-ai-brain", "vault-agent", "tray.log")  # vault_agent_runtime.tray_log_path, standard library only
+TRAY_LOG_POSIX = (".cache", "PortableAIBrain", "vault-agent", "tray.log")  # the same on a Mac (C8), under HOME
+MAC_BINARY, WINDOWS_FLAGS, POSIX_FLAGS = ("bin", "python3.13"), ("-I", "-B"), ("-I", "-S", "-B")  # C1, as layout's
+STARTED_ON = (("win32", True), ("darwin", False))  # the systems the installed copy runs on; FIRST02 elsewhere
+PRIVATE_UMASK = 0o077
 # versions\<version>-<commit12>: the same pattern as switch.VERSION_NAME, before the boot modules exist
 _VERSION_NAME = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,80}-[0-9a-f]{12}$")
 FIRST_PY = "scripts\\install\\first.py"
@@ -152,9 +158,25 @@ def repair(key: str, **values: Any) -> str:
     return "Repair: " + ("by hand: " if row["final"] else "") + row["step"].format(**values)
 
 
+NO_HOME = ("HOME is not set to an absolute folder. Repair: by hand: sign in normally (HOME set to your home "
+           "folder), then start again")  # the no-sign-in-folder row's POSIX text (install/recovery.py), pre-boot
 # -- end of the recovery table ------------------------------------------------------------------------------
-DECISION_6 = ("Stage 4 installs the credential skill on Windows only (design credential-admin-stage-4.md "
-              f"decision 6). {repair('not-windows')}")
+# FIRST02 (stage 3, C15; first.py prints it too): stage 4's decision 6 narrowed to systems but Windows and macOS
+FIRST02 = "this computer is neither Windows nor macOS ({platform}). " + repair("not-windows")
+
+
+
+
+def interpreter(folder: str | os.PathLike, *, windowless: bool = False) -> Path:
+    """layout.interpreter before the boot (C1): python.exe or pythonw.exe; bin/python3.13 on a Mac."""
+    if os.name == "nt":
+        return Path(folder) / ("pythonw.exe" if windowless else "python.exe")
+    return Path(folder).joinpath(*MAC_BINARY)
+
+
+def python_flags() -> tuple[str, ...]:
+    """layout.python_flags before the boot (C1): -I -B on Windows, -I -S -B on a Mac."""
+    return WINDOWS_FLAGS if os.name == "nt" else POSIX_FLAGS
 
 
 # -- before the boot: the standard library only ---------------------------------------------------------
@@ -251,7 +273,7 @@ def go_back_command(root: Path, previous: str) -> str:
     unverified). The standard library only, so a refusal before any boot can name it (review round 2
     finding 1)."""
     folder = python_folder(root, previous) or Path("")
-    return f"{folder / 'python.exe'} -I -B {root.joinpath('versions', previous, *VERSION_START)} rollback"
+    return f"{interpreter(folder)} {' '.join(python_flags())} {root.joinpath('versions', previous, *VERSION_START)} rollback"
 
 
 def go_back_possible(root: Path, previous: str | None) -> bool:
@@ -259,7 +281,7 @@ def go_back_possible(root: Path, previous: str | None) -> bool:
     if not previous or not (root / "versions" / previous).is_dir():
         return False
     python = python_folder(root, previous)
-    return python is not None and (python / "python.exe").is_file()
+    return python is not None and interpreter(python).is_file()
 
 
 def lock_held(root: Path) -> bool:
@@ -351,36 +373,17 @@ def boot_version(root: Path, *, fallback: bool = False, previous_first: bool = F
 def check_interpreter(root: str | os.PathLike, name: str, *, executable: str | None = None, flags: Any = None,
                       modules: Iterable[str] | None = None, script: Path | None = None,
                       running: str | os.PathLike | None = None, args: str = "") -> list[str]:
-    """[] when this process runs on version name's own Python with -I and -B and without site, and, when
-    script and running are both given, when the running start.py is script (review round 3, T3: a rollback
-    runs on previous's own start.py, never the root's); the repair names script (default the root's
-    start.py) and args (for example ' rollback')."""
-    from install import manifest, recovery, switch
+    """[] when this process runs on version name's own Python with -I and -B (-I, -S and -B on a Mac) and without
+    site, and, when script and running are both given, when the running start.py is script (review round 3, T3: a
+    rollback runs on previous's own start.py, never the root's); the repair names script (default the root's
+    start.py) and args (for example ' rollback'). The work is switch.interpreter_problems (moved there in stage 3,
+    so this file stays under 800 lines)."""
+    from install import switch
 
-    root = Path(root)
-    try:
-        python = switch.python_of(root, name)
-    except switch.SwitchError as exc:
-        return [str(exc)]
-    if not (python / "python.exe").is_file():  # review round 4, V4: no python.exe to name; the state's row follows
-        return [manifest.Problem(f"{python}: the Python folder of {name} is missing or has no python.exe", python,
-                                 manifest.ABSENT)]
-    executable = os.path.normcase(os.path.abspath(executable or sys.executable))
-    flags = flags or sys.flags
-    allowed = {os.path.normcase(str(python / exe)) for exe in ("python.exe", "pythonw.exe")}
-    line = recovery.repair("wrong-interpreter", python=python / "python.exe", script=script or root / START, args=args)
-    problems = []
-    if executable not in allowed:
-        problems.append(f"{executable} is not the Python of {name} ({python}). {line}")
-    if not flags.isolated or not flags.dont_write_bytecode:
-        problems.append(f"this start lacks -I or -B. {line}")
-    if script is not None and running is not None \
-            and os.path.normcase(os.path.abspath(running)) != os.path.normcase(os.path.abspath(script)):
-        problems.append(f"{os.path.abspath(running)} is not the start.py of {name}. {line}")
-    if "site" in set(sys.modules if modules is None else modules):
-        problems.append(f"site was imported at start, so a .pth file may have run: {python} has changed. "
-                        f"{recovery.repair('python-folder-bad')}")
-    return problems
+    return switch.interpreter_problems(Path(root), name, executable=executable or sys.executable,
+                                       flags=flags or sys.flags, modules=sys.modules if modules is None else modules,
+                                       script=script or Path(root) / START, running=running if script else None,
+                                       args=args)
 
 
 def _walk(folder: Path) -> list[Path]:
@@ -531,32 +534,27 @@ def run_entry(command: str, args: list[str]) -> int:
 # Building and confirming a new copy is install/rollback.py's (review round 3); first.py and tests use these names.
 def self_check(root: Path | None = None) -> list[str]:
     from install import rollback
-
     return rollback.self_check(root)
 
 
 def ask_typed(version: str, lines: Iterable[str], *, ask: Callable[[str], str] = input,
               say: Callable[[str], None] = print) -> bool:
     from install import rollback
-
     return rollback.ask_typed(version, lines, ask=ask, say=say)
 
 
 def offer_lines(offer: Any) -> list[str]:
     from install import rollback
-
     return rollback.offer_lines(offer)
 
 
 def build_version(root: Path, offer: Any, git_env: dict, python: Path, previous: Path | None) -> Path:
     from install import rollback
-
     return rollback.build_version(root, offer, git_env, python, previous)
 
 
 def check_child(partial: Path, python: Path) -> list[str]:
     from install import rollback
-
     return rollback.check_child(partial, python)
 
 
@@ -579,7 +577,6 @@ def _locked(root: Path, timeout: float = 1.0):
 
 def confirm_window(offer: Any, **options: Any) -> bool:
     from install import rollback
-
     return rollback.confirm_window(offer, **options)
 
 
@@ -619,7 +616,8 @@ def _say_refusal(lines: list[str]) -> None:
     import time
 
     stamp = f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()} start.py: "
-    log = Path(os.environ.get("USERPROFILE") or str(Path.home())).joinpath(*TRAY_LOG)
+    home, parts = (os.environ.get("USERPROFILE"), TRAY_LOG) if os.name == "nt" else (os.environ.get("HOME"), TRAY_LOG_POSIX)
+    log = Path(home or str(Path.home())).joinpath(*parts)  # C8: on a Mac the agent's folder, as the LaunchAgent's log
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8", newline="\n") as stream:
@@ -691,6 +689,9 @@ def recover_switch(root: Path) -> str | None:
         raise Refused([str(exc)], state=False) from None  # the journal's own row (recovery.py) is in the line
 
 
+# CONF04 (C15): the last line of an install --ask-now whose window could not be shown; vault_tray reads it as Later
+NO_WINDOW, NO_WINDOW_REASON = ("No window could be shown ({reason}); the update is offered again tomorrow.",
+                               "neither the update window nor the native dialog could be shown")
 BOOT: Callable[[Path], None] = boot
 RUN_ENTRY: Callable[[str, list[str]], int] = run_entry
 SELF = sys.modules[__name__]  # this module, for install/rollback.py: the root's start.py runs as __main__
@@ -699,9 +700,21 @@ SELF = sys.modules[__name__]  # this module, for install/rollback.py: the root's
 def main(argv: list[str] | None = None, *, root: str | os.PathLike | None = None) -> int:
     """The entry point; 0 or the entry's code, 2 with each problem and its repair when refused."""
     argv = list(sys.argv[1:] if argv is None else argv)
-    if os.name != "nt":
-        _say_refusal([DECISION_6])
+    first = FIRST02.format(platform=sys.platform) if (sys.platform, os.name == "nt") not in STARTED_ON else None
+    first = first or (NO_HOME if os.name != "nt" and not os.path.isabs(os.environ.get("HOME") or "") else None)
+    if first:  # FIRST02 on another system; on a Mac with no absolute HOME, NO_HOME before anything is written (E31)
+        _say_refusal([first])
         return REFUSED
+    former = os.umask(PRIVATE_UMASK) if os.name != "nt" else None  # C2, L12: nothing the start writes is open
+    try:
+        return _main(argv, root, former)
+    finally:
+        if former is not None:
+            os.umask(former)
+
+
+def _main(argv: list[str], root: str | os.PathLike | None, former: int | None) -> int:
+    """main's work under the umask 077 (off Windows); former is restored before the entry runs and when main ends."""
     located, own = locate()
     root = Path(root) if root is not None else located
     if argv[:1] == ["--self-check"]:
@@ -772,7 +785,11 @@ def main(argv: list[str] | None = None, *, root: str | os.PathLike | None = None
                 import install_confirm
 
                 _say_refusal([install_confirm.LATER])  # the last line agent_update reads, as a refusal's is
+            elif not done and answers[-1:] == ["none"]:  # CONF04 (stage 3, N4): a window not shown is said, never silent
+                _say_refusal([NO_WINDOW.format(reason=NO_WINDOW_REASON)])
             return 0 if done else UNCHANGED  # 0 only once the switch is made
+        if former is not None:  # C2, L12: the entry writes with the person's own umask (a clone `join` makes, say)
+            os.umask(former)
         return RUN_ENTRY(command, args)
     except Refused as refused:
         return _refuse_main(refused, root, booted is not None)

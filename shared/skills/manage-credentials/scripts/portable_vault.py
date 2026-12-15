@@ -75,12 +75,10 @@ CHECKOUT_REFUSAL = "{script} opens keys only from the installed copy. Run: {comm
 
 
 def installed_layout(environ: Any = None) -> Any:
-    """The installed copy's layout (install.layout.paths), or None on another system than Windows (decision 6)
-    or before an install (NotInstalled). Once installed a layout that cannot be given raises CredentialError:
+    """The installed copy's layout (install.layout.paths), or None before an install (NotInstalled); on Windows
+    and, from stage 3 (card C13), on every other system the same way. Once installed a layout that cannot be given raises CredentialError:
     there is no checkout fallback (decision 8). A root the Vault already ran from (layout.vault_lives: migration.json
     holds `launched`) without current.json refuses too, with the row first.py prints there (review round 8, AA3)."""
-    if sys.platform != "win32":
-        return None
     from install import layout
 
     try:
@@ -100,13 +98,20 @@ def _inside(path: Path, folder: Path) -> bool:
 
 
 def installed_command(root: Path, words: list[str]) -> str:
-    """The PowerShell line that runs words (a script name and its arguments) through the installed start.py."""
-    from install import switch
+    """The PowerShell line that runs words (a script name and its arguments) through the installed start.py; off
+    Windows the sh line (card C13): '<python3.13>' -I -S -B '<root>/start.py' cli <words>, single-quoted for sh."""
+    from install import layout, switch
 
     try:
-        python = str(switch.python_of(root, switch.current_name(root, required=True)) / "python.exe")
+        python = str(layout.interpreter(switch.python_of(root, switch.current_name(root, required=True))))
     except (switch.SwitchError, OSError):
-        python = "python"
+        python = "python" if os.name == "nt" else "python3"
+    if os.name != "nt":
+        from install import launcher
+
+        words = [word if word and launcher._SH_PLAIN.fullmatch(word) else launcher._sh(word)
+                 for word in (str(word) for word in words)]
+        return " ".join([launcher._sh(python), *layout.python_flags(), launcher._sh(root / "start.py"), "cli", *words])
     quoted = ["'" + str(word).replace("'", "''") + "'" if re.search(r"[^A-Za-z0-9_.:=/@-]", str(word)) or not word
               else str(word) for word in words]
     return " ".join(["&", "'" + python.replace("'", "''") + "'", "-I", "-B",
@@ -119,7 +124,7 @@ def launcher_command(root: Path, words: list[str]) -> str:
     from install import launcher
 
     line = launcher.command(root, words)
-    if not (Path(root) / launcher.NAME).is_file():
+    if not (Path(root) / launcher.file_name()).is_file():
         line += f"  (until brain-vault exists: {installed_command(Path(root), words)})"
     return line
 

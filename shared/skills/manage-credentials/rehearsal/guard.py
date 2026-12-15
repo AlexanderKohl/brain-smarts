@@ -91,6 +91,12 @@ def _vault(probe: dict, n: RunNames) -> Item:
     return _item(3, "vault path", problems, "the default vault and any PORTABLE_VAULT_PATH are under the run folder")
 
 
+def _own_pipe(address: str, own: str) -> bool:
+    """The run's pipe: its fixed name before the agent starts, or the name the running agent published, the
+    fixed name followed by the user's SID and random hex (vault_agent_runtime.is_published_address)."""
+    return address == own or address.startswith(own + "-")
+
+
 def _agent(probe: dict, n: RunNames, pc: str) -> Item:
     problems = []
     if not under(probe.get("runtime_base"), n.temp):
@@ -98,7 +104,7 @@ def _agent(probe: dict, n: RunNames, pc: str) -> Item:
     address = str(probe.get("ipc_address") or "")
     if not address or address.lower() == DEFAULT_PIPE.lower():
         problems.append("the agent pipe is the shared one")
-    elif os.name == "nt" and address != rf"\\.\pipe\{n.pipe(pc)}":
+    elif os.name == "nt" and not _own_pipe(address, rf"\\.\pipe\{n.pipe(pc)}"):
         problems.append("the agent pipe is not the run's own")
     return _item(4, "agent runtime and pipe", problems, "state file under the run folder, pipe " + n.pipe(pc))
 

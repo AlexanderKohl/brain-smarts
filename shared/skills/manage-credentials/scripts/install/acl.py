@@ -10,8 +10,11 @@ which also propagates the inheritable entries to what the folder already holds; 
 file below carries is not removed (the proof of every start finds it). Then it reads the list back
 with admin_page.proof.prove and raises AclError naming what does not hold, with the root-acl-failed row
 when the folder is missing, cannot be set, or is owned by another account although the list is set
-(review round 6, Y8). POSIX (not a Stage 4 platform): mode 0700. No elevation is needed: the owner may
-change the list of what it owns.
+(review round 6, Y8). No elevation is needed: the owner may change the list of what it owns.
+
+POSIX (macOS from stage 3, card C2): CHMOD(path, 0o700), then the same proof of mode and owner; any line about the
+path raises AclError with the POSIX root-acl-failed row (sudo chown "$(id -un)" "<root>", then chmod 700 "<root>":
+the root alone, the copy's own folder in the person's home). CHMOD is the seam a test replaces.
 """
 from __future__ import annotations
 
@@ -30,6 +33,10 @@ _PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
 class AclError(Exception):
     """The list cannot be set or does not read back; the message names the path, the reason and, when a step by
     hand gets out of it, its row of the recovery table (root-acl-failed; review round 5, X9)."""
+
+
+def CHMOD(path: str | os.PathLike, mode: int) -> None:  # noqa: N802 - the seam a test replaces (card C16)
+    os.chmod(path, mode)
 
 
 def _row(path: Path) -> str:
@@ -86,8 +93,10 @@ def protect(path: str | os.PathLike) -> None:
     if os.name == "nt":
         _set_windows(target, proof.current_user_sid())
     else:
-        os.chmod(target, 0o700)
+        CHMOD(target, 0o700)
     problems = [line for line in proof.prove([target]) if line.startswith(str(target) + ":")]
+    if problems and os.name != "nt":  # ACL01: the mode or the owner does not hold; the root alone is put right
+        raise AclError("; ".join(problems) + f". {_row(target)}")
     if any(getattr(line, "kind", None) == proof.OWNER for line in problems):  # review round 6, Y8: the list is set,
         raise AclError("; ".join(problems) + f". {_row(target)}")  # but a foreign owner may change it: the owner row
     if problems:

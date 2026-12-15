@@ -19,7 +19,12 @@ and capability entries are passed over (APP_CONTAINER_PREFIXES).
 
 POSIX: owner root or this user; a required path writable by group or others refuses; an ancestor
 writable by group or others refuses unless its sticky bit is set; a symbolic link anywhere refuses.
-Access lists beyond the mode (POSIX ACLs, the macOS extended list) are not read: a known limit.
+Access lists beyond the mode (POSIX ACLs, the macOS extended list) are not read: a known limit. With
+trust_admin_group=True (stage 3, card C2, H1: the tools and the checkout outside the vault root, never the root
+itself), a path owned by this user or root whose group is admin (gid 80 on a Mac) may have g+w as long as it has no
+o+w: a Mac's administrators can change anything on the computer already, the trust Windows places in
+Administrators. real_paths(path) gives the real path and the real folder holding each link met on the way, so a
+chain of links (a Homebrew interpreter) is proved where it lands.
 
 Every line prove returns is a Line: the text a person reads (a str), carrying as data the path it is
 about, its kind (ABSENT: the path does not exist; LINK: a link or junction; OWNER: the owner is not this
@@ -63,7 +68,10 @@ _SE_DACL_PRESENT = 0x0004
 
 REPAIR_RIGHTS = ("remove that right (icacls on the path or the folder it inherits from), or move the folder to "
                  "one only you, SYSTEM and Administrators can change")
+REPAIR_RIGHTS_POSIX = "make it not writable by group or others (chmod go-w), or move it to a folder only you can change"
 REPAIR_LINK = "replace the link or junction with a real folder or file"
+ADMIN_GROUP, ADMIN_GID = "admin", 80  # the Mac's administrators (H1)
+LINK_LIMIT = 40
 # The kinds of a Line (review round 5, X2): what fails, as data.
 ABSENT, LINK, OWNER, LIST = "absent", "link", "owner", "list"
 
@@ -99,8 +107,57 @@ class Unreadable(Exception):
     """The security of a path could not be read; the path counts as not proved."""
 
 
-def prove(required: Iterable[str | os.PathLike]) -> list[Line]:
-    """Problems found on the required paths and their ancestors, one Line per path; [] is the proof."""
+def _admin_gid() -> int:
+    """The admin group's id, read from grp once per proof (80 when it cannot be read)."""
+    try:
+        import grp
+
+        return int(grp.getgrnam(ADMIN_GROUP).gr_gid)
+    except (ImportError, KeyError, OSError, AttributeError, ValueError):
+        return ADMIN_GID
+
+
+def real_paths(path: str | os.PathLike) -> list[Path]:
+    """[path] on Windows. On POSIX the real path of path, then the real folder holding each symbolic link met while
+    resolving it (each once, in resolution order); Unreadable naming the link for a dangling link or a loop."""
+    given = os.path.abspath(os.fspath(path))
+    if os.name == "nt":
+        return [Path(given)]
+    parts = list(Path(given).parts)
+    current, pending, holders, hops = parts[0], parts[1:], [], 0
+    while pending:
+        part = pending.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = os.path.dirname(current)
+            continue
+        candidate = os.path.join(current, part)
+        if os.path.islink(candidate):
+            hops += 1
+            if hops > LINK_LIMIT:
+                raise Unreadable(f"{given}: {candidate} is a link that cannot be followed (a loop of links)")
+            if current not in holders:
+                holders.append(current)
+            target = Path(os.readlink(candidate))
+            if target.is_absolute():
+                current, pending = target.parts[0], list(target.parts[1:]) + pending
+            else:
+                pending = list(target.parts) + pending
+        else:
+            current = candidate
+    if not os.path.lexists(current):
+        raise Unreadable(f"{given}: a link on the way to it cannot be followed ({current} does not exist)")
+    found: list[Path] = []
+    for item in (current, *holders):
+        if all(os.path.normcase(str(item)) != os.path.normcase(str(seen)) for seen in found):
+            found.append(Path(item))
+    return found
+
+
+def prove(required: Iterable[str | os.PathLike], *, trust_admin_group: bool = False) -> list[Line]:
+    """Problems found on the required paths and their ancestors, one Line per path; [] is the proof. With
+    trust_admin_group (POSIX only; ignored on Windows) the admin-group rule of H1 applies to every path checked."""
     strict: dict[str, Path] = {}
     for item in required:
         path = Path(os.path.abspath(os.fspath(item)))  # absolute, links not resolved: they must be seen
@@ -111,11 +168,12 @@ def prove(required: Iterable[str | os.PathLike]) -> list[Line]:
             key = os.path.normcase(str(parent))
             if key not in strict:
                 above.setdefault(key, parent)
-    problems = [line for path in strict.values() for line in _check(path, True)]
-    return problems + [line for path in above.values() for line in _check(path, False)]
+    admin = _admin_gid() if trust_admin_group and os.name != "nt" else None
+    problems = [line for path in strict.values() for line in _check(path, True, admin)]
+    return problems + [line for path in above.values() for line in _check(path, False, admin)]
 
 
-def _check(path: Path, strict: bool) -> list[Line]:
+def _check(path: Path, strict: bool, admin: int | None = None) -> list[Line]:
     where = "" if strict else " (a folder above a required path)"
     try:
         info = os.lstat(path)
@@ -128,22 +186,25 @@ def _check(path: Path, strict: bool) -> list[Line]:
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & REPARSE_POINT:
         return [Line(f"{path}{where}: it is a link or junction. Repair: {REPAIR_LINK}", path, LINK, not strict)]
     try:
-        reasons = _windows(path, strict) if os.name == "nt" else _posix(info, strict)
+        reasons = _windows(path, strict) if os.name == "nt" else _posix(info, strict, admin)
     except Unreadable as exc:
         reasons = [Reason(f"its owner and access list cannot be read ({exc})", LIST)]
     if not reasons:
         return []
     kind = OWNER if any(reason.kind == OWNER for reason in reasons) else LIST  # the owner first: it sets the list
     first = next((reason for reason in reasons if reason.trustee), None)
-    text = f"{path}{where}: {'; '.join(reason.text for reason in reasons)}. Repair: {REPAIR_RIGHTS}"
+    repair = REPAIR_RIGHTS if os.name == "nt" else REPAIR_RIGHTS_POSIX
+    text = f"{path}{where}: {'; '.join(reason.text for reason in reasons)}. Repair: {repair}"
     return [Line(text, path, kind, not strict, first.trustee if first else None, first.inherited_from if first else None)]
 
 
-def _posix(info: os.stat_result, strict: bool) -> list[Reason]:
+def _posix(info: os.stat_result, strict: bool, admin: int | None = None) -> list[Reason]:
     reasons = []
     if info.st_uid not in (0, os.geteuid()):
         reasons.append(Reason(f"its owner is user id {info.st_uid}, not this user or root", OWNER))
     writable = stat.S_IMODE(info.st_mode) & 0o022
+    if admin is not None and not reasons and getattr(info, "st_gid", None) == admin:
+        writable &= 0o002  # H1: the admin group may write; other users may not
     if writable and (strict or not info.st_mode & stat.S_ISVTX):
         reasons.append(Reason("its group or other users may write to it", LIST))
     return reasons

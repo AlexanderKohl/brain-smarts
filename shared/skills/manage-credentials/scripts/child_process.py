@@ -13,7 +13,13 @@ caller behaves as before. Once the launcher has proved the tools and written the
 configuration, admit(tools, environments) names each tool's proved path and its environment: a bare
 name among the tools becomes its proved path and the child gets that tool's environment in place of
 any other; a bare name outside the tools is refused (NotAdmitted); an absolute path outside them (this
-interpreter) is started as given."""
+interpreter) is started as given.
+
+On macOS (card C16, R1) run, popen and popen_detached hand every child to install.layout.spawn: the caller's
+options under the same names (env= becomes env_replace, start_new_session= new_session, creationflags dropped,
+anything else a TypeError before anything starts), an admitted tool's environment as env_replace, tools=True;
+without an installed copy the caller's whole environment is env_replace, so a checkout behaves as before. Windows
+and Linux keep the code below exactly."""
 from __future__ import annotations
 
 import os
@@ -95,14 +101,54 @@ def _prepared(argv: Any, options: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     return _resolve(argv[0], list(argv[1:])), options
 
 
+# The options a caller may pass on macOS, each mapped one to one onto layout.spawn (R1, W1).
+MAC_OPTIONS = frozenset({"capture_output", "check", "creationflags", "cwd", "env", "input", "start_new_session",
+                         "stderr", "stdin", "stdout", "text", "timeout"})
+
+
+def _on_mac() -> bool:
+    return sys.platform == "darwin"  # read at call time (W4: macOS only)
+
+
+def _spawned(command: Any, options: dict[str, Any], *, wait: bool, detached: bool = False) -> Any:
+    """A child of run, popen or popen_detached on macOS through layout.spawn (R1): the admitted tool's environment
+    as env_replace (today's substitution), else the caller's env=, else, without an installed copy, the caller's
+    whole environment; tools=True; new_session from start_new_session (False unless asked; detached: True)."""
+    unknown = sorted(set(options) - MAC_OPTIONS)
+    if unknown:
+        raise TypeError(f"child_process on macOS does not take {', '.join(unknown)}")
+    from install import layout
+
+    options = dict(options)
+    options.pop("creationflags", None)
+    env = options.pop("env", None)
+    new_session = bool(options.pop("start_new_session", False)) or detached
+    argv = list(command) if isinstance(command, (list, tuple)) else command
+    replace = dict(env) if env is not None else None
+    if _admitted and isinstance(argv, list) and argv and isinstance(argv[0], str):
+        tool = _tool(argv[0])
+        if tool is not None:
+            replace = dict(_environments[tool])
+            argv = _resolve(argv[0], argv[1:])
+    if replace is None and not layout.installed_copy():
+        replace = dict(os.environ)  # checkout mode: the caller's own environment, as today
+    if detached:
+        options.update(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return layout.spawn(argv, tools=True, env_replace=replace, new_session=new_session, wait=wait, **options)
+
+
 def run(command: Any, **options: Any) -> subprocess.CompletedProcess:
     """subprocess.run, with NO_WINDOW added to creationflags and an admitted tool resolved."""
+    if _on_mac():
+        return _spawned(command, options, wait=True)
     argv, options = _prepared(command, options)
     return subprocess.run(argv, **options)
 
 
 def popen(command: Any, **options: Any) -> subprocess.Popen:
     """subprocess.Popen, with NO_WINDOW added to creationflags and an admitted tool resolved."""
+    if _on_mac():
+        return _spawned(command, options, wait=False)
     argv, options = _prepared(command, options)
     return subprocess.Popen(argv, **options)
 
@@ -110,6 +156,8 @@ def popen(command: Any, **options: Any) -> subprocess.Popen:
 def popen_detached(command: Any, **options: Any) -> subprocess.Popen:
     """A child that outlives this process (the tray restarting itself, agent_update.py): its own
     process group, no console, standard streams closed. The caller keeps the returned object."""
+    if _on_mac():
+        return _spawned(command, options, wait=False, detached=True)
     streams = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
                "close_fds": True}
     if sys.platform == "win32":

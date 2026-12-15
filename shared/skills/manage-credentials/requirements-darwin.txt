@@ -1,0 +1,17 @@
+# requirements-darwin.txt: the Mac's whole set, direct and transitive, each pinned exactly (card C4, N1).
+# Resolved once on the first Mac of a chip into requirements-darwin-<machine>.lock (deps.resolve_on_mac), which
+# must name exactly these; change a version here only in a new skill version.
+cffi==2.1.1
+cryptography==46.0.7
+jaraco.classes==3.4.0
+jaraco.context==6.1.2
+jaraco.functools==4.6.0
+keyring==25.7.0
+more-itertools==11.2.1
+pillow==11.3.0
+pycparser==3.12
+pyobjc-core==11.1
+pyobjc-framework-Cocoa==11.1
+pyobjc-framework-Quartz==11.1
+pystray==0.19.5
+six==1.17.0

@@ -78,7 +78,7 @@ keyword in `scripts/`, by file and function, with the number of calls `tests/tes
 | `vault_credentials.py` `main` | PortableVault( | 1 | the command's vault; every passphrase open refuses while the store is on |
 | `vault_credentials.py` `main` | broker_request | 1 | put through the agent, which refuses a vault backend while the store is on |
 | `vaultctl.py` `_mapped_environment` | broker_request | 1 | run: static fields, after `main` required the store agent |
-| `vaultctl.py` `main` | broker_request | 4 | unlock, lock, access-token, secret-put; the store agent is required except for unlock and lock |
+| `vaultctl.py` `main` | broker_request | 5 | unlock (terminal, or `--window` from 2.4.0), lock, access-token, secret-put; the store agent is required except for unlock and lock |
 
 A new caller: review it against the rule above, add it to `REVIEWED` in the test with its reason, and add a
 row here.
@@ -769,6 +769,19 @@ Card CARD-20261212-090217. No new committed path or file type: commit acceptance
 - **The admin page:** `jobs.py` `_allow` (the sixth hook: an `ALLOW` window in the host with the body and the words or the note; the page shows `ALLOW_PAGE`, takes no answer for it, and a window that cannot open is `no-window`), `windows.py` `ALLOW` and `TkBackend._allow` (`AllowGate`, the same focus poll and bindings as `show_allow`, no `-topmost`), `forms.py` hooks `("display", "allow")` and `("display", "allow", "event")`, `static/jobs.js` (the `allow` prompt as text alone; the invitation overlay shows `command`).
 - **`agent_update.py` (2.3.0):** `UpdateWatcher.later` writes `update-reminder.json` beside `tray.log` (a commit, a version and a time; no secret), reviewed in `tests/credential_inventory.py` (file-write); the tray starts `start.py install --commit C --ask-now`, whose own window (`install_confirm.ask_now`) asks Install now or Later; Later is said back as `install_confirm.LATER` through `_say_refusal`.
 - **`brain_vault_join.py`:** `--login` and `--join` (`WRONG_LOGIN`, `NEED_PERSONAL`, `CANCELLED`, `ALREADY`, `GRANTED` read from the stores, `OLDER_VERSION`); the join record `checkpoint_dir/enrolment/join-<id>.json` (names, a fingerprint, state and step names; no secret); `setup_store.py` `join(join_id=)`; `team_relay/join.py` `RELAY_WAIT` with `who`; `brain_vault_check.py` item names only. Reviewed in `tests/credential_inventory.py`: `brain_vault_join.py` `_granted` loads this computer's relay key (relay-keychain-read) only to compare its public text with relay.json for `GRANTED`, as `_relay_public` does, and returns that line; `brain_vault_join.py` `JoinRecord._write` writes only the join record (file-write); `own_computer.py` `forget_computer` prints names and entry names only (terminal).
+
+### Stage 3: the Mac installed copy (2.4.0)
+
+Card CARD-20261215-110006. One new passphrase path, no new store path: `vaultctl.py unlock --window` (`_window_passphrase`, a reviewed caller of the window primitive) asks in `secret_window`'s hidden-entry window and sends the passphrase to the agent's unlock in `main`, as the terminal unlock does. The Mac tray starts that command as a child and never sees the value. Every other row is a path, a version, a hash or a window's text, reviewed in `tests/credential_inventory.py` (the Stage 3 block).
+
+- **`vault_tray_mac.py`** (no credential): osascript dialogs; `prompt_passphrase` starts the unlock child through `install/layout.py` `spawn`, discards its stdout, shows only the last line of its stderr; `PyObjCTools.AppHelper.callAfter` hands an update to the main thread; `offloaded.wrap.menu_callback` reaches the tray's own method by its name (reflection); `log_tray` from `vault_agent_runtime.py`.
+- **`install/autostart_mac.py`** (no credential): `write` puts the login item's plist (paths and PATH, `plistlib`) in place; launchctl bootstrap and bootout through `spawn`.
+- **`install/pyfetch.py`** (no credential): the pinned python-build-standalone archive (`urllib.request.urlopen`, no credential), checked by SHA-256 before any use, extracted member by member with links dropped (`_download`, `_extract`, `fetch`: file-write; `fetch` prints the version, tag, machine and hash).
+- **`install/layout.py`** `spawn`: every Mac child of the installed copy, the person's own command of `vaultctl.py run` included, with the environment the caller gives and the signals reset (`_reset_signals`, getattr over literal names); its `input=` keyword feeds a child's stdin, never reads the terminal.
+- **`install/deps.py`:** `resolve_on_mac` writes the lock resolved on the Mac; `_install_mac` and `copy_previous` write the version's site-packages and copy the previous lock (`shutil.copyfile`); names, versions and hashes only.
+- **`install/tools.py`** `record_tool_path`: `runtime/tool-path`, the folders of git, gh and ssh.
+- **`install_confirm.py`:** `main` reads the offer's text from stdin and prints usage or why no window could be made; `_mac_now` says when the native dialog was not shown.
+- **`admin_page/proof.py`:** the admin group's id from `grp`; **`install/first.py`**, **`install/rollback.py`:** `platform.machine()` picks the Python pin and the lock.
 
 ### The limit
 

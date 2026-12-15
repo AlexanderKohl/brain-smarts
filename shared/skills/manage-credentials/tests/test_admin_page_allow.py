@@ -345,7 +345,7 @@ def no_stage_2b_words(case, name, text):
 class SkillTextTest(unittest.TestCase):
     def test_skill_text_describes_the_interim_path_not_one_click(self):  # T29
         skill = (SKILL / "SKILL.md").read_text("utf-8")
-        self.assertRegex(skill, r"(?m)^\s*version:\s*[\"']?2\.3\.0")
+        self.assertRegex(skill, r"(?m)^\s*version:\s*[\"']?2\.([3-9]|[1-9][0-9])\.[0-9]+")  # 2.3.0 or later in the 2.x line
         no_stage_2b_words(self, "SKILL.md", skill)
         self.assertIn("brain-vault add-computer --forget", skill)
         self.assertIn("Refuse, Enter, Escape or closing the window enrols nothing", skill)

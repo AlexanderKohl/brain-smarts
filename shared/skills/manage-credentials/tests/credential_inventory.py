@@ -776,3 +776,10 @@ DIRECT_CALLERS["relay-keychain-read"][("brain_vault_join.py", "_granted")] = (
     "this computer's relay key, only to compute its public text and compare it with relay.json for the granted-so-far "
     "line, as brain_vault_check.py _relay_public does; the private key never leaves the function and only the GRANTED "
     "line, with relay yes or no, is returned")
+
+
+# Stage 3, the Mac installed copy (card CARD-20261215-110006, 2.4.0): its rows are in credential_inventory_mac.py,
+# which adds them to the tables above when imported here.
+import credential_inventory_mac as _mac  # noqa: E402,F401
+
+EXTERNAL_MODULES = _mac.EXTERNAL_MODULES

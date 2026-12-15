@@ -10,7 +10,8 @@ The checks (length, match, empty) are plain functions the tests call without a d
 
 from __future__ import annotations
 
-from typing import Callable
+import sys
+from typing import Any, Callable
 
 from portable_vault import CredentialError
 
@@ -69,8 +70,10 @@ def _dialog(
     labels: list[str],
     validate: Callable[[list[str]], str | None],
     clear_on_error: bool = False,
+    ready: Callable[[Any, Any], None] | None = None,
 ) -> list[str] | None:
-    """Show one masked field per label; the values in order, or None on Cancel, Esc or close."""
+    """Show one masked field per label; the values in order, or None on Cancel, Esc or close. ready(root, first
+    entry), when given, runs once the window exists (vaultctl unlock --window passes activate)."""
     tkinter, root = _tk()
     result: list[list[str]] = []
     try:
@@ -124,10 +127,28 @@ def _dialog(
         root.focus_force()
         if entries:
             entries[0].focus_set()
+        if ready is not None:
+            ready(root, entries[0] if entries else None)
         root.mainloop()
     except tkinter.TclError as exc:
         raise CredentialError(NO_WINDOW) from exc
     return result[0] if result else None
+
+
+def activate(root: Any, entry: Any = None) -> None:
+    """Bring a window that exists to the front with the keyboard focus in entry (stage 3 card C6, M5, N4): on macOS
+    by Tk's own calls only (no osascript, so no Automation consent), elsewhere nothing more than _dialog does."""
+    if sys.platform != "darwin":
+        return
+    import tkinter
+
+    root.lift()
+    root.attributes("-topmost", True)
+    try:
+        root.tk.call("::tk::unsupported::MacWindowStyle", "style", root, "moveableModal", "none")
+    except tkinter.TclError:
+        pass
+    root.after(100, lambda: (root.focus_force(), entry.focus_set() if entry is not None else None))
 
 
 def ask_new_passphrase() -> str | None:

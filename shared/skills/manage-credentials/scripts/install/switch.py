@@ -14,7 +14,8 @@ point is undone whole by the steps recorded:
   start          the root's start.py copied to start.previous.py, the version's
                  skill\\scripts\\install\\start.py copied to the root's start.py
   autostart      the Startup shortcut and the logon task rewritten to the version's pythonw.exe
-                 (AUTOSTART); skipped when nothing was current (first.py rewrites it in its own step)
+                 (AUTOSTART); skipped when nothing was current (first.py rewrites it in its own step). On a
+                 Mac the LaunchAgent plist is written instead (install/autostart_mac.py, stage 3 card C5)
   root-manifest  ROOT-MANIFEST.json over start.py, start.previous.py and config\\layout.json
   current        current.json replaced atomically: current the new name, previous the old current
 
@@ -51,7 +52,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterable, Iterator
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -116,7 +117,13 @@ class CheckFailed(SwitchError):
 def _autostart(root: Path, name: str) -> None:
     """Rewrite the Startup shortcut and the logon task to <the version's Python>\\pythonw.exe -I -B
     root\\start.py tray, by the version's own install_vault_agent_login.ps1 (packet 4D) with -PythonExe
-    and -Root."""
+    and -Root. On a Mac (stage 3, C5) the LaunchAgent plist is written by autostart_mac.write and nothing else:
+    no child, no launchctl (the plist loads at the next login); its failure is LA01, a SwitchError."""
+    if sys.platform == "darwin":
+        from install import autostart_mac
+
+        autostart_mac.write(root, name)
+        return
     python = python_of(root, name)
     script = root / "versions" / name / "skill" / "scripts" / "install_vault_agent_login.ps1"
     system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
@@ -226,8 +233,43 @@ def journal_kind(root: str | os.PathLike) -> str | None:
 
 
 def go_back_command(root: Path, previous: str) -> str:
-    """previous's own python.exe -I -B on previous's own start.py, rollback: the one command that goes back."""
-    return f"{python_of(root, previous) / 'python.exe'} -I -B {root / 'versions' / previous / VERSION_START} rollback"
+    """previous's own python.exe -I -B (bin/python3.13 -I -S -B on a Mac, C1) on previous's own start.py, rollback:
+    the one command that goes back."""
+    python = layout.interpreter(python_of(root, previous))
+    return f"{python} {' '.join(layout.python_flags())} {root / 'versions' / previous / VERSION_START} rollback"
+
+
+def interpreter_problems(root: Path, name: str, *, executable: str, flags: object, modules: Iterable[str],
+                         script: Path, running: str | os.PathLike | None, args: str) -> list:
+    """start.check_interpreter's work (stage 3 moved it here, start.py's line limit): [] when executable is version
+    name's own Python (layout.interpreter, either form), flags hold -I and -B (and -S on a Mac: C1, so no .pth runs
+    before the manifest is checked), running (when given) is script, and site is not among modules."""
+    from install import recovery
+
+    try:
+        python = python_of(root, name)
+    except SwitchError as exc:
+        return [str(exc)]
+    own = layout.interpreter(python)
+    if not own.is_file():  # review round 4, V4: no python.exe to name; the state's row follows
+        return [manifest.Problem(f"{python}: the Python folder of {name} is missing or has no {own.name}", python,
+                                 manifest.ABSENT)]
+    executable = os.path.normcase(os.path.abspath(executable))
+    allowed = {os.path.normcase(str(layout.interpreter(python, windowless=w))) for w in (False, True)}
+    line = recovery.repair("wrong-interpreter", python=own, script=script, args=args)
+    problems = []
+    if executable not in allowed:
+        problems.append(f"{executable} is not the Python of {name} ({python}). {line}")
+    if os.name == "nt" and (not flags.isolated or not flags.dont_write_bytecode):
+        problems.append(f"this start lacks -I or -B. {line}")
+    elif os.name != "nt" and (not flags.isolated or not flags.dont_write_bytecode or not flags.no_site):
+        problems.append(f"this start lacks -I, -S or -B. {line}")
+    if running is not None and os.path.normcase(os.path.abspath(running)) != os.path.normcase(os.path.abspath(script)):
+        problems.append(f"{os.path.abspath(running)} is not the start.py of {name}. {line}")
+    if "site" in set(modules):
+        problems.append(f"site was imported at start, so a .pth file may have run: {python} has changed. "
+                        f"{recovery.repair('python-folder-bad')}")
+    return problems
 
 
 # -- the lock -----------------------------------------------------------------------------------------
@@ -562,7 +604,10 @@ def autostart_problems(root: Path, name: str) -> list[str]:
     """Why versions\\<name>'s install_vault_agent_login.ps1 may not run yet: the script or the version's
     MANIFEST.json fails the proof (owner and rights), or the script's digest is not the one the manifest
     records. A revert runs the script of a version nobody has verified (review round 2 finding 6), so
-    this check stands in for the verification; [] lets it run."""
+    this check stands in for the verification; [] lets it run. [] off Windows: no script of the version runs there
+    (the plist is written from the version's MANIFEST.json alone, stage 3 C5)."""
+    if os.name != "nt":
+        return []
     from admin_page import proof
 
     version = root / "versions" / name

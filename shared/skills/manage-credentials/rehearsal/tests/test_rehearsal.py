@@ -4,6 +4,7 @@ network, no cloud folder. Every file they write is in a temporary folder they re
 from __future__ import annotations
 
 import io
+import os
 import sys
 import tempfile
 import types
@@ -127,6 +128,15 @@ class GuardTests(Case):
         self.assertEqual(self.failed(probe), 4)
         probe = self.good_probe()
         probe["runtime_base"] = str(self.root.parent / ".portable-ai-brain")
+        self.assertEqual(self.failed(probe), 4)
+
+    @unittest.skipUnless(os.name == "nt", "the pipe name is checked on Windows")
+    def test_item_4_takes_the_name_the_running_agent_published(self):
+        own = rf"\\.\pipe\{self.names.pipe('pc1')}"
+        probe = self.good_probe()
+        probe["ipc_address"] = own + "-S-1-5-21-1-2-3-1001-" + "0" * 32  # the agent's published name
+        self.assertIsNone(self.failed(probe))
+        probe["ipc_address"] = rf"\\.\pipe\{self.names.pipe('pc2')}-S-1-5-21-1-2-3-1001-" + "0" * 32
         self.assertEqual(self.failed(probe), 4)
 
     def test_item_5_keychain(self):

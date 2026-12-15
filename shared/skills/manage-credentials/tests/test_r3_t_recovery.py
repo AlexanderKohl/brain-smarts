@@ -563,7 +563,7 @@ except start.Refused as exc:
         from vault_agent_runtime import tray_log_path
         row = recovery.repair("verifies-not-starting", start, root=self.root, log=tray_log_path())
         self.assertIn(row, said[1], "the row for the state seen: the copy verifies but does not start (round 4, V3)")
-        self.assertIn("within 30 seconds", logs[-1])
+        self.assertIn("within 120 seconds", logs[-1])
         self.assertStarts()  # the step: its start is watched; the copy now current starts
 
     def test_row_python_folder_bad(self):

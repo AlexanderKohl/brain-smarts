@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Iterable
@@ -165,14 +166,50 @@ def _inside_root(path: Path, root: Path) -> bool:
     return key == base or key.startswith(base + os.sep)
 
 
+def outside_root(path: Path, root: Path) -> bool:
+    """Card C11, H3 (POSIX; the twin of above_profile): whether path is neither the root nor below it, so no repair
+    command of the Vault names it (the person's own folder excepted: the plain chmod, N12)."""
+    return not _inside_root(Path(path), Path(root))
+
+
+def _owned_by_me(path: Path) -> bool:
+    try:
+        return os.lstat(path).st_uid == os.geteuid()
+    except (OSError, AttributeError):
+        return False
+
+
+def _owner_name(path: Path) -> str:
+    try:
+        uid = os.lstat(path).st_uid
+    except OSError:
+        return "another account"
+    try:
+        import pwd
+
+        return pwd.getpwuid(uid).pw_name
+    except (ImportError, KeyError, OSError):
+        return f"user id {uid}"
+
+
 def rights_command(path: Path, root: Path, trustee: str | None = None, *, inherited: bool = False) -> str:
-    """The icacls line that puts path right, by hand, for the rights-outside row. Inside the root: /reset,
+    """Off Windows (C11, H3): inside the root chmod go-w on a file, chmod -R go-w on a folder; outside the root the
+    plain chmod go-w for a path this user owns (N12), never sudo or -R; outside and another account's, no command:
+    the sentence that the Vault changes nothing outside its root. On Windows: the icacls line that puts path right, by hand, for the rights-outside row. Inside the root: /reset,
     which drops every entry of its own and gives it the list it inherits from the root (acl.protect's: the
     owner, SYSTEM and Administrators alone), the tree below it too for a folder. A folder above the root
     (the profile folder) keeps its own list: the entry the proof objects to is removed from it, named by the
     trustee the line carries (review round 5, X10: never the owner's own account). An entry the path inherits
     (review round 6, Y7) is first made its own with /inheritance:d, then removed from the path itself: removing it
     from the folder it comes from (C:\\Users, a drive root) would change everything below that folder."""
+    if os.name != "nt":
+        if not outside_root(path, root):
+            # single quotes: a path the proof names is pasted into the owner's shell (whole-build review 2.4.0, 1)
+            return f'chmod -R go-w {shlex.quote(str(path))}' if path.is_dir() else f'chmod go-w {shlex.quote(str(path))}'
+        if _owned_by_me(path):
+            return f'chmod go-w {shlex.quote(str(path))}'
+        return (f'"{path}" is writable by group or others; the Vault changes nothing outside its root: this Mac\'s '
+                "administrator makes it not writable by others (o-w)")
     if _inside_root(path, root):
         return f'icacls "{path}" /reset' + (" /t" if path.is_dir() else "")
     remove = f'icacls "{path}" /remove:g {trustee or "<the account the line above names>"}'
@@ -206,6 +243,13 @@ def owner_command(path: Path, root: Path | None = None, *, sid: str | None = Non
     sets its list. The one path only, never /R or /t: the proof names each failing path below it on a line of its own."""
     from admin_page import proof
 
+    if os.name != "nt":  # C11, H3: the root alone, the copy's own folders below it, nothing outside
+        if root is not None and os.path.normcase(str(path)) == os.path.normcase(str(root)):
+            return f'sudo chown "$(id -un)" {shlex.quote(str(path))}'
+        if root is not None and not outside_root(path, root):
+            return f'sudo chown -R "$(id -un)" {shlex.quote(str(path))}'
+        return (f'"{path}" is owned by {_owner_name(path)}; the Vault changes nothing outside its root: this Mac\'s '
+                "administrator puts it right")
     lines = f'from an elevated prompt: takeown /F "{path}" /A'
     if above_profile(path, root):
         return lines
@@ -219,9 +263,15 @@ def owner_command(path: Path, root: Path | None = None, *, sid: str | None = Non
     return lines
 
 
-def link_command(path: Path) -> str:
+def link_command(path: Path, root: Path | None = None) -> str:
     """The line that removes a link at path without touching what it points to: rmdir for a folder link, del for a
-    file link (review round 5, X2: rmdir, never rd /s)."""
+    file link (review round 5, X2: rmdir, never rd /s). Off Windows (C11, H3): rm inside the root (or without a
+    root), and outside it no command, the sentence that the Vault changes nothing outside its root."""
+    if os.name != "nt":
+        if root is None or not outside_root(path, root):
+            return f'rm {shlex.quote(str(path))}'
+        return (f'"{path}" is a symbolic link; the Vault changes nothing outside its root: this Mac\'s administrator '
+                "puts it right")
     return f'rmdir "{path}"' if path.is_dir() else f'del "{path}"'
 
 
@@ -245,7 +295,7 @@ def outside_key_row(root: Path, start: ModuleType, problems: Iterable[Any], name
         if problem.kind == manifest.OWNER:
             return row("rights-owner", path=path, command=owner_command(path, root))
         if problem.kind == manifest.LINK:
-            return row("rights-link", path=path, command=link_command(path))
+            return row("rights-link", path=path, command=link_command(path, root))
         key = os.path.normcase(str(path))
         if key == os.path.normcase(str(root / "versions")):
             return row("versions-absent")
@@ -502,7 +552,10 @@ def build_version(root: Path, offer: Any, git_env: dict, python: Path, previous:
     partial folder is removed when any of these fails."""
     import shutil
 
-    from install import deps, manifest, source, switch
+    import platform
+    import sys
+
+    from install import deps, layout, manifest, source, switch
 
     partial = root / "versions" / f"{offer.name}.partial"
     if partial.exists():
@@ -510,8 +563,9 @@ def build_version(root: Path, offer: Any, git_env: dict, python: Path, previous:
     partial.mkdir(parents=True)
     try:
         skill = source.export(offer, partial, git_env)
-        deps.install(skill / "requirements.lock", partial, previous, python=python / "python.exe")
-        manifest.compile(partial, python / "python.exe")
+        interpreter = layout.interpreter(python)  # C1: python.exe on Windows, bin/python3.13 on macOS
+        deps.install(skill / deps.lock_name(sys.platform, platform.machine()), partial, previous, python=interpreter)
+        manifest.compile(partial, interpreter)
         manifest.write(partial, version=offer.version, commit=offer.commit, python=python,
                        start=partial / switch.VERSION_START)
     except BaseException:
@@ -524,11 +578,11 @@ def check_child(partial: Path, python: Path) -> list[str]:
     """The new copy's own start.py --self-check, run by the private Python; on failure self-check.log is
     left in the partial folder (prune removes it after a day)."""
     import child_process
-    from install import switch
+    from install import layout, switch
 
     try:
-        done = child_process.run([str(python / "python.exe"), "-I", "-B", str(partial / switch.VERSION_START),
-                                  "--self-check"], capture_output=True, stdin=child_process.DEVNULL,
+        done = child_process.run([str(layout.interpreter(python)), *layout.python_flags(),
+                                  str(partial / switch.VERSION_START), "--self-check"], capture_output=True, stdin=child_process.DEVNULL,
                                  timeout=SELF_CHECK_SECONDS, cwd=str(partial))
     except Exception as exc:  # noqa: BLE001 - not started or timed out
         text, code = f"the self-check could not run: {type(exc).__name__}", -1

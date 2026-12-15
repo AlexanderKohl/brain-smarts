@@ -1,4 +1,9 @@
-"""Operator CLI for the per-login Vault Agent and scoped credential use."""
+"""Operator CLI for the per-login Vault Agent and scoped credential use.
+
+unlock --window (stage 3 card C6) asks for the passphrase in secret_window's hidden-entry window instead of the
+terminal, activated so it holds the keyboard focus (the Mac tray's unlock child); exit 1 with secret_window's
+NO_WINDOW sentence when no window can be made (UNL01). On a Mac run starts the person's command through
+install/layout.spawn with the person's environment plus the mapped fields (R1, Q4); on Windows as before."""
 
 from __future__ import annotations
 
@@ -37,6 +42,24 @@ def _hidden_passphrase(prompt: str = "Vault recovery passphrase: ") -> str:
     return value
 
 
+class UnlockWindowMissing(CredentialError):
+    """No hidden-entry window could be made (UNL01)."""
+
+
+def _window_passphrase() -> str | None:
+    """The passphrase from secret_window's hidden-entry window, activated once it exists (M5); None on Cancel."""
+    import secret_window
+
+    def given(values: list[str]) -> str | None:
+        return secret_window.check_passphrase_given(values[0])
+    try:
+        values = secret_window._dialog("Unlock Portable Vault", "Type the vault recovery passphrase.",
+                                       ["Vault passphrase"], given, ready=secret_window.activate)
+    except CredentialError as exc:
+        raise UnlockWindowMissing(str(exc)) from exc
+    return None if values is None else values[0]
+
+
 def _mapping(value: str) -> tuple[str, str]:
     if "=" not in value:
         raise ValueError("Mappings must use ENVIRONMENT_VARIABLE=vault_field.")
@@ -70,7 +93,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="operation", required=True)
 
     commands.add_parser("status", help="Show Vault Agent lock state")
-    commands.add_parser("unlock", help="Unlock the running Vault Agent once")
+    unlock = commands.add_parser("unlock", help="Unlock the running Vault Agent once")
+    unlock.add_argument("--window", action="store_true",
+                        help="Ask for the passphrase in a window instead of the terminal (the Mac tray)")
     commands.add_parser("lock", help="Lock the running Vault Agent")
 
     access = commands.add_parser(
@@ -118,7 +143,14 @@ def main(argv: list[str] | None = None) -> int:
             if broker_unlocked():
                 print("Vault Agent already unlocked.")
                 return 0
-            broker_request("unlock", passphrase=_hidden_passphrase())
+            if args.window:
+                passphrase = _window_passphrase()
+                if passphrase is None:
+                    print("Unlock cancelled; the Vault Agent stays locked.")
+                    return 0
+                broker_request("unlock", passphrase=passphrase)
+            else:
+                broker_request("unlock", passphrase=_hidden_passphrase())
             print("Vault Agent unlocked for this login session.")
             return 0
         if args.operation == "lock":
@@ -156,10 +188,18 @@ def main(argv: list[str] | None = None) -> int:
                     "Vault Agent is locked. Run vaultctl unlock first."
                 )
             environment = _mapped_environment(args.entry, args.map)
+            if sys.platform == "darwin":  # the person's own command: their environment kept, the signals reset (Q4)
+                from install import layout
+
+                return layout.spawn(command, tools=False, env_replace=environment, allow_scrubbed=True,
+                                    new_session=False).returncode
             return subprocess.run(command, env=environment, check=False).returncode
     except BrokerUnavailable as exc:
         print(f"Vault Agent unavailable: {exc}", file=sys.stderr)
         return 3
+    except UnlockWindowMissing as exc:
+        print(str(exc), file=sys.stderr)  # UNL01: the tray's error dialog shows this line
+        return 1
     except (BrokerLocked, CredentialError, ValueError, OSError) as exc:
         print(f"Credential operation failed: {exc}", file=sys.stderr)
         return 2

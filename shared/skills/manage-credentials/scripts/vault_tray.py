@@ -1,12 +1,14 @@
-"""Per-login Vault Agent tray app: broker + unlock prompt + grey/red status icon."""
+"""Per-login Vault Agent tray app: broker + unlock prompt + grey/red status icon. On a Mac (stage 3 card C6)
+the Win32 names are not bound, the dialogs are vault_tray_mac's and nothing blocks pystray's main thread (R2)."""
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import os
+import signal
 import threading
 import time
-from ctypes import wintypes
 from typing import Any
 
 import agent_update
@@ -16,14 +18,18 @@ from secret_store.errors import SecretStoreError
 from vault_agent import AgentAlreadyRunning, VaultAgent, build_agent
 from vault_agent_runtime import NotPrivate, ipc_address, log_tray, prepare_runtime_dir
 from vault_broker_client import broker_available
+from vault_tray_mac import MacTray, offloaded, on_mac as _mac, watch_sigterm
 # The message boxes run on threads of their own (vault_tray_message says why); the names stay bound
 # here because the tray calls them and its tests patch them here.
 from vault_tray_message import (  # noqa: F401
-    _IDYES, _MB_ICONQUESTION, _MB_YESNO, _ask_unlock_now, _show_error, _show_info, _win_message, status_text,
+    _IDYES, _MB_ICONQUESTION, _MB_YESNO, _ask_unlock_now, _show_error, _show_info, _win_message, status_text, stop_icon,
 )
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+if os.name == "nt":  # a module-level if: the module imports on a Mac (card C6)
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
 
 # Win32 dialog constants
 _WM_DESTROY = 0x0002
@@ -56,42 +62,41 @@ _IDC_CANCEL = 1003
 FENCE_SECONDS = 300  # how long a restart after a switch waits for the agent to be idle
 WORKER_JOIN_SECONDS = 600  # how long the end of the tray waits for a switch worker showing an error
 
-_LRESULT = ctypes.c_ssize_t
-_WNDPROC = ctypes.WINFUNCTYPE(
-    _LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
-)
-# Without these, ctypes passes a 64-bit LPARAM (a pointer, for example during window creation) as a
-# 32-bit int, and the call fails with "OverflowError: int too long to convert".
-user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.DefWindowProcW.restype = _LRESULT
-user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.SendMessageW.restype = _LRESULT
-user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.PostMessageW.restype = wintypes.BOOL
+if os.name == "nt":
+    _LRESULT = ctypes.c_ssize_t
+    _WNDPROC = ctypes.WINFUNCTYPE(
+        _LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+    )
+    # Without these, ctypes passes a 64-bit LPARAM (a pointer, for example during window creation) as a
+    # 32-bit int, and the call fails with "OverflowError: int too long to convert".
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = _LRESULT
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = _LRESULT
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
 
+    class _RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", wintypes.LONG),
+            ("top", wintypes.LONG),
+            ("right", wintypes.LONG),
+            ("bottom", wintypes.LONG),
+        ]
 
-class _RECT(ctypes.Structure):
-    _fields_ = [
-        ("left", wintypes.LONG),
-        ("top", wintypes.LONG),
-        ("right", wintypes.LONG),
-        ("bottom", wintypes.LONG),
-    ]
-
-
-class _WNDCLASSW(ctypes.Structure):
-    _fields_ = [
-        ("style", wintypes.UINT),
-        ("lpfnWndProc", _WNDPROC),
-        ("cbClsExtra", ctypes.c_int),
-        ("cbWndExtra", ctypes.c_int),
-        ("hInstance", wintypes.HINSTANCE),
-        ("hIcon", wintypes.HICON),
-        ("hCursor", wintypes.HANDLE),
-        ("hbrBackground", wintypes.HBRUSH),
-        ("lpszMenuName", wintypes.LPCWSTR),
-        ("lpszClassName", wintypes.LPCWSTR),
-    ]
+    class _WNDCLASSW(ctypes.Structure):
+        _fields_ = [
+            ("style", wintypes.UINT),
+            ("lpfnWndProc", _WNDPROC),
+            ("cbClsExtra", ctypes.c_int),
+            ("cbWndExtra", ctypes.c_int),
+            ("hInstance", wintypes.HINSTANCE),
+            ("hIcon", wintypes.HICON),
+            ("hCursor", wintypes.HANDLE),
+            ("hbrBackground", wintypes.HBRUSH),
+            ("lpszMenuName", wintypes.LPCWSTR),
+            ("lpszClassName", wintypes.LPCWSTR),
+        ]
 
 
 def _require_tray_deps() -> tuple[Any, Any, Any]:
@@ -350,7 +355,7 @@ def _win_password_dialog(title: str, window: dict[str, Any] | None = None) -> st
     return state["result"]
 
 
-class VaultTrayApp:
+class VaultTrayApp(MacTray):
     def __init__(self, vault_path: str | None = None) -> None:
         self.pystray, self.Image, self.ImageDraw = _require_tray_deps()
         self.agent = build_agent(vault_path or default_vault_path())  # raises for a malformed configuration
@@ -364,8 +369,11 @@ class VaultTrayApp:
         self._switching = threading.Lock()  # one install or go-back at a time from this tray
         self._worker: threading.Thread | None = None
         self._autostart_thread: threading.Thread | None = None
+        self._mac_setup()  # off Windows the R2 machinery of MacTray (vault_tray_mac)
 
-    def _unlocked(self) -> bool:
+    def _unlocked(self, poll: bool = False) -> bool:
+        if _mac():  # memory only on pystray's main thread (V3); a menu callable asks for the next poll
+            return bool(self._shown("unlocked") if poll else self._state.get("unlocked"))
         return bool(self.agent.status().get("unlocked"))
 
     def _title(self) -> str:
@@ -377,6 +385,8 @@ class VaultTrayApp:
             return
         self._icon.icon = _make_icon(self._unlocked(), self.Image, self.ImageDraw)
         self._icon.title = self._title()
+        if _mac():
+            self._icon.update_menu()
 
     def _start_broker(self) -> None:
         def run() -> None:
@@ -393,7 +403,7 @@ class VaultTrayApp:
                 self._give_up_start()
                 self._stop.set()
                 if self._icon is not None:
-                    self._icon.stop()
+                    self._ui(lambda icon=self._icon: stop_icon(icon))
                 if isinstance(exc, CredentialError):
                     log_tray(f"agent stopped: {exc}")
                     _show_error(str(exc))
@@ -429,9 +439,10 @@ class VaultTrayApp:
     def _icon_ready(self, icon: Any) -> None:
         """pystray's setup, once the icon's loop runs: shown, or stopped at once when the agent stopped
         between the check in run and the icon's existence (plan R21)."""
-        icon.visible = True
+        # through _ui, as every other icon call: pystray runs setup on a thread of its own (review 2.4.0, 3)
+        self._ui(lambda: setattr(icon, "visible", True))
         if self._stop.is_set():
-            icon.stop()
+            self._ui(lambda: stop_icon(icon))
 
     def _give_up_start(self) -> None:
         """A start the tray gives up on may already have its listener: it is shut down before the
@@ -441,6 +452,7 @@ class VaultTrayApp:
         except Exception:  # noqa: BLE001
             pass
 
+    @offloaded("unlock", "_unlock_work")  # every menu callback off Windows: its work on vault-<name> (R2)
     def _do_unlock(self, _icon: Any = None, _item: Any = None) -> None:
         if self.agent._store is not None:  # store mode: no unlock window (round-9 plan, M2)
             self._refresh_icon()
@@ -465,14 +477,17 @@ class VaultTrayApp:
             return
         self._refresh_icon()
 
+    @offloaded("lock", "_lock_work")
     def _do_lock(self, _icon: Any = None, _item: Any = None) -> None:
         self.agent.lock()
         self._refresh_icon()
 
+    @offloaded("status", "_status_work")
     def _do_status(self, _icon: Any = None, _item: Any = None) -> None:
         """State, pid, vault path and the running version (vault_tray_message.status_text); one box at a time."""
         _show_info(status_text(self.agent.status(), self._root))
 
+    @offloaded("quit", "_quit_work")
     def _do_quit(self, icon: Any, _item: Any = None) -> None:
         # shutdown directly: it takes the passphrase away itself, and lock() would take _lock before
         # the fence (plan R20, amendments).
@@ -492,6 +507,8 @@ class VaultTrayApp:
 
     def _notify(self, message: str) -> None:
         """A tray balloon, never a blocking dialog: the update watcher runs on its own thread."""
+        if _mac():
+            return self._mac_note(message)
         log_tray(message)
         try:
             if self._icon is not None:
@@ -533,7 +550,7 @@ class VaultTrayApp:
         finally:
             self._stop.set()
             if self._icon is not None:
-                self._icon.stop()
+                self._ui(lambda icon=self._icon: stop_icon(icon))
         if failure is not None:
             log_tray(f"restart on credential skill {version} failed: {failure}")
             _show_error(f"The Vault Agent stopped to load credential skill {version}, but the new one did "
@@ -552,16 +569,22 @@ class VaultTrayApp:
         nothing was asked now (an install or a go-back is already running, or the tray is stopping)."""
         if self._stop.is_set() or self._switching.locked():
             return False
+        if _mac():
+            self._offload("install", lambda: self._install_work(ask_now=True))
+            return True
         self._start_switch("install", ask_now=True)
         return True
 
     def _switch(self, entry: str, ask_now: bool = False) -> None:
         """Install update… (entry install) or Go back to X… (entry rollback), on a worker thread:
-        start.py asks for the typed version and switches; this tray then restarts on that copy."""
-        if not self._switching.acquire(blocking=False):
+        start.py asks for the typed version and switches; this tray then restarts on that copy. Off Windows a
+        switch already running is waited for (the menu disables both items meanwhile); CONF04 is said (N4)."""
+        if not self._switching.acquire(blocking=_mac()):
             self._notify("An install or a go-back is already running.")
             return
         try:
+            if self._stop.is_set():
+                return
             if entry == "install":
                 offer = self._watcher.offer if self._watcher is not None else None
                 if offer is None:
@@ -574,6 +597,10 @@ class VaultTrayApp:
                     self._watcher.later(offer)  # Later, or a failure: asked again tomorrow, not every minute
                     if why == install_confirm.LATER:
                         self._notify(f"Credential skill {version} waits; you are asked again tomorrow.")
+                        return
+                    if why.startswith(install_confirm.NOT_SHOWN_START):
+                        log_tray(f"warning: the update window could not be shown: {why}")
+                        self._notify("The update window could not be shown; see tray.log")
                         return
             else:
                 version, (ok, why) = agent_update.previous_version(self._root), agent_update.go_back(self._root)
@@ -592,12 +619,15 @@ class VaultTrayApp:
                                         daemon=True)
         self._worker.start()
 
+    @offloaded("install", "_install_work")
     def _do_install(self, _icon: Any = None, _item: Any = None) -> None:
         self._start_switch("install")
 
+    @offloaded("rollback", "_rollback_work")
     def _do_go_back(self, _icon: Any = None, _item: Any = None) -> None:
         self._start_switch("rollback")
 
+    @offloaded("page")
     def _do_open_page(self, _icon: Any = None, _item: Any = None) -> None:
         """The installed start.py page, which opens the browser at a new one-time address; never raises."""
         try:
@@ -608,6 +638,7 @@ class VaultTrayApp:
     def _page_item(self) -> Any:  # shown only from an installed copy
         return self.pystray.MenuItem("Open the admin page…", self._do_open_page, visible=lambda _i: self._root is not None)
 
+    @offloaded("check")
     def _do_check(self, _icon: Any = None, _item: Any = None) -> None:
         if self._watcher is not None:
             self._watcher.check_now()
@@ -624,11 +655,14 @@ class VaultTrayApp:
     def _update_items(self) -> tuple[Any, ...]:
         """Install update…, Go back to X… and Check for updates, shown only from an installed copy."""
         item, idle = self.pystray.MenuItem, (lambda _item: not self._switching.locked())
+        offered = lambda: self._watcher is not None and self._watcher.offer is not None  # noqa: E731
+        previous = lambda: agent_update.previous_version(self._root)  # noqa: E731 - the disk: Windows only
+        if _mac():  # memory only on the main thread: _state, kept live by vault-state (V3)
+            offered, previous = (lambda: self._shown("offer")), (lambda: self._shown("previous"))
         return (
-            item("Install update…", self._do_install, enabled=idle,
-                 visible=lambda _item: self._watcher is not None and self._watcher.offer is not None),
-            item(lambda _item: f"Go back to {agent_update.previous_version(self._root)}…", self._do_go_back,
-                 enabled=idle, visible=lambda _item: agent_update.previous_version(self._root) is not None),
+            item("Install update…", self._do_install, enabled=idle, visible=lambda _item: offered()),
+            item(lambda _item: f"Go back to {previous()}…", self._do_go_back,
+                 enabled=idle, visible=lambda _item: previous() is not None),
             item("Check for updates", self._do_check, visible=lambda _item: self._watcher is not None),
         )
 
@@ -637,12 +671,12 @@ class VaultTrayApp:
             self.pystray.MenuItem(
                 "Unlock…",
                 self._do_unlock,
-                enabled=lambda _item: not self._unlocked(),
+                enabled=lambda _item: not self._unlocked(poll=True),
             ),
             self.pystray.MenuItem(
                 "Lock",
                 self._do_lock,
-                enabled=lambda _item: self._unlocked(),
+                enabled=lambda _item: self._unlocked(poll=True),
             ),
             self.pystray.MenuItem("Status…", self._do_status),
             self._page_item(),
@@ -680,6 +714,8 @@ class VaultTrayApp:
             # The agent stopped before the icon existed (plan R21): its loop is never entered.
             self._give_up_start()
             return 2
+        if _mac():
+            self._start_state()  # its first poll comes before the menu and the icon (W6 d)
         self._icon = self.pystray.Icon(
             "PortableAIBrainVault",
             _make_icon(self._unlocked(), self.Image, self.ImageDraw),
@@ -740,12 +776,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.self_check:
         return self_check(args.vault)
+    if _mac():  # SIGTERM blocked before any thread starts (every later thread inherits it), taken by sigwait (M4)
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     try:
         app = VaultTrayApp(args.vault)
     except SecretStoreError as exc:  # a malformed configuration: the tray does not start
         log_tray(f"start refused: {exc}")
         _show_error(f"The Vault Agent cannot start: the secrets-store configuration is not usable: {exc}")
         return 2
+    if _mac():
+        watch_sigterm(app)
     # Passed to start.py tray on a restart: only the options parsed here, never the raw command line.
     app.relaunch_args = (["--vault", args.vault] if args.vault else []) + (["--no-prompt"] if args.no_prompt else [])
     return app.run(prompt_on_start=not args.no_prompt)

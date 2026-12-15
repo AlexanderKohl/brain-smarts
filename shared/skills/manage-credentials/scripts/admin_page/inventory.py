@@ -563,7 +563,8 @@ def _migration(team: Any, doc: dict | None, status: dict | None, state_of: Calla
             "policy_epoch": _whole(found.get("policy_epoch")), "relay_epoch": _whole(found.get("relay_epoch"))}
 
 
-KEYRING_BACKENDS = frozenset({"keyring.backends.Windows.WinVaultKeyring"})
+KEYRING_BACKENDS = frozenset({"keyring.backends.Windows.WinVaultKeyring",
+                              "keyring.backends.macOS.Keyring"})  # the macOS login keychain (stage 3, card C13)
 
 
 def keyring_backend(get: Callable[[], Any] | None = None) -> str:

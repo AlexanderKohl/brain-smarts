@@ -10,6 +10,12 @@ repairs no tool). `start` is the module of the running start.py, passed in as ro
 the root's start.py runs as __main__ and cannot be imported by name, and its _exec_path is the one a
 test replaces. Callers reach this through start.admit_tools, as before.
 
+Off Windows (stage 3, card C2 and C5, H1, H2, N10): the tools, their folders and Git's exec path are proved with
+the admin-group rule (trust_admin_group=True: a Homebrew folder is group-writable by admin), while runtime/ and
+what it holds, runtime/tool-path included, are proved strictly. record_tool_path(root, tools) writes
+runtime/tool-path, the PATH a launchd tray and every Mac child start with; only first.py and brain-vault check
+--fix call it, never an ordinary start, so a terminal's PATH never reaches the login item.
+
 This file is not a boot module: it is imported after the version folder is verified, from inside it.
 """
 from __future__ import annotations
@@ -35,13 +41,14 @@ def admit(root: str | os.PathLike, start: ModuleType, *, environ: dict[str, str]
             (environ if environ is not None else os.environ).get("PATH"))
     except gitconfig.Refused as exc:
         raise refused([str(exc)]) from None
-    problems = proof.prove([path for tool in tools.values() for path in (Path(tool), Path(tool).parent)])
+    admin = {} if os.name == "nt" else {"trust_admin_group": True}  # H1: off Windows only, as first.main passes it
+    problems = proof.prove([path for tool in tools.values() for path in (Path(tool), Path(tool).parent)], **admin)
     if problems:
         raise refused(problems)
     exec_path = start._exec_path(tools["git"], tools)
     if exec_path is None:
         raise refused([f"{tools['git']}: it does not name its exec path"])
-    problems = proof.prove([Path(exec_path)])
+    problems = proof.prove([Path(exec_path)], **admin)
     if problems:
         raise refused(problems)
     runtime = root / start.RUNTIME
@@ -65,7 +72,9 @@ def admit(root: str | os.PathLike, start: ModuleType, *, environ: dict[str, str]
                 checked.append(clone)
     except (gitconfig.Refused, layout.LayoutError) as exc:
         raise refused([str(exc)]) from None
-    problems = proof.prove([runtime, runtime / "gitconfig", runtime / "ssh_config", runtime / "hooks"])
+    recorded = runtime / "tool-path"  # N10: proved with runtime, strictly, once first.py or check --fix wrote it
+    problems = proof.prove([runtime, runtime / "gitconfig", runtime / "ssh_config", runtime / "hooks",
+                            *([recorded] if os.path.lexists(recorded) else [])])
     if problems:
         raise refused(problems)
     import child_process
@@ -74,3 +83,36 @@ def admit(root: str | os.PathLike, start: ModuleType, *, environ: dict[str, str]
     child_process.admit(tools, {"git": env, "gh": gh_env, "ssh": env})
     return {"checked": checked, "exec_path": exec_path, "gh_environment": gh_env, "git_environment": env,
             "runtime": runtime, "tools": tools}
+
+
+def record_tool_path(root: str | os.PathLike, tools: dict[str, str]) -> Path | None:
+    """Off Windows: write <root>/runtime/tool-path, one line: the real folders of git, gh and ssh, then the real
+    folders holding each link met on the way to them (when PATH resolves to these very tools), then DEFAULT_PATH,
+    each once, joined by ':'; atomically and only when the content differs. Called by first.py after the tools are
+    admitted and by brain-vault check --fix (N10), never by an ordinary start. None on Windows (nothing written)."""
+    if os.name == "nt":
+        return None
+    from admin_page import gitconfig
+    from install import layout
+
+    folders: list[str] = []
+    for name in gitconfig.TOOLS:
+        if tools.get(name):
+            folders.append(os.path.dirname(os.fspath(tools[name])))
+    try:
+        folders += gitconfig.link_folders({name: path for name, path in tools.items() if path})
+    except Exception:  # noqa: BLE001 - PATH finds other tools, or none: no link folder is added
+        pass
+    folders += layout.DEFAULT_PATH.split(":")
+    line = ":".join(dict.fromkeys(folder for folder in folders if folder)) + "\n"
+    file = Path(root) / layout.TOOL_PATH
+    try:
+        if file.read_text("utf-8") == line:
+            return file
+    except (OSError, ValueError):
+        pass
+    file.parent.mkdir(parents=True, exist_ok=True)
+    temporary = file.with_name(file.name + ".tmp")
+    temporary.write_text(line, "utf-8", newline="\n")
+    os.replace(temporary, file)
+    return file

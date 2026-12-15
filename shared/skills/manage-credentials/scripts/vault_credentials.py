@@ -390,6 +390,11 @@ def main() -> int:
                 args.map,
                 passphrase,
             )
+            if sys.platform == "darwin":  # the person's own command (stage 3 card R1, Q4): their environment kept
+                from install import layout
+
+                return layout.spawn(command, tools=False, env_replace=environment, allow_scrubbed=True,
+                                    new_session=False).returncode
             return subprocess.run(command, env=environment, check=False).returncode
         if args.operation == "session":
             print(
@@ -427,11 +432,17 @@ def main() -> int:
                 "Deprecated mapped-field shell open. Master passphrase is NOT exported. "
                 "OAuth refresh requires the Vault Agent. Close this shell when finished."
             )
-            return_code = subprocess.run(
-                shell_command,
-                env=environment,
-                check=False,
-            ).returncode
+            if sys.platform == "darwin":  # as run: the person's own shell, the signals reset (R1, Q4)
+                from install import layout
+
+                return_code = layout.spawn(shell_command, tools=False, env_replace=environment, allow_scrubbed=True,
+                                           new_session=False).returncode
+            else:
+                return_code = subprocess.run(
+                    shell_command,
+                    env=environment,
+                    check=False,
+                ).returncode
             print("Deprecated session shell closed.")
             return return_code
     except (CredentialError, ValueError, OSError) as exc:

@@ -1,6 +1,8 @@
 #!/bin/sh
-# brain-vault on macOS (plan credential-one-command-join-stage1-plan.md 1): runs brain_vault.py beside this script
-# with the Python the Vault Agent's login item names, else python3 from PATH. Link it into a folder on PATH:
+# brain-vault on macOS (plan credential-one-command-join-stage1-plan.md 1; stage 3, card C9): once the Vault copy is
+# installed (current.json in ~/.portable-ai-brain/vault), every command runs inside it through the root's own
+# launcher, and nothing runs from this checkout (fail closed when that launcher is missing). Without an installed
+# copy it runs brain_vault.py beside this script with the terminal's own Python. Link it into a folder on PATH:
 #   ln -s "<brain>/shared/skills/manage-credentials/scripts/brain-vault" /usr/local/bin/brain-vault
 self=$0
 while [ -h "$self" ]; do
@@ -11,12 +13,10 @@ while [ -h "$self" ]; do
   esac
 done
 scripts=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P) || exit 2
-plist="$HOME/Library/LaunchAgents/com.portableaibrain.vaultagent.plist"
-python=
-if [ -f "$plist" ]; then
-  python=$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$plist" 2>/dev/null) || python=
-fi
-if [ -n "$python" ] && [ -x "$python" ]; then
-  exec "$python" -I -B "$scripts/brain_vault.py" "$@"
+root="${HOME}/.portable-ai-brain/vault"
+if [ -f "$root/current.json" ]; then
+  [ -x "$root/brain-vault" ] && exec "$root/brain-vault" "$@"
+  echo 'The installed Vault copy is incomplete; run start.py status from the checkout.' 1>&2
+  exit 2
 fi
 exec /usr/bin/env python3 -I -B "$scripts/brain_vault.py" "$@"

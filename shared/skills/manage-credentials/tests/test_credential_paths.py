@@ -123,7 +123,8 @@ REVIEWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("vaultctl.py", "_mapped_environment", "broker_request"): (
         1, "run: static fields, after main required the store agent"),
     ("vaultctl.py", "main", "broker_request"): (
-        4, "unlock, lock, access-token and secret-put; the store agent is required except for unlock and lock"),
+        5, "unlock (terminal or --window), lock, access-token and secret-put; the store agent is required except "
+           "for unlock and lock"),
 }
 
 # ("<skill>/scripts/<file>", enclosing function, what) -> (how many, why it may call)
@@ -347,7 +348,7 @@ class TheCheckCatchesANewCaller(unittest.TestCase):
         anchor = '        if args.operation == "lock":\n'
         self.assertIn(anchor, text)
         path.write_text(text.replace(anchor, '            broker_request("lock")\n' + anchor, 1), encoding="utf-8")
-        self.assertEqual(differences(scan(self.scripts)), ["vaultctl.py main broker_request: found 5, reviewed 4"])
+        self.assertEqual(differences(scan(self.scripts)), ["vaultctl.py main broker_request: found 6, reviewed 5"])
 
     def test_a_new_portable_vault(self):
         problems = self.add("vault_tray.py", "def open_it(path):\n    return PortableVault(path).load('x')")

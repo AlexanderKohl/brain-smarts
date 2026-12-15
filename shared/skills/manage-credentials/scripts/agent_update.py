@@ -111,12 +111,13 @@ def previous_version(root: Path | None) -> str | None:
 
 def entry_command(root: Path, entry: str, args: Sequence[str] = (), *, windowless: bool = False) -> list[str]:
     """<root>\\python\\<v>\\python(w).exe -I -B <root>\\start.py <entry> <args>, the Python the current
-    version names; never sys.executable, never a file beside this one."""
-    from install import switch
+    version names; never sys.executable, never a file beside this one. On a Mac <v>/bin/python3.13 -I -S -B
+    (install/layout.py interpreter and python_flags, stage 3 card C1)."""
+    from install import layout, switch
 
     name = switch.current_name(root, required=True)
-    python = switch.python_of(root, name) / ("pythonw.exe" if windowless else "python.exe")
-    return [str(python), "-I", "-B", str(root / switch.START), entry, *args]
+    python = layout.interpreter(switch.python_of(root, name), windowless=windowless)
+    return [str(python), *layout.python_flags(), str(root / switch.START), entry, *args]
 
 
 def _run(root: Path, entry: str, command: list[str]) -> tuple[bool, str]:
@@ -153,13 +154,13 @@ def go_back_command(root: Path) -> list[str]:
     """<previous's Python>\\python.exe -I -B <root>\\versions\\<previous>\\skill\\scripts\\install\\start.py
     rollback: start.py rollback runs on the previous copy's own Python and its own start.py, never the
     current copy's, which may be the reason for going back (review round 1 finding 2)."""
-    from install import recovery, switch
+    from install import layout, recovery, switch
 
     previous = switch.previous_name(root)
     if not isinstance(previous, str) or not previous or not switch.VERSION_NAME.match(previous):
         raise switch.SwitchError(f"current.json names no previous version. {recovery.repair('no-previous')}")
-    python = switch.python_of(root, previous) / "python.exe"
-    return [str(python), "-I", "-B", str(root / "versions" / previous / switch.VERSION_START), "rollback"]
+    python = layout.interpreter(switch.python_of(root, previous))
+    return [str(python), *layout.python_flags(), str(root / "versions" / previous / switch.VERSION_START), "rollback"]
 
 
 def state_row(root: Path) -> str:

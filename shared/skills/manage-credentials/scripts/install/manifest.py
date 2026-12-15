@@ -8,8 +8,8 @@ difference: a missing, changed or extra file, a link or junction, an unreadable 
 proof. A Problem is the line (a str) that also carries the path and the kind it is about, so a caller
 decides by them and never by the text (review round 4, V2); no line here names a repair: the caller
 (start.py, first.py) appends the recovery table's row for the state (review round 4, V10). compile(folder,
-python) precompiles a tree with python -I -B -m compileall before its manifest is written, so nothing
-writes bytecode into a folder after its manifest exists.
+python) precompiles a tree with python -I -B -m compileall (-I -S -B on macOS) before its manifest is written, so
+nothing writes bytecode into a folder after its manifest exists.
 
 Standard library only: start.py verifies with it before any import of the skill.
 """
@@ -25,6 +25,7 @@ from pathlib import Path
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # as child_process.NO_WINDOW; the standard library only here
 NAME = "MANIFEST.json"
+KEPT_VARIABLES = ("SYSTEMROOT", "TEMP", "TMP")  # the compile child's environment on Windows
 FORMAT = 1
 REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
 # The kinds of a Problem. A rebuild of the folder repairs each of them; RIGHTS (the proof of the access
@@ -150,10 +151,17 @@ def verify(folder: str | os.PathLike, *, name: str = NAME) -> list[Problem]:
 
 
 def compile(folder: str | os.PathLike, python: str | os.PathLike | None = None) -> None:  # noqa: A001
-    """python -I -B -m compileall -q -j 0 folder (python defaults to this interpreter); ManifestError when
-    a file does not compile."""
-    done = subprocess.run([str(python or sys.executable), "-I", "-B", "-m", "compileall", "-q", "-j", "0",
-                           str(folder)], capture_output=True, stdin=subprocess.DEVNULL, timeout=1800, creationflags=NO_WINDOW,
-                          env={k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "TEMP", "TMP")})
+    """python <layout.python_flags()> -m compileall -q -j 0 folder (python defaults to this interpreter; -I -B on
+    Windows, -I -S -B on macOS, N8); ManifestError when a file does not compile. On macOS the child starts through
+    layout.spawn (R1: the safe base, HOME and TMPDIR kept); on Windows as before."""
+    from install import layout
+
+    argv = [str(python or sys.executable), *layout.python_flags(), "-m", "compileall", "-q", "-j", "0", str(folder)]
+    if sys.platform == "darwin":
+        done = layout.spawn(argv, tools=False, capture_output=True, stdin=subprocess.DEVNULL, timeout=1800)
+    else:
+        done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=1800, creationflags=NO_WINDOW,
+                              env={k: v for k, v in os.environ.items() if k.upper() in KEPT_VARIABLES
+                                   or (os.name != "nt" and k in ("HOME", "TMPDIR"))})
     if done.returncode != 0:
         raise ManifestError(f"compileall failed in {folder}: {done.stdout.decode('utf-8', 'replace')[-600:]}")

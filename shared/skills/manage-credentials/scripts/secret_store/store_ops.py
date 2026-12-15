@@ -71,11 +71,9 @@ def app_data_dir() -> Path:
 
 def installed_layout(environ: Any = None) -> Any:
     """The installed copy's layout (install.layout.paths, design credential-admin-stage-4.md decision 8), or
-    None off Windows (decision 6) or before an install. Once installed a layout that cannot be given raises
+    None before an install (on every system from stage 3, card C13). Once installed a layout that cannot be given raises
     SecretStoreError: there is no checkout fallback. A root the Vault already ran from (layout.vault_lives:
     migration.json holds `launched`) without current.json refuses too (review round 8, AA3)."""
-    if sys.platform != "win32":
-        return None
     from install import layout
 
     try:

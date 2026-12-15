@@ -17,6 +17,11 @@ inside a version folder and cannot be imported when nothing boots. rows(start) m
 start is the module of the running start.py, passed in as rollback.py passes it, or found as
 start_module() finds it. Every step a row names re-reads the state under install.lock when it acts.
 Standard library only: this is one of start.BOOT_MODULES and is imported before anything else is verified.
+
+Off Windows (stage 3, card C11) repair() and markdown() render each row through posix(row): the row's own `posix`
+text where its command differs (POSIX_PRE_BOOT holds those of start.RECOVERY's rows, which live in start.py), else
+the Windows text with the path separators, python.exe, del and rmdir /s /q turned into their POSIX forms. On Windows
+both return the Windows text byte for byte (tests/data/recovery-table-windows.md).
 """
 from __future__ import annotations
 
@@ -28,10 +33,15 @@ OWNER = "the owner, by hand"
 NONE = "none"
 # The PowerShell line that removes a user-level variable (closing a terminal does not; review round 5, X5).
 REMOVE_VAULT_VARIABLE = '[Environment]::SetEnvironmentVariable("PORTABLE_VAULT_PATH", $null, "User")'
+REMOVE_VAULT_VARIABLE_POSIX = "remove PORTABLE_VAULT_PATH from ~/.zprofile and ~/.zshrc, then open a new terminal"
 PREVIOUS_START, PREVIOUS_PYTHON = "previous's own start.py", "previous's own python.exe"
 ROOT_START, CURRENT_PYTHON = "the root's start.py", "the current copy's python.exe"
 FIRST, CHECKOUT_PYTHON = "the checkout's first.py", "the Python the checkout runs on"
 FIRST_PY = "scripts\\install\\first.py"
+FIRST_PY_POSIX = "scripts/install/first.py"
+# Off Windows (C11): the Windows text of a row without a `posix` key, with these turned into their POSIX forms.
+POSIX_WORDS = (("rmdir /s /q \"", "rm -rf \""), ("del \"", "rm \""), ("pythonw.exe", "python3.13"),
+               ("python.exe", "python3.13"), ("\\", "/"))
 
 # The rows reachable only after a boot; alphabetical by key. state: the failure state; step: the one step
 # out of it (a format string); run_by and python: whose hands; final: True when no command works and the
@@ -40,7 +50,10 @@ ROWS: dict[str, dict] = {
     "autostart-pending": {
         "state": "autostart-pending exists: a switch could not rewrite the Startup shortcut and the logon task",
         "step": "start the installed copy ({root}\\start.py agent) or the Vault tray, which retries it and removes "
-                "the marker", "run_by": ROOT_START, "python": CURRENT_PYTHON, "final": False},
+                "the marker", "run_by": ROOT_START, "python": CURRENT_PYTHON, "final": False,
+        "posix": {"state": "autostart-pending exists: a switch could not rewrite the LaunchAgent plist",
+                  "step": "start the installed copy ({root}/start.py agent) or the Vault tray, which retries it and "
+                          "removes the marker"}},
     "changed-under-lock": {
         "state": "current.json changed between the verification and the lock: an install finished meanwhile",
         "step": "start again; the copy now current is verified then", "run_by": ROOT_START, "python": CURRENT_PYTHON,
@@ -55,7 +68,10 @@ ROWS: dict[str, dict] = {
                 "scripts\\folder_rights.ps1 of this skill: from the checkout, run powershell -NoProfile "
                 "-ExecutionPolicy Bypass -File shared\\skills\\manage-credentials\\scripts\\folder_rights.ps1 "
                 "to list what it would change, then the same line with -EnsureUsersRead -Apply in a PowerShell "
-                "run as administrator; then run first.py again", "run_by": OWNER, "python": NONE, "final": True},
+                "run as administrator; then run first.py again", "run_by": OWNER, "python": NONE, "final": True,
+        "posix": {"step": "make each folder the lines above name not writable by group or others (your own "
+                          "folders: no administrator needed): chmod go-w {path}, then run first.py again",
+                  "defaults": {"path": "<the folder the line above names>"}}},
     "cli-usage": {
         "state": "start.py cli was given no command of its list",
         "step": "{root}\\start.py cli vaultctl status", "run_by": ROOT_START, "python": CURRENT_PYTHON,
@@ -126,7 +142,9 @@ ROWS: dict[str, dict] = {
     "keyring": {
         "state": "the keyring backend is not Windows Credential Manager",
         "step": "this computer's keychain must be Windows Credential Manager", "run_by": OWNER, "python": NONE,
-        "final": True},
+        "final": True,
+        "posix": {"state": "the keyring backend is not the macOS login keychain",
+                  "step": "this computer's keychain must be the macOS login keychain"}},
     "layout-before-data": {
         "state": "config\\layout.json exists in a root not yet switched to, while migration.json does not record the vault "
                  "data copied (data), or migration.json does not exist at all while data\\ holds files or clones\\ holds "
@@ -177,7 +195,9 @@ ROWS: dict[str, dict] = {
     "no-sign-in-folder": {
         "state": "USERPROFILE names no absolute folder, so the installed root of this sign-in cannot be found",
         "step": "sign in to Windows normally (USERPROFILE set to your profile folder), then start again",
-        "run_by": OWNER, "python": NONE, "final": True},
+        "run_by": OWNER, "python": NONE, "final": True,
+        "posix": {"state": "HOME names no absolute folder, so the installed root of this sign-in cannot be found",
+                  "step": "sign in normally (HOME set to your home folder), then start again"}},
     "not-a-version": {
         "state": "a name is not a version name, the version folder is missing, or it lacks its own start.py",
         "step": "install the version again ({root}\\start.py install; when no copy starts, {first} from the "
@@ -189,11 +209,14 @@ ROWS: dict[str, dict] = {
         "state": "the owner was asked to quit the old tray; its Vault Agent no longer answers, but a process still "
                  "holds its singleton lock at the end of the wait",
         "step": "end {holder} (Task Manager, Details), then run first.py again", "run_by": OWNER, "python": NONE,
-        "final": False},
+        "final": False,
+        "posix": {"step": "end {holder} (kill <its pid>), then run first.py again"}},
     "old-tray-answering": {
         "state": "the owner was asked to quit the old tray, and its Vault Agent still answers at the end of the wait",
         "step": "quit the Vault tray from its icon (right-click, Quit; it quits once the agent is idle), then run "
-                "first.py again", "run_by": OWNER, "python": NONE, "final": False},
+                "first.py again", "run_by": OWNER, "python": NONE, "final": False,
+        "posix": {"step": "quit the Vault tray from its menu-bar icon (Quit; it quits once the agent is idle), then run "
+                          "first.py again"}},
     "origin-unreachable": {
         "state": "origin cannot be fetched into the mirror",
         "step": "the last fetched origin/main stands; check the network and the pinned URL in "
@@ -228,23 +251,36 @@ ROWS: dict[str, dict] = {
         "state": "a path outside the version folder and the private Python folder is a link or junction: no rebuild "
                  "replaces it",
         "step": "remove the link at {path} ({command}), put a real folder or file there (copy what it pointed to), then "
-                "start again", "run_by": OWNER, "python": NONE, "final": True},
+                "start again", "run_by": OWNER, "python": NONE, "final": True,
+        "posix": {"state": "a path outside the version folder and the private Python folder is a symbolic link: no rebuild "
+                           "replaces it",
+                  "step": "remove the link at {path} ({command}), put a real folder or file there (copy what it pointed "
+                          "to), then start again"}},
     "rights-outside": {
         "state": "a path outside the version folder and the private Python folder fails the proof of rights (its "
                  "owner, or an account other than you, SYSTEM and Administrators, may change it): no rebuild "
                  "repairs it; an entry it inherits names the folder it comes from, for information",
         "step": "give {path} to you, SYSTEM and Administrators alone{source}: {command}, then start again",
-        "run_by": OWNER, "python": NONE, "final": True},
+        "run_by": OWNER, "python": NONE, "final": True,
+        "posix": {"state": "a path outside the version folder and the private Python folder fails the proof of rights (its "
+                           "owner is another account, or its group or other users may write to it): no rebuild "
+                           "repairs it",
+                  "step": "make {path} writable by you alone{source}: {command}, then start again"}},
     "rights-owner": {
         "state": "a path outside the version folder and the private Python folder is owned by an account other than you, "
                  "SYSTEM and Administrators, or has no owner, so that account may change its access list: no rebuild "
                  "repairs it",
         "step": "take {path} over from an elevated prompt (run as administrator): {command}, then start again",
-        "run_by": OWNER, "python": NONE, "final": True},
+        "run_by": OWNER, "python": NONE, "final": True,
+        "posix": {"state": "a path outside the version folder and the private Python folder is owned by an account other than "
+                           "you or root, so that account may change its mode: no rebuild repairs it",
+                  "step": "give {path} back to your account: {command}, then start again"}},
     "root-acl-failed": {
         "state": "the installed root's access list cannot be set: the folder is missing, or you do not own it",
         "step": "take {root} over from an elevated prompt (run as administrator): {command}, then run first.py again, "
-                "which sets its list", "run_by": OWNER, "python": NONE, "final": True},
+                "which sets its list", "run_by": OWNER, "python": NONE, "final": True,
+        "posix": {"state": "the installed root's mode cannot be set: the folder is missing, or you do not own it",
+                  "step": "{command}, then chmod 700 \"{root}\", then run first.py again, which sets its list"}},
     "start-absent": {
         "state": "the root's start.py is gone while current.json names a copy and no previous copy verifies: nothing "
                  "starts from the root",
@@ -262,7 +298,12 @@ ROWS: dict[str, dict] = {
         "state": "git, gh or ssh, their folders or Git's exec path fail the proof, or the mirror's or a clone's "
                  "configuration is refused",
         "step": "put the tool's installation and its folders' access lists right (reinstall Git when it names "
-                "no exec path), then start again", "run_by": OWNER, "python": NONE, "final": True},
+                "no exec path), then start again", "run_by": OWNER, "python": NONE, "final": True,
+        "posix": {"state": "git, gh or ssh, their folders or Git's exec path fail the proof (writable by others, or owned by "
+                           "another account), or the mirror's or a clone's configuration is refused",
+                  "step": "the path the line above names is writable by others or owned by another account; the Vault "
+                          "changes nothing outside its root: this Mac's administrator puts it right, then run "
+                          "brain-vault check --fix"}},
     "tools-not-admitted": {
         "state": "a process asks for git before start.py admitted the tools",
         "step": "start the Vault tray through the installed start.py", "run_by": ROOT_START,
@@ -275,7 +316,9 @@ ROWS: dict[str, dict] = {
     "tray-running": {
         "state": "a tray or agent of the failing copy still runs, so its folder cannot be moved aside",
         "step": "quit the Vault tray (right-click its icon, Quit) and end any vault_agent process, then run "
-                "first.py again", "run_by": OWNER, "python": NONE, "final": False},
+                "first.py again", "run_by": OWNER, "python": NONE, "final": False,
+        "posix": {"step": "quit the Vault tray from its menu-bar icon (Quit) and end any vault_agent process, then run "
+                          "first.py again"}},
     "vault-variable-other-file": {
         "state": "PORTABLE_VAULT_PATH names a file that is not credentials.vault ({name}): only a file of that name is "
                  "moved, so the move would say it moved a vault it did not",
@@ -300,7 +343,23 @@ ROWS: dict[str, dict] = {
     "wrong-interpreter": {
         "state": "this process is not the version's own Python with -I and -B, or not the version's own start.py",
         "step": "start with {python} -I -B {script}{args}", "run_by": "the named start.py", "python": "the named one",
-        "final": False},
+        "final": False,
+        "posix": {"state": "this process is not the version's own Python with -I, -S and -B, or not the version's own "
+                           "start.py",
+                  "step": "start with {python} -I -S -B {script}{args}"}},
+}
+
+
+# The posix text of start.RECOVERY's rows whose command differs off Windows (those rows live in start.py, data read
+# before any boot; rows() adds these to them). The rest read as POSIX_WORDS make them.
+POSIX_PRE_BOOT: dict[str, dict] = {
+    "current-json-unreadable": {
+        "step": "write {root}/current.json by hand, {{\"current\": <a folder name of versions/ that verifies>, "
+                "\"previous\": null}}, taking switch-backup/current.json when it is there, then start again"},
+    "not-isolated": {
+        "state": "a boot module was imported from outside the version folder: the start lacks -I, -S or -B",
+        "step": "start again with -I -S -B (the LaunchAgent and the brain-vault launcher start {root}/start.py that "
+                "way)"},
 }
 
 
@@ -323,8 +382,35 @@ def start_module(start: ModuleType | None = None) -> ModuleType | None:
 def rows(start: ModuleType | None = None) -> dict[str, dict]:
     """The whole table: the pre-boot rows of start.py, then these; alphabetical by key."""
     start = start_module(start)
-    merged = {**(getattr(start, "RECOVERY", None) or {}), **ROWS}
+    pre_boot = {key: ({**row, "posix": POSIX_PRE_BOOT[key]} if key in POSIX_PRE_BOOT and "posix" not in row else row)
+                for key, row in (getattr(start, "RECOVERY", None) or {}).items()}
+    merged = {**pre_boot, **ROWS}
     return dict(sorted(merged.items()))
+
+
+def posix(row: dict) -> dict:
+    """The row as it reads off Windows (C11): its own `posix` text (step, and state, defaults or variants where they
+    differ) over the Windows row, else the Windows text with POSIX_WORDS applied to every text of the row."""
+    def plain(text: str) -> str:
+        for windows, other in POSIX_WORDS:
+            text = text.replace(windows, other)
+        return text
+    rendered: dict = {}
+    for name, value in row.items():
+        if name == "posix":
+            continue
+        if isinstance(value, str):
+            rendered[name] = plain(value)
+        elif isinstance(value, dict):
+            rendered[name] = {inner: plain(text) for inner, text in value.items()}
+        else:
+            rendered[name] = value
+    rendered.update(row.get("posix", {}))
+    return rendered
+
+
+def _rendered(row: dict) -> dict:
+    return row if sys.platform == "win32" else posix(row)
 
 
 def repair(key: str, start: ModuleType | None = None, /, variant: str | None = None, **values: object) -> str:
@@ -334,8 +420,8 @@ def repair(key: str, start: ModuleType | None = None, /, variant: str | None = N
     table = rows(start)
     if key not in table:
         raise KeyError(f"{key} is not a row of the recovery table")
-    row = table[key]
-    values.setdefault("first", FIRST_PY)
+    row = _rendered(table[key])
+    values.setdefault("first", FIRST_PY if sys.platform == "win32" else FIRST_PY_POSIX)
     for name, default in sorted(row.get("defaults", {}).items()):
         if name not in values:
             values[name] = default.format(**values)
@@ -348,6 +434,7 @@ def markdown(start: ModuleType | None = None) -> str:
     final."""
     lines = ["| Key | State | Step | Run by | Python | Final |", "|---|---|---|---|---|---|"]
     for key, row in rows(start).items():
+        row = _rendered(row)
         step = row["step"]
         step += "".join(f" ({name} unless given: {text})" for name, text in sorted(row.get("defaults", {}).items()))
         step += "".join(f" (variant {name}: {text})" for name, text in sorted(row.get("variants", {}).items()))

@@ -14,13 +14,15 @@ caller's, and the version comes from the installed root's current.json or the sk
 from __future__ import annotations
 
 import ctypes
+import os
 import threading
 from pathlib import Path
 from typing import Any, Callable
 
 import agent_update
 
-user32 = ctypes.windll.user32
+if os.name == "nt":  # off Windows the boxes are vault_tray_mac's dialogs (stage 3 card C6)
+    user32 = ctypes.windll.user32
 
 # Win32 MessageBox constants
 _MB_OK = 0x00000000
@@ -30,7 +32,9 @@ _MB_ICONQUESTION = 0x00000020
 _MB_ICONINFORMATION = 0x00000040
 _MB_SETFOREGROUND = 0x00010000
 _MB_TOPMOST = 0x00040000
+_IDOK = 1
 _IDYES = 6
+_IDNO = 7
 
 TITLE = "Portable Vault"
 Box = Callable[[str, str, int], int]  # (text, title, flags) -> the button pressed
@@ -41,7 +45,15 @@ _info_box: threading.Thread | None = None  # the one information box open now
 
 def _message_box(text: str, title: str, flags: int) -> int:
     """The one Win32 call: no owner (an owner near the tray never moved the box: it is centred on the
-    screen either way), on top, in the foreground."""
+    screen either way), on top, in the foreground. Off Windows the native dialog of vault_tray_mac, with the
+    same answer: a yes/no box is Restart now or Later (its one caller), a dialog not shown is No."""
+    if os.name != "nt":
+        import vault_tray_mac
+
+        if flags & _MB_YESNO:
+            return _IDYES if vault_tray_mac.ask_yes_no(str(text), yes="Restart now", no="Later", title=title) else _IDNO
+        (vault_tray_mac.show_error if flags & _MB_ICONERROR else vault_tray_mac.show_info)(str(text), title=title)
+        return _IDOK
     return int(user32.MessageBoxW(None, str(text), title, flags | _MB_TOPMOST | _MB_SETFOREGROUND))
 
 
@@ -85,6 +97,11 @@ def _show_error(message: str, *, box: Box = _message_box) -> None:
 
 
 def _ask_unlock_now() -> bool:
+    if os.name != "nt":
+        import vault_tray_mac
+
+        return vault_tray_mac.ask_yes_no("Unlock the portable credential vault for this login?", yes="Unlock",
+                                         no="Not now", title=TITLE)
     return (
         _win_message(
             "Unlock the portable credential vault for this Windows login?",
@@ -118,3 +135,13 @@ def status_text(status: dict[str, Any], root: Path | None) -> str:
             f"PID: {status.get('pid')}\n"
             f"Vault: {status.get('vault_path')}\n"
             f"{running_version(root)}")
+
+
+def stop_icon(icon: Any) -> None:
+    """Take down the tray's balloon, then stop its icon: a notice left in the notification list would
+    belong to a tray that has ended, and clicking it would do nothing (the owner's report of 15 Dec)."""
+    try:
+        icon.remove_notification()
+    except Exception:  # noqa: BLE001 - a platform without balloons has nothing to take down
+        pass
+    icon.stop()

@@ -127,7 +127,18 @@ class VaultAgent(SingletonMixin):
                 self._entry_locks[entry] = lock
             return lock
 
-    def status(self) -> dict[str, Any]:
+    def status(self, timeout: float | None = None) -> dict[str, Any] | None:
+        """The agent's state; with timeout (the Mac tray's poll, card W6) None when _lock is not had in time."""
+        if timeout is None:
+            return self._status()
+        if not self._lock.acquire(timeout=timeout):
+            return None
+        try:
+            return self._status()
+        finally:
+            self._lock.release()
+
+    def _status(self) -> dict[str, Any]:
         with self._lock:
             result = {
                 "running": True,

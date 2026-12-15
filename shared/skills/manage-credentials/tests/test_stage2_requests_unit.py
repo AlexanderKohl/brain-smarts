@@ -299,6 +299,13 @@ class AcceptanceTests(Fixture):
 
 
 class PreviewTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        # the drafts are made at the fixture's NOW and expire seven days later: read them at NOW, not today
+        patcher = mock.patch.object(request, "_now", lambda now=None: (now or NOW).replace(microsecond=0))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def rows(self, view):
         return {r["field"]: r for r in view["rows"]}
 

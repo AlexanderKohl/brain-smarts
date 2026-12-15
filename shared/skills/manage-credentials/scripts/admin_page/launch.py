@@ -93,10 +93,9 @@ def installed_root(skill: Path) -> Path | None:
 
 
 def _layout() -> Any:
-    """install.layout.paths of this login's installed root, or None before an install or off Windows. Called
-    only after the scripts folder is proved. LaunchRefused when installed and the layout cannot be given."""
-    if sys.platform != "win32":
-        return None
+    """install.layout.paths of this login's installed root, or None before an install (on every system from stage 3,
+    card C13). Called only after the scripts folder is proved. LaunchRefused when installed and the layout cannot be
+    given."""
     if str(SCRIPTS) not in sys.path:
         sys.path.insert(0, str(SCRIPTS))
     from install import layout
@@ -374,30 +373,39 @@ COMMIT_PIN = re.compile(r"[0-9a-f]{40}")   # --commit: the full lowercase commit
 BAD_COMMIT = "bad-commit"                  # the refusal code printed for a --commit of any other shape
 
 
-def install_update(root: Path, *, run: Callable[..., Any] = subprocess.run, say: Callable[[str], None] = print,
+def install_update(root: Path, *, run: Callable[..., Any] | None = None, say: Callable[[str], None] = print,
                    lock_free: Callable[[Path], bool] = install_lock_free, commit: str | None = None) -> int:
     """The Install update job (decision 3a): the installed start.py install, run by the current version's own
     Python with -I -B from the root, which takes install.lock, opens the typed confirmation and installs. A
     held lock is refused at once with the message; the child's lines are passed on; its exit code returned.
     commit (the page's pin) must be 40 lowercase hex, else bad-commit and nothing starts; it is passed on as
-    start.py install --commit, where the head check lives. Without it the call is as before."""
+    start.py install --commit, where the head check lives. Without it the call is as before. run None: resolved at
+    call time (card C16, Q4: never a default-argument binding), subprocess.run on Windows, child_process.run (through
+    layout.spawn) elsewhere, the copy's Python with -I -S -B there."""
     if commit is not None and not (type(commit) is str and COMMIT_PIN.fullmatch(commit)):
         say(BAD_COMMIT)
         return REFUSED
     if not lock_free(root):
         say("An install is already running on this computer. Nothing was started; try again when it ends.")
         return 1
-    from install import switch
+    from install import layout, switch
 
     try:
-        python = switch.python_of(root, switch.current_name(root, required=True)) / "python.exe"
+        python = layout.interpreter(switch.python_of(root, switch.current_name(root, required=True)))
     except switch.SwitchError as error:
         say(f"The installed copy cannot be named: {error}")
         return REFUSED
-    done = run([str(python), "-I", "-B", str(Path(root) / "start.py"), "install",
-                *(["--commit", commit] if commit is not None else [])], cwd=str(root),
-               capture_output=True, text=True, stdin=subprocess.DEVNULL,
-               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # pythonw: no console window
+    argv = [str(python), *layout.python_flags(), str(Path(root) / "start.py"), "install",
+            *(["--commit", commit] if commit is not None else [])]
+    if os.name == "nt":
+        done = (run or subprocess.run)(argv, cwd=str(root), capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # pythonw: no console
+    else:
+        if run is None:
+            import child_process
+
+            run = child_process.run
+        done = run(argv, cwd=str(root), capture_output=True, text=True, stdin=subprocess.DEVNULL)
     for line in ((done.stdout or "") + (done.stderr or "")).splitlines():
         say(line)
     return int(done.returncode)

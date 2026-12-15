@@ -32,7 +32,9 @@ the configuration and the relay clone are where install/layout.py says. Without 
 setup stops before it would start the agent and names install/first.py. Run from the installed
 copy, step 1 is skipped (the copy updates through its own mirror). Once a copy is installed, setup
 run from the checkout refuses and names the installed command (start.py cli setup_store.py, decision 9);
-BRAIN_VAULT_FROM_CHECKOUT=1 allows it for development. macOS and Linux are unchanged.
+BRAIN_VAULT_FROM_CHECKOUT=1 allows it for development. On macOS from 2.4.0 (stage 3, card C13) the same holds
+once a copy is installed: the tray is the copy's, quit from its menu-bar icon, and the login item is the plist the
+switch writes, so this command writes none. A Mac without the copy, and Linux, are unchanged.
 
 It never runs the rehearsal (rehearsal/README.md): that tests a new version of the store's code,
 before its first real cut-over, and is the work of whoever changed it. No secret value is printed."""
@@ -98,7 +100,8 @@ class Setup:
 
     @property
     def tray(self) -> bool:
-        return self.platform == "win32"
+        """Windows, or any computer with an installed copy (a Mac from 2.4.0, card C13): the copy's tray."""
+        return self.platform == "win32" or self.installed is not None
 
     # -- the outside world ------------------------------------------------------------------------
     def run(self, command: list[str]) -> int:
@@ -144,7 +147,9 @@ class Setup:
         from install import switch
         try:
             name = switch.current_name(self.installed, required=True)
-            pythonw = switch.python_of(self.installed, name) / "pythonw.exe"
+            from install import layout
+
+            pythonw = layout.interpreter(switch.python_of(self.installed, name), windowless=True)
         except switch.SwitchError as error:
             raise SetupError(str(error)) from None
         start = self.installed / switch.START
@@ -152,7 +157,7 @@ class Setup:
             if not path.is_file():
                 raise SetupError(f"{path} is missing from the installed copy. Repair: run start.py status, then go "
                                  "back to the previous copy or install again")
-        return [str(pythonw), "-I", "-B", str(start), "tray"], self.installed
+        return [str(pythonw), *layout.python_flags(), str(start), "tray"], self.installed
 
     def layout(self) -> Any:
         """The installed copy's layout (install/layout.py), or None before an install."""
@@ -217,7 +222,10 @@ class Setup:
 
     def login_item(self) -> None:
         """macOS: a launchd login item that starts the agent at every login (the tray's Startup shortcut on
-        Windows). Only written; this command starts the agent itself."""
+        Windows). Only written; this command starts the agent itself. Nothing once a copy is installed: the switch
+        owns the plist then (card C5, E23)."""
+        if self.installed is not None:
+            return
         from vault_agent_runtime import tray_log_path
         log = str(tray_log_path())
         arguments = "".join(f"\n    <string>{_xml(item)}</string>"
@@ -340,8 +348,8 @@ class Setup:
         for line in (SCRIPTS.parent / "requirements.txt").read_text("utf-8").splitlines():
             requirement, _semicolon, marker = line.split("#")[0].strip().partition(";")
             requirement = requirement.strip()
-            if marker and not _applies(marker, self.platform):
-                continue  # the tray's packages, on a computer without the tray
+            if marker and (not _applies(marker, self.platform) or not self.tray):
+                continue  # the tray's packages (the lines with a marker), on a computer without the tray
             name = re.split(r"[<>=!~;\[ ]", requirement, maxsplit=1)[0]
             if not name:
                 continue
@@ -606,7 +614,10 @@ class Setup:
             return
         with self.step("Restarting the Vault Agent on the store"):
             if self.agent_status() is not None:
-                if self.tray:
+                if self.tray and self.platform != "win32":
+                    self.say("    Quit the Vault tray from its menu-bar icon: click it and choose Quit. "
+                             "It starts again at the next login, or start it with brain-vault.")
+                elif self.tray:
                     self.say("    Quit the Vault Agent: right-click its icon by the clock and choose Quit. "
                              "It starts again by itself.")
                 else:
@@ -638,10 +649,8 @@ def _brain_root() -> Path:
 
 
 def _installed_root(platform: str = sys.platform, environ: Any = None) -> Path | None:
-    """Windows: the installed root (install/layout.py) when it holds current.json; None before the first
-    install and off Windows, where Stage 4 changes nothing (decision 6)."""
-    if platform != "win32":
-        return None
+    """The installed root (install/layout.py) when it holds current.json; None before the first install. On every
+    system from stage 3 (card C13: the win32 gate of decision 6 is gone; platform is kept for the callers)."""
     from install import layout
     try:
         root = layout.root(os.environ if environ is None else environ)
@@ -661,12 +670,18 @@ def _from_copy(installed: Path | None, scripts: Path = SCRIPTS) -> bool:
 def installed_command(root: Path, words: list[str]) -> str:
     """The PowerShell line that runs words (a script and its arguments) through the installed start.py, as
     portable_vault.installed_command writes it (standard library only: no requirement is needed yet)."""
-    from install import switch
+    from install import layout, switch
 
     try:
-        python = str(switch.python_of(root, switch.current_name(root, required=True)) / "python.exe")
+        python = str(layout.interpreter(switch.python_of(root, switch.current_name(root, required=True))))
     except (switch.SwitchError, OSError):
-        python = "python"
+        python = "python" if os.name == "nt" else "python3"
+    if os.name != "nt":  # card C13: the sh line, '<python3.13>' -I -S -B '<root>/start.py' cli <words>
+        from install import launcher
+
+        words = [word if word and launcher._SH_PLAIN.fullmatch(word) else launcher._sh(word)
+                 for word in (str(word) for word in words)]
+        return " ".join([launcher._sh(python), *layout.python_flags(), launcher._sh(root / "start.py"), "cli", *words])
     quoted = ["'" + str(word).replace("'", "''") + "'" if re.search(r"[^A-Za-z0-9_.:=/@-]", str(word)) or not word
               else str(word) for word in words]
     return " ".join(["&", "'" + python.replace("'", "''") + "'", "-I", "-B",

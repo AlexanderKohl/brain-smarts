@@ -113,6 +113,29 @@ class Plan:
 
 
 # -- the journal ------------------------------------------------------------------------------------------
+def journal_places(file: Path) -> dict[str, Path]:
+    """The old places a pending migration recorded in migration.json (migrate.begin writes them before
+    anything moves): a rerun after `retired` reads the configuration retired to {"enabled": true}, whose
+    defaults are not the clones that moved (review round 2, L11). The root and the file are proved before
+    this reads them; each path must be an absolute string, or the run refuses (first.py's, moved here in
+    stage 3)."""
+    repair = _repair("journal-places-bad")
+    try:
+        data = json.loads(file.read_text("utf-8"))
+    except (OSError, ValueError):
+        raise Refused([f"{file}: it cannot be read as JSON. {repair}"]) from None
+    old = data.get("old") if isinstance(data, dict) else None
+    if not isinstance(old, dict):
+        raise Refused([f"{file}: it records no old places. {repair}"])
+    places = {}
+    for key in ("config", *sorted(CLONE_FOLDERS)):
+        value = old.get(key)
+        if not isinstance(value, str) or not os.path.isabs(value):
+            raise Refused([f"{file}: old.{key} is not an absolute path. {repair}"])
+        places[key] = Path(value)
+    return places
+
+
 def journal(root: Path) -> dict | None:
     """migration.json as a dict holding a list of steps; None when it is absent, does not parse or is not one. Review
     round 9, BB2: read as layout.json_text reads, so a file written by hand in Windows PowerShell 5.1 counts."""
@@ -744,16 +767,23 @@ def closing_lines(old: dict[str, Path], copied: Iterable[str] = (), today: datet
     """Design 5 step 5, and the old places the owner may delete after a week: the old clones and each vault data
     file copied (never the folder, which may hold other files). While PORTABLE_VAULT_PATH is set (variable_set, by
     default read from this process), the reminder to remove it is said again here, with the PowerShell line that
-    removes a user-level variable, since closing the terminal does not (review round 5, X5)."""
+    removes a user-level variable, since closing the terminal does not (review round 5, X5). Off Windows (stage 3,
+    C11) the same lines in their POSIX form: unset, and the shell profile files the variable is set in."""
     from install import recovery
 
     after = (today or datetime.date.today()) + datetime.timedelta(days=KEEP_DAYS)
+    windows = os.name == "nt"
     lines = ["The Vault Agent, the tray and the admin page now run only from the installed copy.",
              "C:\\dev may be opened to CodexSandboxUsers and Authenticated Users again without reaching a key; "
-             "this script changed nothing on C:\\dev's access lists."]
+             "this script changed nothing on C:\\dev's access lists." if windows else
+             "The checkout may be opened to other accounts again without reaching a key; this script changed nothing "
+             "of the checkout's modes."]
     if variable_set if variable_set is not None else bool(os.environ.get(VAULT_PATH_VARIABLE)):
         lines.append(f"{VAULT_PATH_VARIABLE} is still set; the installed copy refuses it. Remove it for this terminal "
-                     f"(Remove-Item Env:{VAULT_PATH_VARIABLE}) and for your sign-in: {recovery.REMOVE_VAULT_VARIABLE}")
+                     f"(Remove-Item Env:{VAULT_PATH_VARIABLE}) and for your sign-in: {recovery.REMOVE_VAULT_VARIABLE}"
+                     if windows else f"{VAULT_PATH_VARIABLE} is still set; the installed copy refuses it. Remove it for "
+                     f"this terminal (unset {VAULT_PATH_VARIABLE}) and for your sign-in: "
+                     f"{recovery.REMOVE_VAULT_VARIABLE_POSIX}")
     kept = [old[key] for key in sorted(CLONE_FOLDERS) if key in old and old[key].exists()]
     if "vault_data" in old:
         kept += [old["vault_data"] / name for name in sorted(copied) if (old["vault_data"] / name).exists()]

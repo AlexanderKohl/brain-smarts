@@ -4,21 +4,24 @@
 
 The only time checkout code installs. In this order, and refusing on the first problem:
 
-  1. Windows only (decision 6); the brain root is the folder above this skill holding CONTRACT.md.
+  1. Windows or macOS (stage 3: FIRST02 elsewhere; on a Mac CPython 3.13, FIRST01, and the umask 077 until the tray
+     starts); the brain root is the folder above this skill holding CONTRACT.md.
   2. Before any other module of the skill is imported (admin_page.proof is standard library only):
      proof.prove over the interpreter and its folders, the skill folder and every folder and file
      under its scripts, the brain root and its .git, secret-store.json, OWNER.md, and each of the
      three clones (brain-secrets, brain-team-secrets, brain-team-relay) with its .git and .git\\config.
      A rerun of a pending migration takes the clones from the root's migration.json (the root and the
      file proved before they are read), not from the configuration, which `retired` has emptied.
-     The precondition is that the lists on C:\\dev and below are closed (Users read only).
+     The precondition is that the lists on C:\\dev and below are closed (Users read only). On a Mac: real_paths of the
+     interpreter, and the admin-group rule for it and the checkout, never for the clones (C2, H1, N6).
   3. The installed root is made with its list (acl.protect), the tools are admitted (start.admit_tools,
      whose configuration goes to root\\runtime), and each old clone is checked: its .git\\config by
      gitconfig.check_clone, then refused when it holds a change not committed or a commit no branch of
      its origin holds (nothing has moved yet).
   4. The origin URL, https://github.com/<github_account of OWNER.md>/<repository>.git or --origin, is
      shown and typed back; it is pinned in config\\layout.json.
-  5. The private Python (pycopy, from this interpreter's installation), the mirror (git init --bare and
+  5. The private Python (pycopy, from this interpreter's installation; on a Mac pyfetch's pinned build, or the file
+     --python-archive names), the tools' folders recorded in runtime/tool-path off Windows, the mirror (git init --bare and
      the fetch by refspec) and the offer at the mirror's origin/main (the checkout's HEAD is not
      consulted: an unpushed change is not installed).
   6. The commit, its fingerprint and the files are shown; the owner types the version. Nothing of the
@@ -89,6 +92,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -192,8 +196,11 @@ def variable_vault_folder(brain_root: Path) -> Path | None:
 def proof_paths(brain_root: Path, places: dict[str, Path] | None) -> list[Path]:
     """What step 2 proves: the interpreter, the skill and its scripts, the brain root and its .git, the
     configuration and owner files, and, when places are known, each clone with its .git and .git\\config
-    (clone_paths; main proves them once the places are settled)."""
+    (clone_paths; main proves them once the places are settled). Off Windows the interpreter's paths are their
+    proof.real_paths (a Homebrew Python is a chain of links: C2)."""
     paths = [Path(sys.executable), Path(sys.executable).parent, Path(sys.base_prefix), Path(sys.base_exec_prefix)]
+    if os.name != "nt":
+        paths = [real for path in paths for real in load_proof().real_paths(path)]
     paths += [SKILL, SCRIPTS]
     for folder, folders, files in os.walk(SCRIPTS, followlinks=False):
         folders.sort()
@@ -234,27 +241,14 @@ def _unique(paths: list[Path]) -> list[Path]:
 
 
 def journal_places(file: Path) -> dict[str, Path]:
-    """The old places a pending migration recorded in migration.json (migrate.begin writes them before
-    anything moves): a rerun after `retired` reads the configuration retired to {"enabled": true}, whose
-    defaults are not the clones that moved (review round 2, L11). The root and the file are proved before
-    this reads them; each path must be an absolute string, or the run refuses."""
-    import json
+    """The old places a pending migration recorded in migration.json: migrate.journal_places (moved there in stage 3,
+    so this file stays under 800 lines), its refusal raised as this module's."""
+    from install import migrate
 
-    repair = _repair("journal-places-bad")
     try:
-        data = json.loads(file.read_text("utf-8"))
-    except (OSError, ValueError):
-        raise Refused([f"{file}: it cannot be read as JSON. {repair}"]) from None
-    old = data.get("old") if isinstance(data, dict) else None
-    if not isinstance(old, dict):
-        raise Refused([f"{file}: it records no old places. {repair}"])
-    places = {}
-    for key in ("config", *CLONE_NAMES):
-        value = old.get(key)
-        if not isinstance(value, str) or not os.path.isabs(value):
-            raise Refused([f"{file}: old.{key} is not an absolute path. {repair}"])
-        places[key] = Path(value)
-    return places
+        return migrate.journal_places(file)
+    except migrate.Refused as exc:
+        raise Refused(exc.problems) from None
 
 
 def load_proof() -> Any:
@@ -325,6 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Install the credential skill into its protected root, once.")
     parser.add_argument("--repository", help="the brain's repository on GitHub, under OWNER.md's github_account")
     parser.add_argument("--origin", help="the full origin URL instead (https, ssh or, for tests, file)")
+    parser.add_argument("--python-archive", help="on a Mac: the pinned Python's archive, already downloaded (C3)")
     return parser
 
 
@@ -427,21 +422,22 @@ def run(brain_root: Path, places: dict[str, Path] | None, args: argparse.Namespa
     """Steps 3 to 9, once the proof has passed; under install.lock from the moment the root exists. Whether
     the installed copy is repaired instead is decided under the lock, after switch.recover (install_and_move;
     review round 4, V7). places is None once the journal holds `launched` (settled_places; round 7, Z1)."""
-    from install import acl, layout
+    from install import acl, layout, start, tray_steps
 
     root = layout.root(os.environ)
-    root.mkdir(parents=True, exist_ok=True)
+    tray_steps.private_umask()  # off Windows (C2, L12): 077 for every write, the former restored as the tray starts
     try:
-        acl.protect(root)
-    except acl.AclError as exc:
-        raise Refused([str(exc)]) from None
-    from install import start
-
-    try:
+        root.mkdir(parents=True, exist_ok=True)
+        try:
+            acl.protect(root)
+        except acl.AclError as exc:
+            raise Refused([str(exc)]) from None
         with start._locked(root):  # a second first.py, install or rollback is refused at once
             return install_and_move(root, brain_root, places, args, ask=ask, say=say)
     except start.Refused as exc:
         raise Refused(exc.problems) from None
+    finally:
+        tray_steps.restore_umask()
 
 
 def config_absent(root: Path) -> Path | None:
@@ -523,13 +519,19 @@ def remove_partial(root: Path, name: str) -> None:
         shutil.rmtree(partial, ignore_errors=True)
 
 
-def private_python(root: Path, say: Callable[[str], None], *, repairing: bool = False) -> Path:
+def private_python(root: Path, say: Callable[[str], None], *, repairing: bool = False, archive: str | None = None) -> Path:
     """root\\python\\<this interpreter's version>, copied when absent. One that fails its manifest is moved
     aside (python\\<name>.aside.<stamp>, kept by the tray as a version's aside folder is) and copied again
-    (review round 3, T1: a private Python failing its manifest is rebuilt, not refused)."""
-    from install import manifest, pycopy, switch
+    (review round 3, T1: a private Python failing its manifest is rebuilt, not refused). On a Mac (C3) the folder is
+    python/<version>+<tag> of the pin for this chip, fetched by pyfetch (from archive when given), never copied."""
+    import platform
 
-    python = root / "python" / python_name()
+    from install import manifest, pyfetch, switch
+
+    try:
+        python = root / "python" / (python_name() if os.name == "nt" else pyfetch.pin(platform.machine()).folder)
+    except pyfetch.Refused as exc:
+        raise Refused([str(exc)]) from None
     if python.exists():
         problems = manifest.verify(python)
         if not problems:
@@ -542,6 +544,13 @@ def private_python(root: Path, say: Callable[[str], None], *, repairing: bool = 
             os.rename(python, aside)
         except OSError as exc:
             raise Refused([f"{python}: it cannot be moved aside ({exc.strerror}). {_repair('tray-running')}"]) from None
+    if os.name != "nt":
+        try:
+            return pyfetch.fetch(root, machine=platform.machine(), archive=archive, say=say)
+        except pyfetch.Refused as exc:
+            raise Refused([str(exc)]) from None
+    from install import pycopy
+
     say(f"Copying Python {python_name()} from {sys.base_prefix} ...")
     try:
         pycopy.copy(sys.base_prefix, python)
@@ -581,7 +590,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     switch, or the install (steps 4 to 6), the move (7), the switch (8) and the finish (9). places is None once the
     journal holds `launched` (round 7, Z1): no old place is read, and a first install then builds, switches and
     runs the finish again, with the layout written from the typed URL before the fetch."""
-    from install import layout, migrate, mirror, source, start, switch
+    from install import layout, migrate, mirror, source, start, switch, tools
 
     recover_switch(root, say)
     for folder in ("python", "versions"):  # rebuilt anyway: created before decide_repair classifies (round 5, X2)
@@ -611,6 +620,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
         admitted = start.admit_tools(root)
     except start.Refused as exc:
         raise Refused(exc.problems) from None
+    tools.record_tool_path(root, admitted["tools"])  # off Windows, once admitted (N10): the plist's PATH; nothing on Windows
     git_env = admitted["git_environment"]
     finished = migrate.journal(root) is not None and not migrate.pending(root)
 
@@ -649,7 +659,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
             migrate.check_places(move)
         except migrate.Refused as exc:
             raise Refused(exc.problems) from None
-    python = private_python(root, say, repairing=repairing)
+    python = private_python(root, say, repairing=repairing, archive=getattr(args, "python_archive", None))
     try:  # round 8, AA2: mirror-bad's step from here ends with first.py again, since no start.py may be there yet
         mirror.create(root, git_env, ending=mirror.FIRST_AGAIN)
         say("Fetching origin into the mirror ...")
@@ -697,37 +707,10 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
 
 def repair_switch(root: Path, name: str, *, check: Callable[[], list[str]], ask: Callable[[str], str],
                   say: Callable[[str], None]) -> int:
-    """The end of the repair install: the tray of the failing copy quits (its folder cannot move while it
-    runs), switch.repair moves the failing copy aside and makes the new one current (reverted whole unless
-    start.verify passes on the result, before its journal goes: round 4, V2), a migration still pending is
-    finished under the resync rule, else the tray is started and checked. When the autostart failed and the
-    marker is pending (V9), the Repaired line names the command that starts the tray once."""
-    from install import migrate, start, switch
+    """The end of the repair install: tray_steps.repair_switch (moved there in stage 3, the 800-line limit)."""
+    from install import tray_steps
 
-    try:
-        migrate.stop_tray(root, say=say, ask=ask)
-    except migrate.Refused as exc:
-        raise Refused(exc.problems) from None
-    try:
-        aside = switch.repair(root, name, check=lambda: start.verify(root))
-    except switch.CheckFailed as exc:  # round 5, X3: the switch is undone; the row for what failed follows
-        raise Refused([*exc.problems[:10], rebuilt_row(root, name, exc.problems)]) from None
-    except switch.SwitchError as exc:
-        raise Refused([str(exc)]) from None
-    say(f"Repaired {name} in {root}" + (f"; the failing copy is kept {switch.ASIDE_KEPT_DAYS} days as versions\\{aside}."
-                                         if aside else "."))
-    if switch.autostart_pending(root):
-        say(f"The autostart could not be rewritten ({root / switch.AUTOSTART_PENDING}); the tray retries it. Start it "
-            f"once with: {switch.python_of(root, name) / 'pythonw.exe'} -I -B {root / switch.START} tray")
-    try:
-        if migrate.pending(root):
-            say(f"Finishing the move a former run of first.py began ({root / migrate.JOURNAL}) ...")
-            migrate.finish(root, check=check, say=say, ask=ask)
-        else:
-            say(f"start.py cli vaultctl.py status: {migrate.start_tray(root, say=say)}")
-    except migrate.Refused as exc:
-        raise Refused(exc.problems) from None
-    return 0
+    return tray_steps.repair_switch(root, name, check=check, ask=ask, say=say)
 
 
 def rebuilt_row(root: Path, name: str, problems: list[Any]) -> str:
@@ -768,25 +751,41 @@ def settled_places(brain_root: Path, proof: Any, say: Callable[[str], None] = pr
     return journal_places(file)
 
 
+def system_problem() -> None:
+    """Refused with FIRST02 on a system other than Windows and macOS, else, on a Mac, FIRST01 unless this is CPython 3.13."""
+    from install import start
+
+    if (sys.platform, os.name == "nt") not in start.STARTED_ON:
+        raise Refused([start.FIRST02.format(platform=sys.platform)])
+    version, name = sys.version_info, sys.implementation.name
+    if os.name != "nt" and (name != "cpython" or tuple(version[:2]) != (3, 13)):
+        raise Refused([f"first.py runs on CPython 3.13 (this is {name} {version[0]}.{version[1]}): brew install "
+                       "python@3.13, then run it with python3.13"])
+
+
 def main(argv: list[str] | None = None) -> int:
     """Prove, then install; 0, or 2 with each problem and its repair."""
     args = build_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
-    if os.name != "nt":
-        print("first.py installs on Windows only (design credential-admin-stage-4.md decision 6).", file=sys.stderr)
-        return REFUSED
     try:
+        system_problem()  # FIRST02, then FIRST01: before the proof
         brain_root = find_brain_root()
         if brain_root is None:
             raise Refused([f"{SKILL}: no CONTRACT.md above it. {_repair('checkout-not-a-brain')}"])
         proof = load_proof()
-        problems = proof.prove(proof_paths(brain_root, None))  # the checkout, before any other module of it
+        admin = {} if os.name == "nt" else {"trust_admin_group": True}  # C2, H1: the checkout and the interpreter only
+        try:
+            problems = proof.prove(proof_paths(brain_root, None), **admin)  # the checkout, before any other module of it
+        except getattr(proof, "Unreadable", ()) as exc:  # a dangling link or a loop on the interpreter's way (C2)
+            problems = [str(exc)]
         if problems:
             raise Refused([*problems, _repair("checkout-not-proving")])
         places = settled_places(brain_root, proof)
         if places is not None:  # None once the journal holds `launched`: no old place is proved (round 7, Z1)
-            problems = proof.prove(clone_paths(places))
+            problems = proof.prove(clone_paths(places))  # strictly: what moves into the root (N6)
             if problems:
-                raise Refused([*problems, _repair("checkout-not-proving")])
+                # the POSIX chmod line: the path in single quotes, never -R (it can be a folder above a clone; review 2.4.0, 1)
+                named = {"path": shlex.quote(str(problems[0].path))} if getattr(problems[0], "path", None) else {}
+                raise Refused([*problems, _repair("checkout-not-proving", **named)])
         return run(brain_root, places, args)
     except Refused as refused:
         print("The credential skill is not installed:", file=sys.stderr)

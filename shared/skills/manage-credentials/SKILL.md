@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.3.2
+  version: 2.4.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-12T18:30:00+10:00
+  updated: 2026-12-15T16:45:00+10:00
 ---
 
 # Credential Management
@@ -232,17 +232,31 @@ starts). `vault_agent.py serve` on macOS and Linux has no tray and does not rest
 it. A computer whose own checkout is behind (another person's newer version wrote the commit) is not
 helped by this: bring that brain up to date (`sync.py`), and its tray follows within a few minutes.
 
-### On macOS and Linux
+### On macOS
 
-The tray is Windows only. On macOS and Linux the agent runs without it, as `python3
+From 2.4.0 a Mac runs the installed copy as Windows does (see "The installed copy" below): `first.py`
+once from the checkout, then the join line. The tray is a menu-bar icon with the same eight items
+(Unlock…, Lock, Status…, Open the admin page…, Install update…, Go back to …, Check for updates,
+Quit); its dialogs are macOS's own (`osascript`, no System Events, so no consent prompt), and a menu
+item never waits on the menu bar's thread. Unlock… opens the hidden-entry window in a child of the
+copy, brought to the front. The login item is the LaunchAgent
+`~/Library/LaunchAgents/com.portableaibrain.vaultagent.plist`, written by every switch and rollback: the
+copy's `bin/python3.13 -I -S -B <root>/start.py tray`, with `PATH` the tools' folders recorded in
+`<root>/runtime/tool-path`, so a tray started at login finds the same `git`, `gh` and `ssh` as the
+terminal. `brain-vault` runs inside the installed copy (see "The brain-vault command"). Without an
+installed copy a Mac keeps the checkout behaviour of 2.3.x: `setup_store.py` starts `vault_agent.py
+serve` and writes a login item for it; once installed it writes none. The update window is the
+installer's Tk window when Tk works from the copy's Python, else a native dialog. The words windows need
+tkinter: on a Homebrew Python, `brew install python-tk@3.X` for its version.
+
+### On Linux
+
+There is no tray and no installed copy on Linux: the agent runs as `python3
 shared/skills/manage-credentials/scripts/vault_agent.py serve`; `setup_store.py` starts it in a session
 of its own (its output goes to `tray.log` in the runtime folder, `~/.cache/PortableAIBrain/vault-agent`
 unless `XDG_RUNTIME_DIR` is set), unlocks the old vault with `vaultctl.py unlock` in the terminal, and
-stops it with SIGTERM, on which it shuts down as the tray's Quit does. On macOS setup also writes the
-login item `~/Library/LaunchAgents/com.portableaibrain.vaultagent.plist`, which starts the agent at
-every login; on the store it needs no passphrase. The tray's packages (pystray, Pillow) are installed
-on Windows only. The words windows need tkinter: on a Homebrew Python, `brew install python-tk@3.X`
-for its version.
+stops it with SIGTERM, on which it shuts down as the tray's Quit does. `start.py` and `first.py` say
+"this computer is neither Windows nor macOS" and name the checkout.
 
 The agent starts only where its runtime folder can be proved private to the user. On macOS that is
 APFS or HFS+ without "ignore ownership" (the default of removable drives); the mode is set to 0700 or
@@ -1008,13 +1022,15 @@ One short command for this skill, `brain-vault`, in any terminal:
 - `brain-vault join --login L --team URL --team-fingerprint F --join ID` (2.3.0) is the colleague's one line that `invite` prints: the GitHub login must be `L`, nothing is asked, and a stopped join continues from the same line; the join is recorded on that computer only (`enrolment/join-<ID>.json`, no secret).
 - Update the computer that approves before the computer that joins: an older approver never answers a request carrying a join id, so `brain-vault join` says so; every older computer still reads both stores. A 2.1.x approver likewise never answers a 2.2.0 join request.
 - **Windows.** Every switch writes `brain-vault.cmd` in the installed root (`scripts/install/launcher.py`). It names the current copy's Python and `start.py` by absolute path, never a bare `python`, and exits 2 with one sentence when either is missing. Started from a checkout, `scripts/brain_vault.py` forwards the command to the installed copy as an argument list and returns its exit code; a layout that cannot be given exits 2 and nothing runs from the checkout. The checkout refusal of a key-opening script names the `brain-vault` line, and the long `start.py` line too while `brain-vault.cmd` does not exist yet.
-- **macOS.** `scripts/brain-vault` is a POSIX script: it runs `brain_vault.py` beside it with the Python the Vault Agent's login item names, else `python3`. Link it into a folder on PATH. Not yet run on a Mac.
+- **macOS** (2.4.0). Every switch writes `<root>/brain-vault`, a POSIX script (mode 0700) that runs the copy's Python with `-I -S -B` under an explicit environment (`env -i`: `HOME`, `TMPDIR`, the locale, `TERM`, `SSH_AUTH_SOCK`, and `PATH` from `runtime/tool-path`), so nothing of the terminal's `PYTHON*`, `TCL_*` or `DYLD_*` reaches the copy. The checkout's `scripts/brain-vault` hands every command to that launcher once `current.json` exists, and exits 2 with one sentence when the launcher is missing (nothing runs from the checkout); without a copy it runs `brain_vault.py` with `python3`. `brain-vault check --fix` links `/usr/local/bin/brain-vault` to the launcher when that folder is writable, else it prints the `sudo mkdir -p /usr/local/bin && sudo ln -sf ...` line to run by hand; `check` never runs `sudo`. `check --fix` also admits the tools again, records `runtime/tool-path` and rewrites the login item when it differs ("Login item current").
 
-## The installed copy (1.1.0, Windows)
+## The installed copy (1.1.0 Windows, 2.4.0 macOS)
 
 From 1.1.0 the code that holds or opens a key runs only from an installed copy in
 `%USERPROFILE%\.portable-ai-brain\vault\`, a folder only the owner, SYSTEM and Administrators can change
-(design `/memory/projects/brain-development/designs/credential-admin-stage-4.md`). The checkout is source only.
+(design `/memory/projects/brain-development/designs/credential-admin-stage-4.md`); on a Mac from 2.4.0 in
+`~/.portable-ai-brain/vault/`, mode 0700, owned by the user and proved so at every start. The checkout is
+source only.
 
 - **First install, once per computer:** run `scripts/install/first.py` from the checkout. It proves the checkout,
   builds the copy with its own Python and moves the configuration, the legacy vault data and the three clones
@@ -1035,7 +1051,17 @@ From 1.1.0 the code that holds or opens a key runs only from an installed copy i
   *Go back to <previous>* (`start.py rollback`) needs the typed confirmation.
 - **When a start refuses,** the message names the step that gets out of it, who runs it and with which Python
   (the recovery table, `scripts/install/recovery.py`).
-- On the Mac nothing changes in 1.1.0 (`start.py` refuses off Windows).
+- **On a Mac** (2.4.0): `python3.13 scripts/install/first.py --repository <brain repository>` once from the
+  checkout (CPython 3.13: `brew install python@3.13`), then the join line; the join line does not install the
+  copy. The copy's Python is a `python-build-standalone` CPython 3.13 pinned by URL and SHA-256 in
+  `scripts/install/python-pins.json` (`--python-archive <file>` installs from a file already downloaded), run
+  with `-I -S -B`. Its packages are the exact set of `requirements-darwin.txt`; the first Mac of each chip
+  resolves their hashes once into `requirements-darwin-<chip>.lock` in the version folder, which is then
+  reviewed and committed into the skill, and every later install uses it with `--require-hashes`. Outside
+  the root, a folder of the `admin` group writable by that group (a Homebrew folder) passes the proof for
+  the tools and the checkout only; inside the root nothing is relaxed. The login item is the LaunchAgent
+  plist with `PATH` from `runtime/tool-path`, rewritten by every switch and rollback. Before 2.4.0 is called
+  released for the Mac, `MAC-ACCEPTANCE.md` is run once on a real Mac and its result pasted back.
 
 ## Change the recovery passphrase
 
@@ -1058,7 +1084,9 @@ This authenticates with the current passphrase, then re-encrypts the vault with 
 
 The skill's version is `metadata.version` above, and nowhere else (`SMART-RULE-0026`); it was
 raised to 1.0.0, the first released version, with the moves and the sign-in handover, and to 1.1.0 with the
-protected installed copy (Stage 4, Windows). `python scripts/skill_version.py` prints it, and
+protected installed copy (Stage 4, Windows), and to 2.4.0 with the installed copy on macOS (a new install
+path: the pinned Python, the login item, the menu-bar tray, `brain-vault` inside the copy).
+`python scripts/skill_version.py` prints it, and
 `--verbose` adds the commit, the branch and whether the checkout has changes; `brain_secrets.py
 --version` and `setup_store.py --version` print the same, and `setup_store.py` names it first, so a
 person reports which version they ran. Every change to a file of the skill raises the version in the

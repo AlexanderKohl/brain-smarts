@@ -35,6 +35,10 @@ OWN_COMMAND_CALLS = {("brain_vault.py", "_run_in_console"): 1, ("vault_credentia
 INSTALL_CALLS = {("install/deps.py", "_pip"): 1, ("install/manifest.py", "compile"): 1,
                  ("install/pycopy.py", "copy"): 1, ("install/switch.py", "_autostart"): 1,
                  ("admin_page/launch.py", "install_update"): 1}
+# Stage 3 (2.4.0): the Mac's own starter, install/layout.py spawn, which every child of the installed copy goes
+# through off Windows (no console window to hide there, so no creationflags): subprocess.run and Popen in _spawn,
+# and Popen named in spawn's return annotation.
+POSIX_CALLS = {("install/layout.py", "_spawn"): 3, ("install/layout.py", "spawn"): 1}
 
 
 def setUpModule():
@@ -91,7 +95,7 @@ class ScanTests(unittest.TestCase):
                 continue
             for where, line in launches(ast.parse(path.read_text("utf-8"), filename=str(path))):
                 seen[(rel, where)] = seen.get((rel, where), 0) + 1
-        self.assertEqual(seen, {**OWN_COMMAND_CALLS, **INSTALL_CALLS})
+        self.assertEqual(seen, {**OWN_COMMAND_CALLS, **INSTALL_CALLS, **POSIX_CALLS})
 
     def test_every_install_call_passes_creationflags(self):
         """The five starts outside the helper each pass a creationflags keyword (by the syntax tree)."""
@@ -101,9 +105,9 @@ class ScanTests(unittest.TestCase):
             calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and any(
                 n.func.lineno <= line <= (n.func.end_lineno or n.func.lineno) for line in lines)
                 and getattr(n.func, "attr", "") in LAUNCHERS]
-            if rel == "admin_page/launch.py":  # the launcher is the run parameter, called with keywords
-                calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                         and n.func.id == "run"]
+            if rel == "admin_page/launch.py":  # the Windows launcher: (run or subprocess.run), called with keywords
+                calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.BoolOp)
+                         and any(isinstance(v, ast.Name) and v.id == "run" for v in n.func.values)]
             self.assertEqual(len(calls), count, (rel, function))
             for call in calls:
                 self.assertIn("creationflags", [k.arg for k in call.keywords], (rel, function))
