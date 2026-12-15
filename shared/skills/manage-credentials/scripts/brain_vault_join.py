@@ -174,7 +174,7 @@ def _granted(setup) -> dict:
     except Exception:  # noqa: BLE001 - a store that cannot be read is reported as not granted
         pass
     try:
-        _personal, store = setup.stores()
+        _personal, store = setup.stores(force_on=True)  # review 2, N3: also while a stopped run has it off
         opened = store.open()
         me = (opened.config["person"], opened.config["computer"])
         if me in opened.policy.computers:

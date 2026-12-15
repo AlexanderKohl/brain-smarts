@@ -7,9 +7,10 @@ here (test_stage2_requests_unit.Fixture); every key is generated here and every 
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import copy
 import unittest
+from unittest import mock
 
 from test_stage2_documents_access import THIRD
-from test_stage2_requests_unit import Fixture
+from test_stage2_requests_unit import NOW, Fixture
 
 from admin_page import preview  # noqa: E402
 from secret_store import access, request  # noqa: E402
@@ -24,6 +25,13 @@ def rows(shown):
 
 
 class PreviewTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        # the drafts are made at the fixture's NOW and expire ten days later: read them at NOW, not today
+        patcher = mock.patch.object(request, "_now", lambda now=None: (now or NOW).replace(microsecond=0))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def show(self, action, payload, cid="c-1", home="team", person="bob"):
         doc = self.draft(action, payload, cid=cid, home=home, person=person)
         return doc, preview.diff(doc, self.snap)

@@ -769,6 +769,8 @@ FORMS["terminal"] = FORMS["terminal"] | {
 FORMS["file-write"] = FORMS["file-write"] | {
     # checkpoint_dir/enrolment/join-<id>.json: names, a fingerprint, state and step names; no secret
     ("brain_vault_join.py", "JoinRecord._write"),
+    # 2.3.0 update window: update-reminder.json beside tray.log, a commit, a version and a time; no secret
+    ("agent_update.py", "UpdateWatcher.later"),
 }
 DIRECT_CALLERS["relay-keychain-read"][("brain_vault_join.py", "_granted")] = (
     "this computer's relay key, only to compute its public text and compare it with relay.json for the granted-so-far "

@@ -6,7 +6,7 @@ version; the watcher fetches the mirror every 15 minutes (and on Check for updat
 commit once, withdraws it, and never installs or restarts; agent_update holds no TRAY, os.getcwd(),
 __file__, sys.executable, relaunch or self_check, and no read of the state file; every child starts as
 the current version's Python on the root's start.py, in the root; the old tray stays until the new
-agent's state file appears, and at 30 s (fake clock), or when the new tray ends, it ends the new tray
+agent's state file appears, and at 2 minutes (fake clock), or when the new tray ends, it ends the new tray
 before it goes back and starts the previous one; the tray's menu runs install and go-back through
 start.py and restarts only after a switch, vault mode only when the owner agrees."""
 from __future__ import annotations
@@ -247,14 +247,14 @@ class HandOverTest(unittest.TestCase):
         self.assertFalse(self.run_hand_over(Process(self.order)))
         self.assertIn("went back", self.order)
 
-    def test_no_state_file_within_30_seconds_ends_the_new_tray_then_goes_back(self):
+    def test_no_state_file_within_two_minutes_ends_the_new_tray_then_goes_back(self):
         self.stamps = [None]
         self.assertFalse(self.run_hand_over(Process(self.order)))
         self.assertGreaterEqual(self.clock.now - 1000.0, 30)
         self.assertEqual(self.order, ["tray started --no-prompt", "new tray ended", "went back",
                                       "tray started --no-prompt"])
         self.assertIn("went back to 1.0.0", self.said[0])
-        self.assertIn("within 30 seconds", self.logs[-1])
+        self.assertIn("within 120 seconds", self.logs[-1])
 
     def test_a_new_tray_that_ends_goes_back_at_once(self):
         self.stamps = [None]
@@ -327,6 +327,61 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual(len([line for line in self.logs if "fetch failed" in line]), 1)
         self.assertNotIn("pw@", self.logs[0])
         self.assertIsNotNone(self.watcher.offer)
+
+    def asking(self):
+        """The watcher as the 2.3.0 tray makes it: ask instead of a balloon, Later kept in a temporary file."""
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.wall, self.asked = [1_000_000.0], []
+        return agent_update.UpdateWatcher(root=Path("C:/root"), notify=self.said.append, log=self.logs.append,
+                                          stop=self.stop, fetch=lambda: None, find=lambda: self.found,
+                                          clock=self.clock, ask=self.asked.append, wall=lambda: self.wall[0],
+                                          reminder=folder / "update-reminder.json")
+
+    def test_an_offer_is_asked_about_once_per_run_and_never_installed_by_the_watcher(self):
+        watcher, self.found = self.asking(), offer()
+        with mock.patch.object(agent_update, "install") as installs:
+            watcher.tick()
+            watcher.tick()
+        self.assertEqual([found.commit for found in self.asked], [self.found.commit])
+        self.assertEqual(self.said, [])  # the window replaces the balloon
+        installs.assert_not_called()
+
+    def test_later_asks_again_after_a_day_and_a_newer_version_at_once(self):
+        watcher, self.found = self.asking(), offer()
+        watcher.tick()
+        watcher.later(self.found)
+        self.wall[0] += agent_update.REMIND_SECONDS - 60
+        watcher.tick()
+        self.assertEqual(len(self.asked), 1)  # not before the day is up
+        self.wall[0] += 120
+        watcher.tick()
+        watcher.tick()
+        self.assertEqual(len(self.asked), 2)  # once the day is up, and only once
+        self.found = offer(commit="f" * 40)
+        watcher.tick()
+        self.assertEqual(self.asked[-1].commit, "f" * 40)
+
+    def test_later_is_kept_across_a_restart_of_the_tray(self):
+        watcher, self.found = self.asking(), offer()
+        watcher.tick()
+        watcher.later(self.found)
+        again = agent_update.UpdateWatcher(root=Path("C:/root"), notify=self.said.append, log=self.logs.append,
+                                           stop=self.stop, fetch=lambda: None, find=lambda: self.found,
+                                           clock=self.clock, ask=self.asked.append, wall=lambda: self.wall[0],
+                                           reminder=watcher._reminder_file)
+        again.tick()
+        self.assertEqual(len(self.asked), 1)
+
+    def test_yes_installs_without_the_typed_version(self):
+        with mock.patch.object(agent_update, "_run_entry", return_value=(True, "")) as run:
+            agent_update.install(Path("C:/root"), offer(), confirmed=True)
+            agent_update.install(Path("C:/root"), offer())
+        self.assertEqual(run.call_args_list[0].args[2], ["--commit", offer().commit, "--confirmed"])
+        self.assertEqual(run.call_args_list[1].args[2], ["--commit", offer().commit])
+
+    def test_a_new_copy_gets_two_minutes_to_start(self):
+        self.assertEqual(agent_update.RETURN_SECONDS, 120.0)
 
     def test_hint_names_the_offer(self):
         with mock.patch.object(agent_update, "LOADED", "1.0.0"):
@@ -410,6 +465,34 @@ class TrayTest(unittest.TestCase):
             self.assertFalse(self.app._restart_on_switch("1.1.0"))
         fence.assert_not_called()
         self.assertIn("next start", self.said[0])
+
+    def test_yes_in_the_update_window_installs_at_once_without_typing(self):
+        with mock.patch.object(vault_tray, "_win_message", return_value=vault_tray._IDYES) as box, \
+                mock.patch.object(agent_update, "install", return_value=(True, "")) as installs, \
+                mock.patch.object(self.app, "_restart_on_switch") as restart, \
+                mock.patch.object(self.app._watcher, "later", create=True) as later:
+            self.app._ask_update(self.app._watcher.offer)
+            self.app._worker.join(5)
+        self.assertIn("1.1.0 is ready to install", box.call_args.args[0])
+        self.assertEqual(installs.call_args.kwargs, {"confirmed": True})
+        restart.assert_called_once_with("1.1.0")
+        later.assert_not_called()
+
+    def test_no_in_the_update_window_is_later(self):
+        with mock.patch.object(vault_tray, "_win_message", return_value=7), \
+                mock.patch.object(agent_update, "install") as installs, \
+                mock.patch.object(self.app._watcher, "later", create=True) as later:
+            self.app._ask_update(self.app._watcher.offer)
+        installs.assert_not_called()
+        later.assert_called_once_with(self.app._watcher.offer)
+        self.assertIn("asked again tomorrow", self.said[-1])
+
+    def test_a_go_back_is_said_in_a_window(self):
+        with mock.patch.object(agent_update, "fence_if_idle", return_value=True), \
+                mock.patch.object(agent_update, "hand_over", return_value=False), \
+                mock.patch.object(vault_tray, "_show_error") as shown:
+            self.assertFalse(self.app._restart_on_switch("1.1.0"))
+        self.assertIn("went back to the version it ran before", shown.call_args.args[0])
 
     def test_a_failed_start_is_shown_after_the_icon_is_gone(self):
         with mock.patch.object(agent_update, "fence_if_idle", return_value=True), \

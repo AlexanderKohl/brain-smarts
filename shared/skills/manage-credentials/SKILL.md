@@ -1024,9 +1024,13 @@ From 1.1.0 the code that holds or opens a key runs only from an installed copy i
   command that opens a key, started from the checkout, refuses and names the installed command to use
   (`& '<root>\python\<v>\python.exe' -I -B '<root>\start.py' cli <script> <arguments>`);
   `BRAIN_VAULT_FROM_CHECKOUT=1` allows it for development, with a warning line.
-- **Updates** are offered by the tray and the admin page from the commit the copy fetched itself; the owner types
-  the version number to install (`start.py install`, or `start.py install --commit <sha>` for a commit on any
-  branch of `origin`). *Go back to <previous>* (`start.py rollback`) needs the same typed confirmation.
+- **Updates** (2.3.0): when the copy has fetched a newer version, the tray shows a window: "Credential skill X is
+  ready to install. Install it now?" **Yes** installs it at once, with no typed version, and restarts the Vault on it;
+  **No** is Later and asks again a day later (remembered in `update-reminder.json` beside `tray.log`); a newer version is
+  asked about at once. *Install update…* in the tray menu, the admin page and `start.py install` still ask for the
+  typed version (`start.py install --commit <sha>` for a commit on any branch of `origin`). A new copy has two
+  minutes to start; one that does not is ended, the Vault goes back to the copy it ran before, and a window says so.
+  *Go back to <previous>* (`start.py rollback`) needs the typed confirmation.
 - **When a start refuses,** the message names the step that gets out of it, who runs it and with which Python
   (the recovery table, `scripts/install/recovery.py`).
 - On the Mac nothing changes in 1.1.0 (`start.py` refuses off Windows).

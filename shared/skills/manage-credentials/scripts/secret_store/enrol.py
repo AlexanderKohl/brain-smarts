@@ -110,6 +110,8 @@ def _my_sign_id(store) -> str:
     return keys.key_id(store._identity().ed25519.public_key())
 
 
+SPELLED = ("the store names this person {known}, but the request is from {login}: GitHub logins ignore case, so this "
+           "is one person under two spellings; nothing was enrolled. Rename {known} in the store first.")
 REPLACED = "a newer request from the same login and computer replaced this one; nothing was enrolled"
 
 
@@ -386,12 +388,9 @@ def _call_allow(allow: Callable[..., bool], body: list[str], words: list[str] | 
                 still_open: Callable[[], bool] | None) -> bool:
     """The allow hook, given still_open as a keyword when it names one (the admin page's, review L6), so its window
     closes once the request is replaced; a three-argument hook is called as before."""
-    import inspect
-    try:
-        params = inspect.signature(allow).parameters.values()
-    except (TypeError, ValueError):
-        params = ()
-    if any(p.name == "still_open" or p.kind is p.VAR_KEYWORD for p in params):
+    code = getattr(allow, "__code__", None)  # the hook's own parameters, never a wrapper's (review 2, N4)
+    named = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount] if code is not None else ()
+    if "still_open" in named:
         return allow(body, words, note, still_open=still_open)
     return allow(body, words, note)
 
@@ -472,6 +471,12 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             _mismatch(store, rid, pending, NO_ROOT)
         if not expected.matches(req):
             _mismatch(store, rid, pending, NOT_EXPECTED)
+    known = next((name for name in sorted(store.policy.doc["people"])
+                  if name != login and name.casefold() == login.casefold()), None)
+    if known is not None:  # review 2, N1: one person under two spellings would escape the Allow window (C5)
+        _end(store, rid)
+        raise SecretStoreError(SPELLED.format(known=known, login=login))
+    was_new = login not in store.policy.doc["people"]
     title = identity_lines(store, login, computer)
     needs_allow = bool(store.team) and login in store.policy.doc["people"] and not informed
 
@@ -519,6 +524,8 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             if record is None:
                 raise SecretStoreError(CHANGED)
         else:
+            if was_new and (login in doc["people"] or any(name.casefold() == login.casefold() for name in doc["people"])):
+                raise SecretStoreError(CHANGED)  # review 2, N2: became existing while the words window was open
             record = doc["people"].setdefault(login, {"computers": {}, "disabled_refresher": []})
         if computer in record["computers"]:
             raise SecretStoreError("that computer is already enrolled")

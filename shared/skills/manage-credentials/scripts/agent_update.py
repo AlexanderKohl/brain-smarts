@@ -17,7 +17,7 @@ current folder:
     for going back: start.py verifies, takes install.lock and asks for the typed version
     (install_confirm.ask) before anything changes.
   - hand_over(root, args) is the old tray's restart after a switch: it starts `start.py tray` from the
-    root and stays until the new agent's state file appears; when none appears within RETURN_SECONDS
+    root and stays until the new agent's state file appears; when none appears within RETURN_SECONDS (two minutes)
     (or the new tray ends first) it ends the new tray, switches current.json back to previous
     (install/switch.rollback, under install.lock: start.py and the autostart included), starts the
     previous tray and says why.
@@ -39,7 +39,8 @@ import child_process
 import skill_version
 
 FETCH_SECONDS = 900.0
-RETURN_SECONDS = 30.0
+RETURN_SECONDS = 120.0  # 2.3.0: 30 s went back from copies that were only slow to start (TASK-alec-2026-0509)
+REMIND_SECONDS = 86400.0  # Later in the update window asks again a day later
 INSTALL_SECONDS = 1800
 LOCK_SECONDS = 60.0
 INSTALL_LOCK = "install.lock"
@@ -134,10 +135,18 @@ def _run_entry(root: Path, entry: str, args: Sequence[str]) -> tuple[bool, str]:
     return _run(root, entry, entry_command(root, entry, args))
 
 
-def install(root: Path, offer: Any) -> tuple[bool, str]:
-    """start.py install --commit <the offered commit>: it verifies, asks for the typed version, installs
-    and switches; (True, "") once the switch is made, else (False, why) and nothing changed."""
-    return _run_entry(root, "install", ["--commit", str(offer.commit)])
+def install(root: Path, offer: Any, confirmed: bool = False) -> tuple[bool, str]:
+    """start.py install --commit <the offered commit>: it verifies, asks for the typed version (none with
+    confirmed: the owner pressed Yes in the update window), installs and switches; (True, "") once the switch
+    is made, else (False, why) and nothing changed."""
+    return _run_entry(root, "install", ["--commit", str(offer.commit), *(["--confirmed"] if confirmed else [])])
+
+
+def reminder_path() -> Path:
+    """Where Later is remembered: beside the tray's log, in this login's runtime folder."""
+    from vault_agent_runtime import tray_log_path
+
+    return tray_log_path().parent / "update-reminder.json"
 
 
 def go_back_command(root: Path) -> list[str]:
@@ -355,8 +364,13 @@ class UpdateWatcher:
 
     def __init__(self, *, root: Path, notify: Callable[[str], None], log: Callable[[str], None],
                  stop: threading.Event, fetch: Callable[[], Any] | None = None,
-                 find: Callable[[], Any] | None = None, clock: Callable[[], float] = time.monotonic) -> None:
+                 find: Callable[[], Any] | None = None, clock: Callable[[], float] = time.monotonic,
+                 ask: Callable[[Any], None] | None = None, wall: Callable[[], float] = time.time,
+                 reminder: Path | None = None) -> None:
         self.root = root
+        self._ask, self._wall, self._reminder_file = ask, wall, reminder
+        self._asked: str | None = None  # the commit last asked about in this tray's run
+        self._last_ask = float("-inf")  # wall time of that question
         self._notify, self._log, self._stop, self._clock = notify, log, stop, clock
         self._fetch = fetch or (lambda: fetch_mirror(root))
         self._find = find or (lambda: read_offer(root))
@@ -394,9 +408,48 @@ class UpdateWatcher:
             self.offer, OFFERED = None, None
             return
         self.offer, OFFERED = found, found.version
+        if self._ask is not None:  # 2.3.0: a window with Yes (install now) and Later (ask again in a day)
+            if self._due(found):
+                self._asked, self._last_ask = found.commit, self._wall()
+                self._ask(found)
+            return
         if before is None or before.commit != found.commit:
             self._notify(f"Credential skill {found.version} is ready to install (this Vault Agent runs {LOADED}). "
                          "Choose Install update… in the Vault tray menu.")
+
+    def _remembered(self) -> dict:
+        import json
+
+        try:
+            data = json.loads((self._reminder_file or reminder_path()).read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _due(self, offer: Any) -> bool:
+        """Ask about a commit once per run of this tray; after Later, again once a day has passed."""
+        later = self._remembered()
+        if later.get("commit") == offer.commit:
+            try:
+                after = float(later.get("remind_after", 0))
+            except (TypeError, ValueError):
+                after = 0.0
+            return self._wall() >= after and self._last_ask < after
+        return self._asked != offer.commit
+
+    def later(self, offer: Any) -> None:
+        """Later: ask about this commit again after REMIND_SECONDS; a newer commit is asked about at once."""
+        import json
+
+        path = self._reminder_file or reminder_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps({"commit": offer.commit, "version": offer.version,
+                                             "remind_after": self._wall() + REMIND_SECONDS}), "utf-8")
+            os.replace(temporary, path)
+        except OSError as error:
+            self._log(f"the update reminder could not be written: {type(error).__name__}")
 
     def run(self) -> None:
         while True:

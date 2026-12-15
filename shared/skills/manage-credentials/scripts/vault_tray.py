@@ -504,7 +504,7 @@ class VaultTrayApp:
         owner agrees, because the typed unlock goes; then the agent is fenced when idle (waited for up
         to FENCE_SECONDS), stops, and its waiting accept is woken, so this process holds no lock or pipe
         instance; then agent_update.hand_over starts start.py tray from the root and this tray stays
-        until the new agent's state file appears, or ends the new tray and goes back at 30 s; then the
+        until the new agent's state file appears, or ends the new tray and goes back at 2 minutes (a window says so); then the
         icon stops, which lets the main thread end (run waits for this thread). A failure is shown
         last, after the icon is gone (plan R21)."""
         later = f"Credential skill {version} is installed; it runs from the next start of the Vault tray."
@@ -519,7 +519,7 @@ class VaultTrayApp:
                 self._notify(f"{later} The Vault Agent stayed busy, so it was not restarted now.")
                 return False
             time.sleep(1.0)
-        failure = None
+        failure, started = None, True
         try:
             try:
                 self.agent.shutdown()
@@ -527,7 +527,7 @@ class VaultTrayApp:
             except Exception as exc:  # noqa: BLE001 - the agent is fenced either way; the new tray starts
                 log_tray(f"stopping for credential skill {version}: {type(exc).__name__}")
             try:
-                agent_update.hand_over(self._root, self.relaunch_args, log=log_tray, notify=self._notify)
+                started = agent_update.hand_over(self._root, self.relaunch_args, log=log_tray, notify=self._notify)
             except Exception as exc:  # noqa: BLE001
                 failure = exc
         finally:
@@ -539,9 +539,28 @@ class VaultTrayApp:
             _show_error(f"The Vault Agent stopped to load credential skill {version}, but the new one did "
                         f"not start ({failure}). Start the Portable Vault tray again.")
             return False
+        if not started:  # 2.3.0: a go-back is said in a window, not only in a balloon that is easily missed
+            _show_error(f"Credential skill {version} did not start, so the Vault went back to the version it ran "
+                        "before. Nothing was lost. The details are in tray.log; the update is offered again.")
+            return False
         return True
 
-    def _switch(self, entry: str) -> None:
+    def _ask_update(self, offer: Any) -> None:
+        """2.3.0: the update window. Yes installs the offered version at once, with no typed version; No is
+        Later and asks again in a day (UpdateWatcher.later). Runs on the watcher's thread."""
+        if self._switching.locked():
+            return
+        answer = _win_message(
+            f"Credential skill {offer.version} is ready to install (this computer runs {agent_update.LOADED}).\n\n"
+            "Install it now?\n\nYes installs it now. No reminds you again tomorrow.",
+            flags=_MB_YESNO | _MB_ICONQUESTION)
+        if answer == _IDYES:
+            self._start_switch("install", confirmed=True)
+        elif self._watcher is not None:
+            self._watcher.later(offer)
+            self._notify(f"Credential skill {offer.version} waits; you are asked again tomorrow.")
+
+    def _switch(self, entry: str, confirmed: bool = False) -> None:
         """Install update… (entry install) or Go back to X… (entry rollback), on a worker thread:
         start.py asks for the typed version and switches; this tray then restarts on that copy."""
         if not self._switching.acquire(blocking=False):
@@ -553,7 +572,7 @@ class VaultTrayApp:
                 if offer is None:
                     self._notify("No credential skill update is offered.")
                     return
-                version, (ok, why) = offer.version, agent_update.install(self._root, offer)
+                version, (ok, why) = offer.version, agent_update.install(self._root, offer, confirmed=confirmed)
             else:
                 version, (ok, why) = agent_update.previous_version(self._root), agent_update.go_back(self._root)
             if not ok:
@@ -564,8 +583,9 @@ class VaultTrayApp:
         finally:
             self._switching.release()
 
-    def _start_switch(self, entry: str) -> None:
-        self._worker = threading.Thread(target=self._switch, args=(entry,), name=f"vault-{entry}", daemon=True)
+    def _start_switch(self, entry: str, confirmed: bool = False) -> None:
+        self._worker = threading.Thread(target=self._switch, args=(entry, confirmed), name=f"vault-{entry}",
+                                        daemon=True)
         self._worker.start()
 
     def _do_install(self, _icon: Any = None, _item: Any = None) -> None:
@@ -594,7 +614,7 @@ class VaultTrayApp:
             log_tray("no installed copy: this tray neither offers nor installs updates")
             return None
         self._watcher = agent_update.UpdateWatcher(root=self._root, notify=self._notify, log=log_tray,
-                                                   stop=self._stop)
+                                                   stop=self._stop, ask=self._ask_update)
         return self._watcher.start()
 
     def _update_items(self) -> tuple[Any, ...]:

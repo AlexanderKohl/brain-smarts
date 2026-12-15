@@ -4,9 +4,9 @@
 Stage 4 took away the restart on the checkout this file used to run end to end; the tray now restarts only
 after an install has switched current.json (agent_update.hand_over). Here the new tray is a real child
 process, the state file is the test's own (tests/hermetic.py), the switch and its go-back are the real
-install/switch.py under the real install.lock, and only the clock is faked where the wait is 30 s:
+install/switch.py under the real install.lock, and only the clock is faked where the wait is 2 minutes:
   - a new tray that writes the state file: the old tray may end, nothing is switched back;
-  - no state file within 30 s (fake clock): the new tray process is ended, current.json, start.py and the
+  - no state file within 2 minutes (fake clock): the new tray process is ended, current.json, start.py and the
     autostart go back to the previous copy, and the previous tray is started on it;
   - a new tray that ends at once: the same, without waiting;
   - install.lock held by another install: nothing goes back, nothing more starts, the repair is named.
@@ -42,7 +42,7 @@ ENDS = "import sys\nsys.exit(3)\n"
 
 
 class FakeClock:
-    """30 s pass in a moment: each sleep moves the clock ten times on and lets the real process run."""
+    """2 minutes pass in a moment: each sleep moves the clock ten times on and lets the real process run."""
 
     def __init__(self):
         self.now = 1000.0
@@ -125,7 +125,7 @@ class RealHandOverTest(unittest.TestCase):
         self.assertIsNone(self.processes[0].poll(), "the new tray is left running")
         self.assertEqual(self.said, [])
 
-    def test_no_state_file_within_30_seconds_ends_the_new_tray_and_goes_back(self):
+    def test_no_state_file_within_two_minutes_ends_the_new_tray_and_goes_back(self):
         clock = FakeClock()
         done = agent_update.hand_over(self.root, ["--no-prompt"], log=self.logs.append, notify=self.said.append,
                                       launch=self.launcher(SILENT, SILENT), clock=clock, sleep=clock.sleep)
@@ -139,7 +139,7 @@ class RealHandOverTest(unittest.TestCase):
         self.assertFalse((self.root / switch.JOURNAL).exists())
         self.assertEqual(switch.verify_root(self.root), [])
         self.assertEqual(manifest.verify(self.root / "versions" / self.first), [])
-        self.assertIn("within 30 seconds", self.logs[-1])
+        self.assertIn("within 120 seconds", self.logs[-1])
         self.assertIn("went back to 1.0.0", self.said[0])
 
     def test_a_new_tray_that_ends_goes_back_at_once(self):

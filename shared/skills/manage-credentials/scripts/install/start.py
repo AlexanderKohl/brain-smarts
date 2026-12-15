@@ -756,10 +756,12 @@ def main(argv: list[str] | None = None, *, root: str | os.PathLike | None = None
         if command in AUTOSTART_RETRIED:
             rollback.retry_autostart(root, SELF)
         if command == "install":
-            commit = args[1] if args[:1] == ["--commit"] and len(args) == 2 else None
+            confirmed = args[2:] == ["--confirmed"]  # 2.3.0: Yes in the tray's update window is the confirmation
+            commit = args[1] if args[:1] == ["--commit"] and len(args) == (3 if confirmed else 2) else None
             if args and commit is None:
-                raise Refused(["install takes no argument but --commit <full commit id>"], state=False)
-            done = install(root, admitted["git_environment"], commit=commit)
+                raise Refused(["install takes no argument but --commit <full commit id> [--confirmed]"], state=False)
+            done = install(root, admitted["git_environment"], commit=commit,
+                           confirm=(lambda _offer: True) if confirmed else None)
             return 0 if done else UNCHANGED  # 0 only once the switch is made
         return RUN_ENTRY(command, args)
     except Refused as refused:

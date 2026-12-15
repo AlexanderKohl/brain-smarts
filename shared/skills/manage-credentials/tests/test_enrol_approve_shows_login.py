@@ -118,6 +118,27 @@ class ApproveStep(TeamCase):
         self.assertEqual(shown.call_count, 1)
         self.assertNotIn(("bob", "lap"), self.computers())
 
+    def test_one_person_under_two_spellings_is_refused(self):  # review 2, N1
+        self.enrol_member(self.admin, self.pinned, "bob-pc", "Bob", "desk")
+        rid, spy = self.answered("bob", "lap", "bob-lap"), Spy()
+        with self.assertRaises(SecretStoreError) as caught:
+            enrol.approve_step(self.admin, rid, display=spy.display, allow=spy.allow)
+        self.assertEqual(str(caught.exception), enrol.SPELLED.format(known="Bob", login="bob"))
+        self.assertEqual((spy.titles, spy.allows), ([], []))  # no window opened
+        self.assertNotIn(("bob", "lap"), self.computers())
+        self.assertNotIn("bob", self.admin.open().policy.doc["people"])
+
+    def test_a_person_who_became_existing_in_the_words_window_is_not_added_to(self):  # review 2, N2
+        rid = self.answered("bob", "lap", "bob-lap")
+
+        def display(title, words):  # while the window is open, bob's other computer is enrolled
+            self.enrol_member(self.admin, self.pinned, "bob-pc", "bob", "desk")
+            return True
+        with self.assertRaises(SecretStoreError) as caught:
+            enrol.approve_step(self.admin, rid, display=display, allow=Spy().allow)
+        self.assertEqual(str(caught.exception), enrol.CHANGED)
+        self.assertNotIn(("bob", "lap"), self.computers())
+
     def test_four_words(self):
         self.assertEqual(enrol.WORD_COUNT, 4)
 
