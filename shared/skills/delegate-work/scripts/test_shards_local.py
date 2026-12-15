@@ -8,9 +8,11 @@ the machine's full-run lock. Card CARD-20261210-210340, contract C2 and C6.
 
 The shard count is the lowest of three numbers, never below one: by memory and by processors from
 machine_check.py (SMART-RULE-0037's margin, `shard_cost_mb` from the config), and one shard per two
-logical processors idle over a 3-second load sample taken here (GetSystemTimes on Windows, /proc/stat
-on Linux). The run then goes through full_run.py as a child, which calls this script again with the
-hidden --under-lock: a run folder of its own, N children of `test_shards.py run --no-rerun` at once,
+logical processors idle under the computer-wide processor reading of processor_load.py (the
+sampler's one-minute average, or a fresh five-second sample). Before full_run.py starts, the
+processor gate of SMART-RULE-0037 waits while that reading is at or above 75 % (up to ten minutes,
+then refuses; --override REASON starts at once). The run then goes through full_run.py as a child,
+which calls this script again with the hidden --under-lock: a run folder of its own, N children of `test_shards.py run --no-rerun` at once,
 each with a deadline (killed past it, the shard file written in the crashed shape), the rerun pass of
 the failed files, then `summarise --shards N`. --remainder runs the files the kept runner summary of
 a commit lists as skipped or excluded. Exit code: full_run.py's. Standard library only.
@@ -32,10 +34,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import full_run  # noqa: E402  (repo_key and default_state_dir: the state folder of the lock)
 import machine_check  # noqa: E402  (read and called, never changed)
+import processor_load  # noqa: E402  (the computer-wide processor reading and the gate)
+from processor_load import Unsampled  # noqa: E402
 
 CONFIG = Path("shared/skills/delegate-work/config/test-shards.json")
 FULL_RUN = Path("shared/skills/delegate-work/scripts/full_run.py")
-SAMPLE_SECONDS = 3.0
 KILLED = "shard killed at its deadline"
 POLL_SECONDS = 0.1
 DEFAULT_TIMEOUT = 3600.0
@@ -49,12 +52,14 @@ class Refusal(Exception):
         self.code = code
 
 
-class Unsampled(Exception):
-    """The processor load could not be sampled; the message says why (TS18)."""
-
-
 def say(message: str) -> None:
     print(f"test_shards: {message}", file=sys.stderr, flush=True)
+
+
+def gate_say(message: str) -> None:
+    """say for the processor gate: L01 starts with its label `test_shards: `, which say adds already."""
+    label = "test_shards: "
+    say(message[len(label):] if message.startswith(label) else message)
 
 
 def find_root(start: Path) -> Path:
@@ -88,67 +93,12 @@ def git_head(root: Path, ref: str = "HEAD") -> str | None:
     return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else None
 
 
-# -- the processor load ------------------------------------------------------------------------------
-def pause(seconds: float) -> None:
-    time.sleep(seconds)
-
-
-def times_from_filetimes(idle: int, kernel: int, user: int) -> tuple[int, int]:
-    """GetSystemTimes: the kernel time includes the idle time, so the total is kernel + user."""
-    return idle, kernel + user
-
-
-def times_from_proc_stat(text: str) -> tuple[int, int]:
-    """The first `cpu` line of /proc/stat: idle is idle + iowait, the total the sum of all fields."""
-    for line in text.splitlines():
-        fields = line.split()
-        if fields and fields[0] == "cpu":
-            values = [int(v) for v in fields[1:]]
-            if len(values) < 4:
-                raise Unsampled("the cpu line of /proc/stat has fewer than four fields")
-            return values[3] + (values[4] if len(values) > 4 else 0), sum(values)
-    raise Unsampled("/proc/stat has no cpu line")
-
-
-def read_times() -> tuple[int, int]:
-    """The cumulative idle and total processor times of this computer."""
-    if sys.platform == "win32":
-        import ctypes
-        idle, kernel, user = ctypes.c_ulonglong(), ctypes.c_ulonglong(), ctypes.c_ulonglong()
-        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
-            raise Unsampled("GetSystemTimes failed")
-        return times_from_filetimes(idle.value, kernel.value, user.value)
-    if sys.platform.startswith("linux"):
-        try:
-            text = Path("/proc/stat").read_text(encoding="ascii")
-        except OSError as exc:
-            raise Unsampled(f"/proc/stat cannot be read: {exc}") from None
-        return times_from_proc_stat(text)
-    raise Unsampled(f"no load reading on {sys.platform}")
-
-
-def busy_between(first: tuple[int, int], second: tuple[int, int]) -> float:
-    idle, total = second[0] - first[0], second[1] - first[1]
-    if total <= 0:
-        raise Unsampled("the processor times did not move")
-    return min(max(1.0 - idle / total, 0.0), 1.0)
-
-
-def sample_load() -> float:
-    """busy = 1 - idle delta / total delta over SAMPLE_SECONDS; Unsampled when it cannot be taken."""
-    try:
-        first = read_times()
-        pause(SAMPLE_SECONDS)
-        return busy_between(first, read_times())
-    except Unsampled:
-        raise
-    except (OSError, ValueError, AttributeError, TypeError) as exc:
-        raise Unsampled(str(exc) or type(exc).__name__) from None
-
-
 # -- the shard count ---------------------------------------------------------------------------------
-def count_shards(free_mb: int | None, logical: int, cost: int | None, busy: float | None) -> tuple[dict, int, str]:
-    """The shard_count record, the allowed count and the figures text of the printed line."""
+def count_shards(free_mb: int | None, logical: int, cost: int | None, busy: float | None,
+                 window: int = processor_load.SAMPLE_SECONDS) -> tuple[dict, int, str]:
+    """The shard_count record, the allowed count and the figures text of the printed line.
+
+    `window` is the reading's span in seconds: 5 for a fresh sample, the sampler's window otherwise."""
     by_processors = max(logical // machine_check.PROCESSORS_PER_SESSION, 1)
     if busy is None:
         by_idle, busy_percent = by_processors, None
@@ -156,7 +106,7 @@ def count_shards(free_mb: int | None, logical: int, cost: int | None, busy: floa
     else:
         idle = round(logical * (1 - busy))
         by_idle, busy_percent = idle // 2, round(busy * 100, 1)
-        idle_text = f"by idle processors {by_idle}: {busy_percent:g} % busy over {SAMPLE_SECONDS:.1f} s, {idle} idle"
+        idle_text = f"by idle processors {by_idle}: {busy_percent:g} % busy over {window:g} s, {idle} idle"
     if free_mb is None or cost is None:
         by_memory, allowed, decided = None, 1, "memory unmeasured"
         memory_text = ("by memory unknown: " + ("free memory could not be measured" if free_mb is None
@@ -173,7 +123,7 @@ def count_shards(free_mb: int | None, logical: int, cost: int | None, busy: floa
             decided = "processors (load unsampled)"
         allowed = max(1, lowest)
     record = {"by_memory": by_memory, "by_processors": by_processors, "by_idle": by_idle,
-              "busy_percent": busy_percent, "sample_seconds": SAMPLE_SECONDS if busy is not None else None,
+              "busy_percent": busy_percent, "sample_seconds": window if busy is not None else None,
               "decided_by": decided, "override": None}
     figures = f"{memory_text}; by processors {by_processors}: {logical} logical; {idle_text}; decided by {decided}"
     return record, allowed, figures
@@ -221,15 +171,16 @@ def outer(args: argparse.Namespace, root: Path) -> int:
     measured = machine_check.measure_machine()
     cost = config.get("shard_cost_mb")
     try:
-        busy = sample_load()
+        reading = processor_load.current_load()
+        busy, window = reading["busy"], int(reading["window_seconds"])
     except Unsampled as exc:
-        busy = None
+        reading, busy, window = None, None, None
         say(f"warning: processor load could not be sampled ({exc}); using one shard per two logical processors")
     if measured.get("free_mb") is None or cost is None:
         say(f"warning: free memory could not be measured (or no session cost is recorded for "
             f"{measured.get('hostname')}); running 1 shard")
     record, allowed, figures = count_shards(measured.get("free_mb"), int(measured.get("logical_processors") or 1),
-                                            cost, busy)
+                                            cost, busy, window)
     shards = allowed
     if args.shards is not None:
         if args.shards > allowed and not args.override:
@@ -239,6 +190,10 @@ def outer(args: argparse.Namespace, root: Path) -> int:
     record["override"] = args.override
     line = f"shards: {shards} ({figures}" + (f"; override: {args.override}" if args.override else "") + ")"
     print(line, flush=True)
+    if reading is not None:  # unsampled: the warning above has said so, and no gate runs
+        processors = processor_load.wait_for_processors("test_shards", gate_say, args.override, reading=reading)
+        if not processors["passed"]:
+            raise Refusal(processor_load.refusal_message("test_shards", processors, "--override"), 2)
     out = Path(args.out).resolve() if args.out else root / "temp" / "test-shards"
     command = [sys.executable, str(lock), "run", "--repo", str(root), "--name", args.name or "shards",
                "--timeout", f"{args.timeout:g}"]

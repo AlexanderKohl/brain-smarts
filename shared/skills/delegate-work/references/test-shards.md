@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-11T00:24:19+10:00
-updated: 2026-12-11T01:32:31+10:00
+updated: 2026-12-15T10:00:47+10:00
 owner: brain-owner
 ---
 
@@ -73,6 +73,15 @@ The mechanics' full suite runs in shards, with the same command on GitHub's runn
   argument or `--only` path (TS02, 2); an unreadable config (TS03, 2); a container left behind
   (TS04, 1); a file that ran no test or timed out (TS05, TS06); too many failures to rerun (TS07);
   a missing shard (TS17, 2); the rest belong to the local run and the read command.
+- **The local shard count** (`test_shards_local.py`) is the lowest of memory, processors (one shard per
+  two logical) and idle processors. The idle processors come from the computer-wide processor
+  reading of `scripts/processor_load.py`: the sampler's one-minute average when it is fresh, else
+  a fresh five-second sample; the `shards:` line and `shard_count.sample_seconds` name that window
+  (`over 60 s` or `over 5 s`). After the `shards:` line, and before `full_run.py` starts, the
+  processor gate of `SMART-RULE-0037` waits while the reading is at or above 75 %, printing the
+  figures every 30 s, and after 10 minutes refuses with exit 2; `--override REASON` starts at once.
+  A load that cannot be measured is a warning, one shard per two logical processors, and no gate.
+  The child under `--under-lock` does not check again.
 - **Figures.** Measured before the card, under load, on the main computer (16 logical
   processors): nine credential files took 4 359 s one at a time, 2 343 s two at a time and 830 s
   four at a time; the recorded quiet full credential run took 3 370 s for 146 files at 8 at once,

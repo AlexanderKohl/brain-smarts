@@ -1,5 +1,6 @@
 """Behavioural tests for waves.py, the next-wave command, and the real plan_shape path of new-run --plan
-(card CARD-20261210-210340-parallel-slices-from-a-card, slice S4: T12-T25, T36-T38).
+(card CARD-20261210-210340-parallel-slices-from-a-card, slice S4: T12-T25, T36-T38), and the processor
+gate of next-wave (card CARD-20261215-083935-computer-wide-processor-check-before-wor, slice S3: T12, T13).
 
 Run from the repository root:
     python -m unittest discover -s shared/skills/delegate-work/scripts/tests -p "test_next_wave.py"
@@ -9,10 +10,14 @@ Every test drives the command line through delegation.main. All data is invented
 
 from __future__ import annotations
 
+import functools
+import io
 import shutil
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -24,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cards  # noqa: E402
 import delegation  # noqa: E402
 import machine_check  # noqa: E402
+import processor_load  # noqa: E402
 import test_delegation_cards as wiring  # noqa: E402  (a module, so its tests are not collected twice)
 from test_cards import CARD_REF, REVIEW_REF, card_text  # noqa: E402
 from test_delegation import roomy_machine, run_cli  # noqa: E402
@@ -51,8 +57,21 @@ def slices_sections(count: int = 4, waits: dict | None = None, prefix: str = "s"
     return {"Slices": "How the work is cut.\n\n" + "\n".join(blocks), "Surface": "\n".join(surface)}
 
 
+def quiet_processors(case: unittest.TestCase, busy: float = 0.1) -> mock.MagicMock:
+    """C8 of the processor-check card: a sampler reading of `busy`, so no test reads this computer's
+    processors or starts a sampler; returns the mock so a test can change the reading."""
+    patcher = mock.patch.object(processor_load, "current_load", return_value={
+        "busy": busy, "window_seconds": 60, "measured_at": time.time(), "source": "sampler"})
+    started = patcher.start()
+    case.addCleanup(patcher.stop)
+    return started
+
+
 class NextWaveTestCase(unittest.TestCase):
-    setUp = wiring.CardWiringTestCase.setUp
+    def setUp(self) -> None:
+        wiring.CardWiringTestCase.setUp(self)
+        self.processors = quiet_processors(self)
+
     tearDown = wiring.CardWiringTestCase.tearDown
     cli = wiring.CardWiringTestCase.cli
     packet = wiring.CardWiringTestCase.packet
@@ -400,6 +419,77 @@ class NextWaveTestCase(unittest.TestCase):
                                   "--parallel", "no", "--context-tokens", "1000")[0], 0)
         code, out = self.next_wave()
         self.assertEqual((code, out), (1, "error: run RUN-X is closed (status abandoned)"))
+
+    # ------------------------------------------------------------ the processor gate (SMART-RULE-0037)
+
+    def next_wave_err(self, *extra: str, run: str = "RUN-X") -> tuple[int, str, str]:
+        """next-wave with stderr captured: (code, stdout, stderr)."""
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code, out = self.next_wave(*extra, run=run)
+        return code, out, err.getvalue()
+
+    def test_processor_gate_passes_quietly_and_refuses_before_any_packet(self) -> None:  # T12, E10, E11
+        self.card(sections=slices_sections(2, {}))
+        self.open_run()
+        self.processors.return_value = {**self.processors.return_value, "busy": 0.5}
+        code, out, err = self.next_wave_err()
+        self.assertEqual(code, 0, out)
+        lines = out.strip().splitlines()[-7:]  # after new-packet's own lines, as test_first_wave reads them
+        self.assertEqual(lines[:2], ["written: W01 S1 (wave 1); W02 S2 (wave 1)", "Dispatch 2 packet(s) in one message:"])
+        self.assertTrue(all(line.startswith("You are a worker agent for the Portable AI Brain") for line in lines[2:4]))
+        self.assertEqual(lines[4:], ["dispatched: none", "waiting: none", "done: none"])
+        self.assertEqual(err, "")
+        self.assertEqual(self.packets("RUN-X"), ["W01.md", "W02.md"])
+
+        self.open_run("RUN-Q")
+        self.processors.return_value = {**self.processors.return_value, "busy": 0.95}
+        clock = [0.0]
+        gate = functools.partial(processor_load.wait_for_processors, now=lambda: clock[0],
+                                 pause=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        with mock.patch.object(processor_load, "wait_for_processors", side_effect=gate):
+            code, out, err = self.next_wave_err(run="RUN-Q")
+        self.assertEqual((code, out), (1, "error: next-wave refused: the processors stayed at or above 75 % for 600 s "
+                                          "(last reading 95 % over 60 s); wait for the load to drop, or "
+                                          "--owner-override REASON"))
+        self.assertEqual(self.packets("RUN-Q"), [])
+        said = err.splitlines()
+        self.assertEqual(said[0], "next-wave: waiting for the processors: 95 % busy over the last 60 s, the start "
+                                  "threshold is 75 % (SMART-RULE-0037); waited 0 s of 600 s")
+        self.assertEqual([line.rsplit("waited ", 1)[1] for line in said], [f"{s} s of 600 s" for s in range(0, 600, 30)])
+
+        code, out, err = self.next_wave_err("--owner-override", "owner says so", run="RUN-Q")
+        self.assertEqual(code, 0, out)
+        self.assertIn("written: W01 S1 (wave 1); W02 S2 (wave 1)", out)
+        self.assertEqual(err, "warning: processors 95 % busy over 60 s, above the 75 % start threshold; owner override "
+                              "recorded\n")
+
+    def test_dry_run_reads_once_without_waiting_or_sampler(self) -> None:  # T13, E12
+        self.card()
+        self.open_run()
+        self.processors.return_value = {**self.processors.return_value, "busy": 0.95}
+        self.processors.reset_mock()
+        expected = ["would write: W01 S1 (wave 1); W02 S2 (wave 1); W03 S3 (wave 1)", "dispatched: none", WAITING_E7,
+                    "done: none"]
+        with mock.patch.object(processor_load, "wait_for_processors") as waited, \
+                mock.patch.object(processor_load, "start_sampler") as started:
+            code, out, err = self.next_wave_err("--dry-run")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out.strip().splitlines(), expected)
+            self.assertEqual(err, "next-wave --dry-run: processors 95 % busy over 60 s, at or above the 75 % start "
+                                  "threshold; the real call would wait\n")
+            self.processors.assert_called_once_with(start=False)
+            self.processors.return_value = {**self.processors.return_value, "busy": 0.5}
+            code, out, err = self.next_wave_err("--dry-run")
+            self.assertEqual((code, out.strip().splitlines(), err), (0, expected, ""))
+            self.processors.side_effect = processor_load.Unsampled("no load reading on darwin")
+            code, out, err = self.next_wave_err("--dry-run")
+            self.assertEqual((code, out.strip().splitlines()), (0, expected))
+            self.assertEqual(err, "warning: processor load could not be measured (no load reading on darwin); the "
+                                  "processor check of SMART-RULE-0037 is skipped\n")
+        waited.assert_not_called()
+        started.assert_not_called()
+        self.assertEqual(self.packets("RUN-X"), [])
 
     # ------------------------------------------------------------ new-run --plan with the real slices.py
 
