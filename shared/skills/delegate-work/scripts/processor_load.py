@@ -216,10 +216,14 @@ def _warn_start(error: object, say: Callable[[str], None] | None) -> None:
 
 
 def start_sampler(directory: Path, say: Callable[[str], None] | None = None) -> int | None:
-    """Start `serve` detached from this process; its pid, or None after L07 when it cannot start."""
+    """Start `serve` detached from this process; its pid, or None after L07 when it cannot start.
+
+    The sampler works in its own folder, not the caller's: on Windows a process's working folder
+    cannot be deleted while it runs, so a sampler started from a session copy would hold that copy
+    until it went idle."""
     command = [sys.executable, str(Path(__file__).resolve()), "serve", "--dir", str(directory)]
     options: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-                     "stderr": subprocess.DEVNULL, "close_fds": True}
+                     "stderr": subprocess.DEVNULL, "close_fds": True, "cwd": str(directory)}
     if sys.platform == "win32":
         options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:

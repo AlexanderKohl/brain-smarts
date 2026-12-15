@@ -103,6 +103,13 @@ class Reading(Folder):
                                          "readings are fresh samples\n")
         self.assertEqual((first["source"], second["source"]), ("fresh", "fresh"))
 
+    def test_the_sampler_works_in_its_own_folder_not_the_callers(self) -> None:
+        popen = mock.MagicMock()
+        popen.return_value.pid = 4321
+        with mock.patch.object(pl.subprocess, "Popen", popen):
+            self.assertEqual(pl.start_sampler(self.dir), 4321)
+        self.assertEqual(popen.call_args.kwargs["cwd"], str(self.dir))
+
     def test_t2_a_live_sampler_is_not_started_again(self) -> None:
         (self.dir / pl.PID_FILE).write_text(str(os.getpid()), encoding="utf-8")
         with mock.patch.object(pl, "start_sampler") as started, \
