@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 status: implemented
 owner: brain-owner
 created: 2026-12-15T07:23:34+10:00
-updated: 2026-12-15T08:02:28+10:00
+updated: 2026-12-15T10:20:20+10:00
 rule_id: SMART-RULE-0037
 accepted_by: brain-owner
 accepted_at: 2026-12-15T08:02:28+10:00
@@ -117,4 +117,4 @@ Accepted on 15 December 2026: "Accept both", in answer to "Do you accept both, P
 
 ## Implementation record
 
-The rule wording was applied to `/RULES.md` on 15 December 2026, word for word, and the packs regenerated. The scripts that carry the check out (the computer-wide processor sampler read by `machine_check`, `waves` and `test_shards_local`) are built from a development card under the owner's task for it; until then the processor condition is checked by hand before a start.
+The rule wording was applied to `/RULES.md` on 15 December 2026, word for word, and the packs regenerated. The scripts that carry the check out (the computer-wide processor sampler read by `machine_check`, `waves` and `test_shards_local`) were built on 15 December 2026 from a development card (four slices; four paper checks, the first three failing with 4, 4 and 1 findings) and committed as `3ae98d0` and `1775475`: `processor_load.py` keeps one one-minute reading per computer in a per-user temp folder, not `/temp/machine/` as the proposal first said, so that every session copy shares one sampler. A real run on a computer held at 100 % waited 130 s and started once the one-minute average fell below 75 %.
