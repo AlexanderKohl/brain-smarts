@@ -3,7 +3,7 @@
 Stage 4 (design credential-admin-stage-4.md, packet 4C) took away the restart on the checkout: the
 watcher no longer starts a newer skill found on disk, and relaunch, the tray's self-check run from the
 checkout, ready, stale, TRAY, FAILED and AUTO are gone (tests/test_install_4c_unit.py tests the offer,
-the install, the go-back and the old tray's 30 s return; this file checks they stay gone). What stays:
+the install, the go-back and the old tray's return wait (two minutes from 2.3.0); this file checks they stay gone). What stays:
 the fence is taken only with nothing in flight, no store lock held and no refresh begun; and a refusal
 from an agent behind an offered version says what to do. No credential, store or agent of the user is
 touched."""

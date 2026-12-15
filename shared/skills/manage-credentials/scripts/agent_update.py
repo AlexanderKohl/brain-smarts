@@ -135,11 +135,11 @@ def _run_entry(root: Path, entry: str, args: Sequence[str]) -> tuple[bool, str]:
     return _run(root, entry, entry_command(root, entry, args))
 
 
-def install(root: Path, offer: Any, confirmed: bool = False) -> tuple[bool, str]:
-    """start.py install --commit <the offered commit>: it verifies, asks for the typed version (none with
-    confirmed: the owner pressed Yes in the update window), installs and switches; (True, "") once the switch
-    is made, else (False, why) and nothing changed."""
-    return _run_entry(root, "install", ["--commit", str(offer.commit), *(["--confirmed"] if confirmed else [])])
+def install(root: Path, offer: Any, ask_now: bool = False) -> tuple[bool, str]:
+    """start.py install --commit <the offered commit>: it verifies, asks (the typed version; with ask_now its
+    own Install now / Later window, review 3 H1), installs and switches; (True, "") once the switch is made,
+    else (False, why) and nothing changed; why is install_confirm.LATER when the owner chose Later."""
+    return _run_entry(root, "install", ["--commit", str(offer.commit), *(["--ask-now"] if ask_now else [])])
 
 
 def reminder_path() -> Path:
@@ -365,7 +365,7 @@ class UpdateWatcher:
     def __init__(self, *, root: Path, notify: Callable[[str], None], log: Callable[[str], None],
                  stop: threading.Event, fetch: Callable[[], Any] | None = None,
                  find: Callable[[], Any] | None = None, clock: Callable[[], float] = time.monotonic,
-                 ask: Callable[[Any], None] | None = None, wall: Callable[[], float] = time.time,
+                 ask: Callable[[Any], bool | None] | None = None, wall: Callable[[], float] = time.time,
                  reminder: Path | None = None) -> None:
         self.root = root
         self._ask, self._wall, self._reminder_file = ask, wall, reminder
@@ -409,9 +409,8 @@ class UpdateWatcher:
             return
         self.offer, OFFERED = found, found.version
         if self._ask is not None:  # 2.3.0: a window with Yes (install now) and Later (ask again in a day)
-            if self._due(found):
+            if self._due(found) and self._ask(found) is not False:  # False: not asked now (review 3, M2)
                 self._asked, self._last_ask = found.commit, self._wall()
-                self._ask(found)
             return
         if before is None or before.commit != found.commit:
             self._notify(f"Credential skill {found.version} is ready to install (this Vault Agent runs {LOADED}). "
@@ -434,6 +433,9 @@ class UpdateWatcher:
                 after = float(later.get("remind_after", 0))
             except (TypeError, ValueError):
                 after = 0.0
+            if after != after or after > self._wall() + REMIND_SECONDS:  # NaN or past a day (review 3, L2):
+                # a day after this run's last question, never longer; at once when this run has not asked yet
+                after = self._last_ask + REMIND_SECONDS if self._last_ask != float("-inf") else 0.0
             return self._wall() >= after and self._last_ask < after
         return self._asked != offer.commit
 
@@ -448,8 +450,9 @@ class UpdateWatcher:
             temporary.write_text(json.dumps({"commit": offer.commit, "version": offer.version,
                                              "remind_after": self._wall() + REMIND_SECONDS}), "utf-8")
             os.replace(temporary, path)
-        except OSError as error:
+        except OSError as error:  # remembered for this run only (review 3, M3)
             self._log(f"the update reminder could not be written: {type(error).__name__}")
+        self._asked, self._last_ask = offer.commit, self._wall()
 
     def run(self) -> None:
         while True:

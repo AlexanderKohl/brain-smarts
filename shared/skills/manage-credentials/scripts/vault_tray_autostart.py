@@ -13,7 +13,7 @@ stage 4 review round 1 finding 8 and round 2 finding 7). Moved out of vault_tray
   after_start(root, log, notify)    both: the prune, then the retry on a worker thread when the marker
                                     exists (the thread, or None), because the PowerShell takes up to 120 s
                                     and neither the icon nor the old tray's hand-over (agent_update.hand_over,
-                                    30 s) may wait for it. It is the tray that retries, not start.py's tray
+                                    two minutes) may wait for it. It is the tray that retries, not start.py's tray
                                     entry, for the same reason.
 
 Nothing here reads a secret; log and notify are the tray's own (vault_agent_runtime.log_tray and the

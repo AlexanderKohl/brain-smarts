@@ -388,7 +388,9 @@ def _call_allow(allow: Callable[..., bool], body: list[str], words: list[str] | 
                 still_open: Callable[[], bool] | None) -> bool:
     """The allow hook, given still_open as a keyword when it names one (the admin page's, review L6), so its window
     closes once the request is replaced; a three-argument hook is called as before."""
-    code = getattr(allow, "__code__", None)  # the hook's own parameters, never a wrapper's (review 2, N4)
+    target = getattr(allow, "func", allow)  # functools.partial (review 3, L6)
+    code = getattr(target, "__code__", None) or getattr(getattr(target, "__call__", None), "__code__", None)
+    # the hook's own parameters, never a wrapper's (review 2, N4)
     named = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount] if code is not None else ()
     if "still_open" in named:
         return allow(body, words, note, still_open=still_open)

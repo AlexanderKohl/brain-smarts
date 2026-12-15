@@ -1024,12 +1024,14 @@ From 1.1.0 the code that holds or opens a key runs only from an installed copy i
   command that opens a key, started from the checkout, refuses and names the installed command to use
   (`& '<root>\python\<v>\python.exe' -I -B '<root>\start.py' cli <script> <arguments>`);
   `BRAIN_VAULT_FROM_CHECKOUT=1` allows it for development, with a warning line.
-- **Updates** (2.3.0): when the copy has fetched a newer version, the tray shows a window: "Credential skill X is
-  ready to install. Install it now?" **Yes** installs it at once, with no typed version, and restarts the Vault on it;
-  **No** is Later and asks again a day later (remembered in `update-reminder.json` beside `tray.log`); a newer version is
-  asked about at once. *Install update…* in the tray menu, the admin page and `start.py install` still ask for the
-  typed version (`start.py install --commit <sha>` for a commit on any branch of `origin`). A new copy has two
-  minutes to start; one that does not is ended, the Vault goes back to the copy it ran before, and a window says so.
+- **Updates** (2.3.0): when the copy has fetched a newer version, the tray runs `start.py install --commit <sha>
+  --ask-now`, and the installer itself shows a window with the version, commit, author, date and changed files:
+  **Install now** installs it at once, with no typed version, and the Vault restarts on it; **Later** (also Escape,
+  Enter or closing; the default) asks again a day later, remembered in `update-reminder.json` beside `tray.log`. A
+  newer version is asked about at once. The window belongs to the installer, so no caller can answer it for the
+  owner. *Install update…* in the tray menu, the admin page and `start.py install` still ask for the typed version
+  (`start.py install --commit <sha>` for a commit on any branch of `origin`). A new copy has two minutes to start;
+  one that does not is not switched to, a window says so, and the update is offered again a day later.
   *Go back to <previous>* (`start.py rollback`) needs the typed confirmation.
 - **When a start refuses,** the message names the step that gets out of it, who runs it and with which Python
   (the recovery table, `scripts/install/recovery.py`).

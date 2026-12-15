@@ -540,27 +540,22 @@ class VaultTrayApp:
                         f"not start ({failure}). Start the Portable Vault tray again.")
             return False
         if not started:  # 2.3.0: a go-back is said in a window, not only in a balloon that is easily missed
-            _show_error(f"Credential skill {version} did not start, so the Vault went back to the version it ran "
-                        "before. Nothing was lost. The details are in tray.log; the update is offered again.")
+            _show_error(f"Credential skill {version} did not start within {agent_update.RETURN_SECONDS / 60:.0f} "
+                        "minutes, so the Vault did not switch to it. tray.log says what happened and, if anything "
+                        "is left to do, what. The update is offered again tomorrow.")
             return False
         return True
 
-    def _ask_update(self, offer: Any) -> None:
-        """2.3.0: the update window. Yes installs the offered version at once, with no typed version; No is
-        Later and asks again in a day (UpdateWatcher.later). Runs on the watcher's thread."""
-        if self._switching.locked():
-            return
-        answer = _win_message(
-            f"Credential skill {offer.version} is ready to install (this computer runs {agent_update.LOADED}).\n\n"
-            "Install it now?\n\nYes installs it now. No reminds you again tomorrow.",
-            flags=_MB_YESNO | _MB_ICONQUESTION)
-        if answer == _IDYES:
-            self._start_switch("install", confirmed=True)
-        elif self._watcher is not None:
-            self._watcher.later(offer)
-            self._notify(f"Credential skill {offer.version} waits; you are asked again tomorrow.")
+    def _ask_update(self, offer: Any) -> bool:
+        """2.3.0: start.py install --ask-now, whose own window asks Install now or Later (review 3, H1: the
+        installer shows it, so no caller can stand in for the owner). Later asks again in a day. False when
+        nothing was asked now (an install or a go-back is already running, or the tray is stopping)."""
+        if self._stop.is_set() or self._switching.locked():
+            return False
+        self._start_switch("install", ask_now=True)
+        return True
 
-    def _switch(self, entry: str, confirmed: bool = False) -> None:
+    def _switch(self, entry: str, ask_now: bool = False) -> None:
         """Install update… (entry install) or Go back to X… (entry rollback), on a worker thread:
         start.py asks for the typed version and switches; this tray then restarts on that copy."""
         if not self._switching.acquire(blocking=False):
@@ -572,19 +567,28 @@ class VaultTrayApp:
                 if offer is None:
                     self._notify("No credential skill update is offered.")
                     return
-                version, (ok, why) = offer.version, agent_update.install(self._root, offer, confirmed=confirmed)
+                version, (ok, why) = offer.version, agent_update.install(self._root, offer, ask_now=ask_now)
+                if not ok and ask_now and self._watcher is not None:
+                    import install_confirm
+
+                    self._watcher.later(offer)  # Later, or a failure: asked again tomorrow, not every minute
+                    if why == install_confirm.LATER:
+                        self._notify(f"Credential skill {version} waits; you are asked again tomorrow.")
+                        return
             else:
                 version, (ok, why) = agent_update.previous_version(self._root), agent_update.go_back(self._root)
             if not ok:
                 log_tray(f"start.py {entry} changed nothing: {why}")
                 self._notify(f"Nothing was changed: {why}")
                 return
-            self._restart_on_switch(version or "the previous copy")
+            if not self._restart_on_switch(version or "the previous copy") and entry == "install" \
+                    and self._watcher is not None and self._watcher.offer is not None:
+                self._watcher.later(self._watcher.offer)  # a copy that went back is not offered again at once (M5)
         finally:
             self._switching.release()
 
-    def _start_switch(self, entry: str, confirmed: bool = False) -> None:
-        self._worker = threading.Thread(target=self._switch, args=(entry, confirmed), name=f"vault-{entry}",
+    def _start_switch(self, entry: str, ask_now: bool = False) -> None:
+        self._worker = threading.Thread(target=self._switch, args=(entry, ask_now), name=f"vault-{entry}",
                                         daemon=True)
         self._worker.start()
 

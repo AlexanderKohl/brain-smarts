@@ -199,7 +199,8 @@ class ExitCodes(unittest.TestCase):
                    mock.patch.object(start, "verify", return_value=[]),
                    mock.patch.object(start, "set_path"),
                    mock.patch.object(start, "admit_tools", return_value={"git_environment": {}}),
-                   mock.patch.object(start, "install", return_value=results.get("install")),
+                   mock.patch.object(start, "install", **({"side_effect": results["install"]} if callable(
+                       results.get("install")) else {"return_value": results.get("install")})),
                    mock.patch.object(start, "rollback", return_value=results.get("rollback"))]
         for patcher in patches:
             patcher.start()
@@ -213,6 +214,27 @@ class ExitCodes(unittest.TestCase):
         self.assertEqual(self.run_main(["rollback"], rollback="0.9.0-cccccccccccc"), 0)
         self.assertEqual(self.run_main(["rollback"], rollback=None), start.UNCHANGED)
         self.assertNotEqual(start.UNCHANGED, 0)
+
+    def test_ask_now_is_the_installers_own_window(self):  # 2.3.0, review 3 H1: no flag stands in for the owner
+        import install_confirm
+        offered = types.SimpleNamespace(version="1.1.0", commit="b" * 40, author="A", date="d", changed_files=())
+        seen = {}
+
+        def install(root, env, commit=None, confirm=None, say=print):
+            seen["commit"], seen["answer"] = commit, confirm(offered)
+            return "1.1.0-bbbbbbbbbbbb" if seen["answer"] else None
+        for answer, code in (("install", 0), ("later", start.UNCHANGED), ("none", start.UNCHANGED)):
+            with self.subTest(answer=answer), \
+                    mock.patch.object(install_confirm, "ask_now", return_value=answer) as window, \
+                    mock.patch.object(start, "_say_refusal") as said:
+                self.assertEqual(self.run_main(["install", "--commit", "b" * 40, "--ask-now"], install=install), code)
+                window.assert_called_once_with(offered)
+                self.assertEqual(seen["commit"], "b" * 40)
+                self.assertEqual([install_confirm.LATER] in [c.args[0] for c in said.call_args_list], answer == "later")
+
+    def test_there_is_no_flag_that_skips_the_question(self):
+        for extra in (["--confirmed"], ["--yes"], ["--ask-now", "--ask-now"]):
+            self.assertNotEqual(self.run_main(["install", "--commit", "b" * 40, *extra], install="1.1.0-bbbbbbbbbbbb"), 0)
 
 
 # -- the move -------------------------------------------------------------------------------------------

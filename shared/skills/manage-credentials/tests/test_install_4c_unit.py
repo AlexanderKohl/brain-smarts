@@ -107,6 +107,25 @@ class ConfirmTest(unittest.TestCase):
         self.assertTrue(shown["args"][1].endswith("Records may be refused."))
 
 
+class AskNowTest(unittest.TestCase):  # 2.3.0: the update window, Install now or Later
+    def test_only_install_now_installs(self):
+        for given, expected in (("install", "install"), ("later", "later"), (None, "none"), ("yes", "none")):
+            self.assertEqual(install_confirm.ask_now(offer(), window=lambda title, text: given), expected)
+
+    def test_no_window_is_neither_an_install_nor_a_later(self):
+        def broken(title, text):
+            raise RuntimeError("no display")
+        self.assertEqual(install_confirm.ask_now(offer(), window=broken), "none")
+        self.assertEqual(install_confirm.ask_now(offer(version="1.1"), window=lambda t, x: "install"), "none")
+
+    def test_the_window_shows_what_would_be_installed(self):
+        shown = {}
+        install_confirm.ask_now(offer(), window=lambda title, text: shown.update(title=title, text=text))
+        self.assertEqual(shown["title"], "Credential skill 1.1.0 is ready")
+        self.assertIn(offer().commit, shown["text"])
+        self.assertIn("Test Person", shown["text"])
+
+
 class OldBehaviourRemovedTest(unittest.TestCase):
     """Design 8: agent_update greps clean of relaunch on TRAY, os.getcwd() and __file__-relative paths."""
 
@@ -373,12 +392,33 @@ class WatcherTest(unittest.TestCase):
         again.tick()
         self.assertEqual(len(self.asked), 1)
 
-    def test_yes_installs_without_the_typed_version(self):
+    def test_ask_now_runs_the_installers_own_window(self):
         with mock.patch.object(agent_update, "_run_entry", return_value=(True, "")) as run:
-            agent_update.install(Path("C:/root"), offer(), confirmed=True)
+            agent_update.install(Path("C:/root"), offer(), ask_now=True)
             agent_update.install(Path("C:/root"), offer())
-        self.assertEqual(run.call_args_list[0].args[2], ["--commit", offer().commit, "--confirmed"])
+        self.assertEqual(run.call_args_list[0].args[2], ["--commit", offer().commit, "--ask-now"])
         self.assertEqual(run.call_args_list[1].args[2], ["--commit", offer().commit])
+
+    def test_an_offer_not_asked_now_is_asked_at_the_next_look(self):  # review 3, M2
+        watcher, self.found = self.asking(), offer()
+        watcher._ask = lambda found: (self.asked.append(found), False)[1]
+        watcher.tick()
+        watcher.tick()
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_reminder_never_waits_longer_than_a_day(self):  # review 3, L2
+        watcher, self.found = self.asking(), offer()
+        watcher.tick()
+        watcher._reminder_file.write_text(json.dumps({"commit": self.found.commit, "remind_after": 1e18}), "utf-8")
+        self.wall[0] += agent_update.REMIND_SECONDS + 1
+        watcher.tick()
+        self.assertEqual(len(self.asked), 2)
+        fresh = agent_update.UpdateWatcher(root=Path("C:/root"), notify=self.said.append, log=self.logs.append,
+                                           stop=self.stop, fetch=lambda: None, find=lambda: self.found,
+                                           clock=self.clock, ask=self.asked.append, wall=lambda: self.wall[0],
+                                           reminder=watcher._reminder_file)
+        fresh.tick()  # a new run of the tray with the bad reminder still there asks at once
+        self.assertEqual(len(self.asked), 3)
 
     def test_a_new_copy_gets_two_minutes_to_start(self):
         self.assertEqual(agent_update.RETURN_SECONDS, 120.0)
@@ -466,33 +506,61 @@ class TrayTest(unittest.TestCase):
         fence.assert_not_called()
         self.assertIn("next start", self.said[0])
 
-    def test_yes_in_the_update_window_installs_at_once_without_typing(self):
-        with mock.patch.object(vault_tray, "_win_message", return_value=vault_tray._IDYES) as box, \
-                mock.patch.object(agent_update, "install", return_value=(True, "")) as installs, \
-                mock.patch.object(self.app, "_restart_on_switch") as restart, \
-                mock.patch.object(self.app._watcher, "later", create=True) as later:
-            self.app._ask_update(self.app._watcher.offer)
-            self.app._worker.join(5)
-        self.assertIn("1.1.0 is ready to install", box.call_args.args[0])
-        self.assertEqual(installs.call_args.kwargs, {"confirmed": True})
-        restart.assert_called_once_with("1.1.0")
-        later.assert_not_called()
+    def watching(self):
+        self.app._watcher = SimpleNamespace(offer=offer(), later=mock.Mock())
+        return self.app._watcher
 
-    def test_no_in_the_update_window_is_later(self):
-        with mock.patch.object(vault_tray, "_win_message", return_value=7), \
-                mock.patch.object(agent_update, "install") as installs, \
-                mock.patch.object(self.app._watcher, "later", create=True) as later:
-            self.app._ask_update(self.app._watcher.offer)
-        installs.assert_not_called()
-        later.assert_called_once_with(self.app._watcher.offer)
+    def test_the_update_question_is_asked_by_the_installer(self):  # review 3, H1
+        watcher = self.watching()
+        with mock.patch.object(agent_update, "install", return_value=(True, "")) as installs, \
+                mock.patch.object(self.app, "_restart_on_switch", return_value=True) as restart:
+            self.assertTrue(self.app._ask_update(watcher.offer))
+            self.app._worker.join(5)
+        self.assertEqual(installs.call_args.kwargs, {"ask_now": True})
+        restart.assert_called_once_with("1.1.0")
+        watcher.later.assert_not_called()
+
+    def test_later_in_the_installers_window_is_remembered(self):
+        import install_confirm
+        watcher = self.watching()
+        with mock.patch.object(agent_update, "install", return_value=(False, install_confirm.LATER)), \
+                mock.patch.object(self.app, "_restart_on_switch") as restart:
+            self.app._ask_update(watcher.offer)
+            self.app._worker.join(5)
+        restart.assert_not_called()
+        watcher.later.assert_called_once_with(watcher.offer)
         self.assertIn("asked again tomorrow", self.said[-1])
+
+    def test_a_failed_install_is_said_and_not_asked_again_at_once(self):  # review 3, M3
+        watcher = self.watching()
+        with mock.patch.object(agent_update, "install", return_value=(False, "no window")):
+            self.app._ask_update(watcher.offer)
+            self.app._worker.join(5)
+        watcher.later.assert_called_once_with(watcher.offer)
+        self.assertEqual(self.said[-1], "Nothing was changed: no window")
+
+    def test_nothing_is_asked_while_stopping_or_switching(self):  # review 3, M1, M2
+        watcher = self.watching()
+        self.app._stop.set()
+        self.assertFalse(self.app._ask_update(watcher.offer))
+        self.app._stop.clear()
+        self.app._switching.acquire()
+        self.assertFalse(self.app._ask_update(watcher.offer))
+        self.app._switching.release()
+
+    def test_a_copy_that_went_back_is_not_offered_again_at_once(self):  # review 3, M5
+        watcher = self.watching()
+        with mock.patch.object(agent_update, "install", return_value=(True, "")), \
+                mock.patch.object(self.app, "_restart_on_switch", return_value=False):
+            self.app._switch("install", ask_now=True)
+        watcher.later.assert_called_once_with(watcher.offer)
 
     def test_a_go_back_is_said_in_a_window(self):
         with mock.patch.object(agent_update, "fence_if_idle", return_value=True), \
                 mock.patch.object(agent_update, "hand_over", return_value=False), \
                 mock.patch.object(vault_tray, "_show_error") as shown:
             self.assertFalse(self.app._restart_on_switch("1.1.0"))
-        self.assertIn("went back to the version it ran before", shown.call_args.args[0])
+        self.assertIn("did not switch to it", shown.call_args.args[0])
 
     def test_a_failed_start_is_shown_after_the_icon_is_gone(self):
         with mock.patch.object(agent_update, "fence_if_idle", return_value=True), \

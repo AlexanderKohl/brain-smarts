@@ -98,3 +98,53 @@ def ask(offer: Any, *, verb: str = "Install", note: str = "",
     except Exception:  # noqa: BLE001 - no window, no confirmation
         return False
     return accepted(typed, version)
+
+
+# -- 2.3.0: the update window (review 3, H1: the installer's own window, so no flag can skip a person) ---------------
+LATER = "Later: the owner is asked again tomorrow"  # the last line start.py prints for Later; agent_update reads it
+
+
+def _tk_now(title: str, text: str) -> str | None:
+    """Install now / Later, Later the default and the answer to Escape, Return and closing; None when no
+    window could be made."""
+    import tkinter as tk
+
+    result: dict[str, str] = {"answer": "later"}
+    root = tk.Tk()
+    root.title(title)
+    root.resizable(False, False)
+    root.attributes("-topmost", True)
+    frame = tk.Frame(root, padx=16, pady=16)
+    frame.pack(fill="both", expand=True)
+    tk.Label(frame, text=text, justify="left", anchor="w", font=("Consolas", 9)).pack(fill="x")
+    tk.Label(frame, text="\nInstall it now? Later asks again tomorrow.", justify="left", anchor="w").pack(fill="x")
+    buttons = tk.Frame(frame)
+    buttons.pack(anchor="e", pady=(12, 0))
+
+    def answer(value: str) -> None:
+        result["answer"] = value
+        root.destroy()
+
+    tk.Button(buttons, text="Install now", width=12, takefocus=0, command=lambda: answer("install")).pack(
+        side="left", padx=(0, 8))
+    later = tk.Button(buttons, text="Later", width=12, command=lambda: answer("later"))
+    later.pack(side="left")
+    for key in ("<Return>", "<Escape>"):
+        root.bind(key, lambda _event: answer("later"))
+    root.protocol("WM_DELETE_WINDOW", lambda: answer("later"))
+    root.after(100, lambda: (root.lift(), later.focus_set()))
+    root.mainloop()
+    return result["answer"]
+
+
+def ask_now(offer: Any, *, window: Callable[[str, str], str | None] | None = None) -> str:
+    """The update window: "install" only when the owner pressed Install now; "later" for Later, Escape, Return
+    or closing; "none" when no window could be shown or the offer is not a plain version. Never raises."""
+    version = str(getattr(offer, "version", "") or "")
+    if not _VERSION.fullmatch(version):
+        return "none"
+    try:
+        answer = (window or _tk_now)(f"Credential skill {version} is ready", summary(offer))
+    except Exception:  # noqa: BLE001 - no window: neither an install nor a Later
+        return "none"
+    return answer if answer in ("install", "later") else "none"

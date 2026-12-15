@@ -30,7 +30,7 @@ Every start, in this order:
   9. agent and install: an autostart-pending marker (an autostart a revert could not rewrite) is retried
      under install.lock (install/rollback.py, switch.retry_autostart); never by cli or page. The tray
      retries it itself once its agent runs, on a worker thread (vault_tray_autostart), so the PowerShell
-     is not spent inside agent_update.hand_over's 30 s.
+     is not spent inside agent_update.hand_over's two minutes.
   10. The entry runs (runpy, as __main__, sys.argv the entry's own arguments). The start prunes nothing:
      the tray does, once its agent has written its state file (install/prune.py).
 
@@ -756,12 +756,22 @@ def main(argv: list[str] | None = None, *, root: str | os.PathLike | None = None
         if command in AUTOSTART_RETRIED:
             rollback.retry_autostart(root, SELF)
         if command == "install":
-            confirmed = args[2:] == ["--confirmed"]  # 2.3.0: Yes in the tray's update window is the confirmation
-            commit = args[1] if args[:1] == ["--commit"] and len(args) == (3 if confirmed else 2) else None
+            ask_now = args[2:] == ["--ask-now"]  # 2.3.0: the update window, Install now or Later, shown here
+            commit = args[1] if args[:1] == ["--commit"] and len(args) == (3 if ask_now else 2) else None
             if args and commit is None:
-                raise Refused(["install takes no argument but --commit <full commit id> [--confirmed]"], state=False)
-            done = install(root, admitted["git_environment"], commit=commit,
-                           confirm=(lambda _offer: True) if confirmed else None)
+                raise Refused(["install takes no argument but --commit <full commit id> [--ask-now]"], state=False)
+            answers: list[str] = []
+
+            def now(offer: Any) -> bool:  # this process's own window: no flag stands in for the owner (review 3, H1)
+                import install_confirm
+
+                answers.append(install_confirm.ask_now(offer))
+                return answers[-1] == "install"
+            done = install(root, admitted["git_environment"], commit=commit, confirm=now if ask_now else None)
+            if not done and answers[-1:] == ["later"]:
+                import install_confirm
+
+                _say_refusal([install_confirm.LATER])  # the last line agent_update reads, as a refusal's is
             return 0 if done else UNCHANGED  # 0 only once the switch is made
         return RUN_ENTRY(command, args)
     except Refused as refused:
