@@ -47,6 +47,7 @@ class ReviewDateTest(unittest.TestCase):
             (root / "memory" / "projects" / "x" / "KNOWLEDGE.md").write_text(
                 "- Price: $465,000 (as of 2026-09-20; review by 2026-09-25)\n"
                 "~~- Price: $500,000 (as of 2026-08-10; review by 2026-08-11)~~\n"
+                "- ~~Price: $490,000 (as of 2026-08-12; review by 2026-08-13)~~ (superseded 2026-09-20)\n"
                 "- Site manager: Rowan Ashdale (as of 2026-09-20; review by 2026-12-31)\n", encoding="utf-8")
             errors = []
             checks_b.validate_knowledge_review_dates(root, errors, today=date(2026, 9, 27))

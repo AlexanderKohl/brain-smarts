@@ -81,7 +81,7 @@ def validate_knowledge_review_dates(root: Path, errors: list[str], today: date |
             if base == root and "memory" in path.relative_to(root).parts[:1]:
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if line.lstrip().startswith("~~"):
+                if line.lstrip().lstrip("-*+ ").startswith("~~"):   # struck through, bulleted or not
                     continue
                 for when in REVIEW_BY.findall(line):
                     if date.fromisoformat(when) < today:
