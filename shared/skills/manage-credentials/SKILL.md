@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.4.1
+  version: 2.4.2
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-16T19:05:00+10:00
+  updated: 2026-12-16T19:30:00+10:00
 ---
 
 # Credential Management

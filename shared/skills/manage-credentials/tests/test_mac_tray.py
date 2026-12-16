@@ -308,9 +308,6 @@ class Commands(unittest.TestCase):
             titles = [item.title() for item in app._menu().items]
         self.assertEqual(titles[:5] + titles[6:], TITLES[:5] + TITLES[6:])
         self.assertTrue(titles[5].startswith("Go back to ") and titles[5].endswith("…"), titles[5])
-        import vault_tray
-
-        self.assertTrue(hasattr(vault_tray, "user32"), "on Windows the same import binds user32")
 
 
 # -- T16: the native dialogs -------------------------------------------------------------------------------------------
@@ -671,13 +668,6 @@ class Threads(unittest.TestCase):
         self.assertIn("shutdown", names)
         self.assertTrue(icon.stopped.is_set())
         self.assertEqual([(name, thread.name) for name, thread in icon.calls if thread is not MAIN], [])
-        import vault_tray
-
-        windows = vault_tray.VaultTrayApp.__new__(vault_tray.VaultTrayApp)
-        windows._root, windows.agent, shown = None, SimpleNamespace(status=lambda: {"unlocked": False}), []
-        with mock.patch.object(vault_tray, "_show_info", lambda text: shown.append(threading.current_thread())):
-            windows._do_status()
-        self.assertEqual(shown, [threading.current_thread()])
 
     def live(self, agent, scenario):
         logs = []
@@ -739,7 +729,7 @@ class Threads(unittest.TestCase):
         self.assertTrue(seen["alive"])
         self.assertLess(seen["callable"], 0.005)
 
-    def test_t31_e36_the_first_poll_comes_before_the_icon_and_windows_is_unchanged(self):
+    def test_t31_e36_the_first_poll_comes_before_the_icon(self):
         agent = Agent(unlocked=True)
 
         def scenario(h, app, icon, setup):
@@ -747,9 +737,19 @@ class Threads(unittest.TestCase):
             icon.stop()
         app, _logs, _refreshed = self.live(agent, scenario)
         self.assertEqual(app._icon.seen_visible[0].get("unlocked"), True)
-        import vault_tray
 
+    @WINDOWS_BRANCH
+    def test_t15_t30_t31_windows_is_unchanged_after_a_mac_import(self):
+        with mac_tray(self.home):
+            pass
+        import vault_tray  # as Windows imports it: user32 bound, status and the state read on the calling thread
+
+        self.assertTrue(hasattr(vault_tray, "user32"), "on Windows the same import binds user32")
         windows = vault_tray.VaultTrayApp.__new__(vault_tray.VaultTrayApp)
+        windows._root, windows.agent, shown = None, SimpleNamespace(status=lambda: {"unlocked": False}), []
+        with mock.patch.object(vault_tray, "_show_info", lambda text: shown.append(threading.current_thread())):
+            windows._do_status()
+        self.assertEqual(shown, [threading.current_thread()])
         windows.agent = mock.Mock()
         windows.agent.status.return_value = {"unlocked": True}
         self.assertTrue(windows._unlocked())
