@@ -156,6 +156,10 @@ class CopyConfig(Base):
 
 
 # -- U3 ------------------------------------------------------------------------------------------------------
+# Off Windows stop_tray asks nothing: it boots the login item out and signals the agent (tests/test_mac_start.py, T13).
+WINDOWS_QUIT = "the owner quits the tray from its icon on Windows only"
+
+
 class StopTray(unittest.TestCase):
     def setUp(self):
         self.now = [0.0]
@@ -169,6 +173,7 @@ class StopTray(unittest.TestCase):
                                  clock=lambda: self.now[0],
                                  sleep=lambda seconds: self.now.__setitem__(0, self.now[0] + seconds), **options)
 
+    @unittest.skipUnless(os.name == "nt", WINDOWS_QUIT)
     def test_a_held_lock_with_a_silent_pipe_is_not_stopped(self):
         self.stop([False], ["process 42, which holds x", "process 42, which holds x", None])
         self.assertEqual(len(self.asked), 1)
@@ -216,6 +221,7 @@ class SingletonHolder(unittest.TestCase):
         self.assertIsNotNone(holder)
         self.assertIn(str(self.path), holder)
 
+    @unittest.skipUnless(os.name == "nt", WINDOWS_QUIT)
     def test_stop_tray_by_default_waits_for_the_real_lock(self):
         self.hold()
         now, said = [0.0], []

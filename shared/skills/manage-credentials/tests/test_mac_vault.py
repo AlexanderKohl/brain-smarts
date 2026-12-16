@@ -25,7 +25,7 @@ SCRIPTS = SKILL / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(HERE))
 import mac_seams  # noqa: E402
-from mac_seams import TOOL_LINE, as_mac, key  # noqa: E402
+from mac_seams import TOOL_LINE, WINDOWS_BRANCH, as_mac, key  # noqa: E402
 import brain_vault  # noqa: E402
 import brain_vault_check  # noqa: E402
 import child_process  # noqa: E402
@@ -95,6 +95,10 @@ class Scripts(unittest.TestCase):
         self.assertIn(0o700, mac.chmod_of(root / "brain-vault") or [mode for _p, mode in mac.chmods])
         self.assertIsNone(stale)
         self.assertEqual(command, "brain-vault join --login 'it'\\''s'")
+
+    @WINDOWS_BRANCH
+    def test_t22_e11_windows_keeps_its_batch_file(self):
+        _home, root, _name = mac_seams.installed_mac_root(self)
         self.assertTrue(launcher.text(root).startswith("@echo off\r\n"), "Windows keeps its batch file")
 
 
@@ -230,6 +234,8 @@ class Check(unittest.TestCase):
                 mock.patch.object(tools, "record_tool_path", lambda *a, **k: None, create=True):
             if exists:
                 mac.folder("/usr/local/bin", 0o755)
+            else:
+                mac.absent("/usr/local/bin")  # a fresh Apple-silicon Mac has none; a Linux test runner has one
             launcher.write(self.root)
             before = {item.name: item for item in brain_vault_check._launcher_items(self.root)}
             for item in before.values():
@@ -267,7 +273,8 @@ class Check(unittest.TestCase):
 class Text(unittest.TestCase):
     def test_t27_e33_skill_md_and_the_acceptance_checklist(self):
         text = (SKILL / "SKILL.md").read_text("utf-8")
-        self.assertRegex(text, r"(?m)^\s+version:\s*['\"]?2\.4\.0['\"]?\s*$")
+        version = re.search(r"(?m)^\s+version:\s*['\"]?(\d+)\.(\d+)\.(\d+)['\"]?\s*$", text)
+        self.assertGreaterEqual(tuple(int(part) for part in version.groups()), (2, 4, 0), "the Mac copy arrived in 2.4.0")
         self.assertNotIn("Not yet run on a Mac", text)
         self.assertNotIn("refuses off Windows", text)
         headings = [match.start() for match in re.finditer(r"(?m)^#+ On macOS\b", text)]

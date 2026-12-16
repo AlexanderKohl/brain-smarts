@@ -95,6 +95,9 @@ class StaticTest(unittest.TestCase):
             else:
                 self.assertTrue(rows[key]["final"], key)
                 self.assertTrue(line.startswith("Repair: by hand: "), key)
+
+    @unittest.skipUnless(os.name == "nt", "rmdir and del: the Windows line, chosen by the host; off Windows it is rm")
+    def test_x2_a_folder_link_is_removed_by_rmdir_never_rd_s(self):
         folder = fixtures.temporary(self, "r5x-link-cmd-")
         self.assertEqual(rollback.link_command(folder), f'rmdir "{folder}"')
         self.assertNotIn("rd /s", recovery.repair("rights-link", start, path=folder, command=rollback.link_command(folder)))

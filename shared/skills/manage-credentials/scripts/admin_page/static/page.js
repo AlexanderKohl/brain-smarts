@@ -52,8 +52,10 @@
   // block under Node: the line Run will run, filled in as it is typed, and the templates a form offers.
   const FORM_LINE = (function () {
     const NEW_TEMPLATE = "NEW_TEMPLATE";  // stands in the line for a template Run creates first
-    // A token as the server's line quotes it (launch.plain_pattern): as it is when plain, else in ' with ' doubled.
-    const quote = (token, plain) => (new RegExp("^(?:" + plain + ")$").test(token) ? token : "'" + token.replace(/'/g, "''") + "'");
+    // A token as the server's line quotes it (launch.plain_pattern, launch.quoting): as it is when plain, else in
+    // single quotes, a ' inside doubled for PowerShell and written '\'' for sh (the line off Windows).
+    const quote = (token, plain, quoting) => (new RegExp("^(?:" + plain + ")$").test(token) ? token
+      : "'" + token.replace(/'/g, quoting === "sh" ? "'\\''" : "''") + "'");
     function lastToken(line, token) {  // the last " token" followed by a space or the end, or -1
       for (let at = line.lastIndexOf(" " + token); at >= 0; at = at > 0 ? line.lastIndexOf(" " + token, at - 1) : -1) {
         const end = at + 1 + token.length;
@@ -63,7 +65,7 @@
     }
     // Each field's placeholder (NAME or --flag NAME) becomes its values, a list's flag once per value; an empty
     // optional field and an unticked switch leave the line, as Run leaves them out; an empty required one stays.
-    function fill(line, fields, values, plain) {
+    function fill(line, fields, values, plain, quoting) {
       let out = line;
       for (const field of fields) {
         if (field.rule === "record") continue;
@@ -75,7 +77,7 @@
         let words;
         if (field.rule === "flag") words = value === true ? token : "";
         else if (!given.length) words = field.required ? token : "";
-        else words = given.map((v) => (field.flag ? field.flag + " " : "") + quote(String(v), plain)).join(" ");
+        else words = given.map((v) => (field.flag ? field.flag + " " : "") + quote(String(v), plain, quoting)).join(" ");
         out = out.slice(0, at) + (words ? " " + words : "") + out.slice(at + 1 + token.length);
       }
       return out;
@@ -512,7 +514,7 @@
       }
       return out;
     };
-    const refresh = () => { line.textContent = FORM_LINE.fill(f.command_line, f.fields, values(), f.plain); };
+    const refresh = () => { line.textContent = FORM_LINE.fill(f.command_line, f.fields, values(), f.plain, f.quoting); };
     box.addEventListener("input", refresh);
     box.addEventListener("change", refresh);
     refresh();

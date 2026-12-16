@@ -5,6 +5,7 @@ line Run runs. The dialog's pure part (FORM_LINE in static/page.js) runs under N
 tests are skipped and say so."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,8 +18,8 @@ SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import admin_page_fixtures as fx  # noqa: E402
-import portable_vault  # noqa: E402
 from admin_page import forms, jobs, launch, server  # noqa: E402
+from install import launcher  # noqa: E402
 from secret_store import team as team_ops  # noqa: E402
 from secret_store.errors import SecretStoreError  # noqa: E402
 from secret_store.policy import SCHEMA_2  # noqa: E402
@@ -54,7 +55,8 @@ def run_node(calls: list) -> list:
 def described(form_id: str, root: Path) -> dict:
     """The form as App sends it: describe(), its placeholder line and the quoting of that line."""
     form = forms.get(form_id)
-    return {**form.describe(), "command_line": server._template(form, root), "plain": launch.plain_pattern(root)}
+    return {**form.describe(), "command_line": server._template(form, root), "plain": launch.plain_pattern(root),
+            "quoting": launch.quoting(root)}
 
 
 class Roots(unittest.TestCase):
@@ -81,27 +83,28 @@ class LiveLine(Roots):
             calls, expected = [], []
             for form_id, values in cases:
                 form = described(form_id, root)
-                calls.append(["fill", form["command_line"], form["fields"], values, form["plain"]])
+                calls.append(["fill", form["command_line"], form["fields"], values, form["plain"], form["quoting"]])
                 expected.append(launch.command_line(forms.get(form_id).argv(values, ADMIN), root))
             self.assertEqual(run_node(calls), expected, root.name)
 
     def test_an_empty_required_field_keeps_its_placeholder_and_a_new_template_shows_as_such(self):
         form = described("invite", self.checkout)
-        empty, fresh = run_node([["fill", form["command_line"], form["fields"], {}, form["plain"]],
+        empty, fresh = run_node([["fill", form["command_line"], form["fields"], {}, form["plain"], form["quoting"]],
                                  ["fill", form["command_line"], form["fields"],
-                                  {"login": "ann-example", "group": ["t-sales", "NEW_TEMPLATE"]}, form["plain"]]])
+                                  {"login": "ann-example", "group": ["t-sales", "NEW_TEMPLATE"]}, form["plain"],
+                                  form["quoting"]]])
         self.assertEqual(empty, form["command_line"])
         self.assertTrue(empty.endswith(" invite --login LOGIN --group GROUP"))
         self.assertTrue(fresh.endswith(" invite --login ann-example --group t-sales --group NEW_TEMPLATE"))
 
     def test_tokens_are_quoted_as_each_line_quotes_them(self):
-        tokens = ["plain", "a b", "it's", "C:\\x", "a@b", "k=v", "", "t-1.2/x:y"]
-        checkout, installed = launch.plain_pattern(self.checkout), launch.plain_pattern(self.installed)
-        got = run_node([["quote", t, checkout] for t in tokens] + [["quote", t, installed] for t in tokens])
-        self.assertEqual(got[:len(tokens)], [forms._quote(t) for t in tokens])
-        prefix = portable_vault.installed_command(self.installed, ["x"]) + " "
-        self.assertEqual(got[len(tokens):], [portable_vault.installed_command(self.installed, ["x", t])[len(prefix):]
-                                             for t in tokens])
+        # Each line as the server writes it (launch.command_line): PowerShell on Windows, sh elsewhere (a ' inside
+        # doubled there, written '\'' here), for the checkout and the installed copy alike.
+        tokens = ["plain", "a b", "it's", "C:\\x", "a@b", "k=v", "", "t-1.2/x:y", "50%+1,2"]
+        for root in (self.checkout, self.installed):
+            got = run_node([["quote", t, launch.plain_pattern(root), launch.quoting(root)] for t in tokens])
+            prefix = launch.command_line(["x"], root) + " "
+            self.assertEqual(got, [launch.command_line(["x", t], root)[len(prefix):] for t in tokens], root.name)
 
 
 @unittest.skipUnless(NODE, "Node is not installed: the templates offered are not tested here")
@@ -141,9 +144,11 @@ class TheCommandRefuses(unittest.TestCase):
 
 class TheDialog(Roots):
     def test_every_form_carries_the_quoting_of_its_line(self):
-        for root, plain in ((self.checkout, forms._PLAIN.pattern), (self.installed, launch.INSTALLED_PLAIN)):
+        checkout = (forms._PLAIN.pattern, "powershell") if sys.platform == "win32" else (forms._POSIX_PLAIN.pattern, "sh")
+        installed = (launch.INSTALLED_PLAIN, "powershell") if os.name == "nt" else (launcher._SH_PLAIN.pattern, "sh")
+        for root, quoting in ((self.checkout, checkout), (self.installed, installed)):
             app = server.App(fx.StubSources(), jobs.Runner(main=lambda argv, **hooks: 0, host=fx.FakeHost()), root, None)
-            self.assertEqual({f["plain"] for f in app.forms.values()}, {plain}, root.name)
+            self.assertEqual({(f["plain"], f["quoting"]) for f in app.forms.values()}, {quoting}, root.name)
             self.assertEqual(app.forms["invite"], described("invite", root))
 
     def test_github_user_and_the_template_field(self):

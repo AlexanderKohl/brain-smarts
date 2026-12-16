@@ -23,9 +23,11 @@ sys.path.insert(0, str(SCRIPTS))
 import brain_vault  # noqa: E402
 import console_check  # noqa: E402
 import portable_vault  # noqa: E402
-from install import launcher, manifest, start, switch  # noqa: E402
+from install import launcher, layout, manifest, start, switch  # noqa: E402
 
 NAME = "1.0.0-aaaaaaaaaaaa"
+# The launcher follows the host: brain-vault.cmd for cmd on Windows, a sh script on a Mac (tests/test_mac_vault.py, T22).
+BATCH_FILE = "brain-vault.cmd and its double quotes: the Windows launcher, chosen by the host"
 
 
 def temporary(test):
@@ -47,6 +49,7 @@ def fake_root(test, python_folder=None):
     return root
 
 
+@unittest.skipUnless(os.name == "nt", BATCH_FILE)
 class LauncherText(unittest.TestCase):
     def test_absolute_interpreter_and_start_never_bare_python(self):
         root = fake_root(self)
@@ -95,7 +98,7 @@ class LauncherRuns(unittest.TestCase):
 class Forwarding(unittest.TestCase):
     def setUp(self):
         self.root = fake_root(self)
-        self.python = self.root / "python" / "3.13.7" / "python.exe"
+        self.python = layout.interpreter(self.root / "python" / "3.13.7")  # python.exe on Windows, bin/python3.13 else
         self.python.parent.mkdir(parents=True)
         self.python.write_bytes(b"")
         (self.root / "start.py").write_text("", "utf-8")
@@ -110,8 +113,8 @@ class Forwarding(unittest.TestCase):
             self.assertEqual(brain_vault.main(["vault_credentials.py", "get", "a b"]), 7)
         command = run.call_args.args[0]
         self.assertIsInstance(command, list)
-        self.assertEqual(command, [str(self.python), "-I", "-B", str(self.root / "start.py"), "cli", "brain_vault.py",
-                                   "vault_credentials.py", "get", "a b"])
+        self.assertEqual(command, [str(self.python), *layout.python_flags(), str(self.root / "start.py"), "cli",
+                                   "brain_vault.py", "vault_credentials.py", "get", "a b"])
 
     def test_layout_error_exits_2_and_nothing_runs(self):
         error = portable_vault.CredentialError("layout.json cannot be read")
@@ -164,8 +167,8 @@ class SwitchWritesLauncher(unittest.TestCase):
         with mock.patch.object(switch, "AUTOSTART"):
             switch.apply(root, NAME)
         self.assertIsNone(launcher.stale(root))
-        self.assertIn(str(root / "python" / "3.13.7" / "python.exe"),
-                      (root / launcher.NAME).read_bytes().decode(launcher.ENCODING))
+        self.assertIn(str(layout.interpreter(root / "python" / "3.13.7")),
+                      (root / launcher.file_name()).read_bytes().decode(launcher.ENCODING))
 
 
 class CheckoutRefusal(unittest.TestCase):

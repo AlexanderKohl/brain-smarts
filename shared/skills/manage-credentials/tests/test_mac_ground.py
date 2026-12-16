@@ -27,7 +27,7 @@ SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(HERE))
 import mac_seams  # noqa: E402
-from mac_seams import BASE_KEYS, DEFAULT_PATH, TOOL_LINE, as_mac, key, users  # noqa: E402
+from mac_seams import BASE_KEYS, DEFAULT_PATH, TOOL_LINE, WINDOWS_BRANCH, as_mac, key, users  # noqa: E402
 from mac_seams import (ALLOWED_CALL_SITES, LATER_SLICES, OPTIONAL, SCRUBBED, TYPE_ONLY, scan_source,  # noqa: E402
                        scan_tree, scrubbed_files)
 import child_process  # noqa: E402
@@ -55,6 +55,7 @@ def pyfetch():
 
 # -- T1, T3: the recovery table -----------------------------------------------------------------------------------
 class RecoveryTable(unittest.TestCase):
+    @WINDOWS_BRANCH
     def test_t1_e25_windows_renders_every_row_byte_for_byte_beside_a_posix_rendering(self):
         windows = snapshot_body()
         self.assertEqual(recovery.markdown(start), windows)
@@ -79,19 +80,28 @@ class RecoveryTable(unittest.TestCase):
             posix = recovery.posix(recovery.rows(start)["checkout-not-proving"])
             mac_interpreter = recovery.repair("wrong-interpreter", start, python="P", script="S", args="")
         self.assertEqual(mac_interpreter, "Repair: start with P -I -S -B S")  # its posix step (answer 4)
-        self.assertEqual(recovery.repair("wrong-interpreter", start, python="P", script="S", args=""),
-                         "Repair: start with P -I -B S", "the Windows text unchanged")
         self.assertIn("chmod go-w {path}", posix["step"])
         self.assertNotIn("powershell", posix["step"].lower())
+
+    @WINDOWS_BRANCH
+    def test_t3_e26_the_windows_text_is_unchanged(self):
+        with as_mac(mac_seams.temporary(self, "t3-")):
+            recovery.repair("wrong-interpreter", start, python="P", script="S", args="")
+        self.assertEqual(recovery.repair("wrong-interpreter", start, python="P", script="S", args=""),
+                         "Repair: start with P -I -B S", "the Windows text unchanged")
 
 
 # -- T2 (layout part): the interpreter seam -----------------------------------------------------------------------
 class Interpreter(unittest.TestCase):
-    def test_t2_e1_interpreter_and_flags_on_both_systems(self):
+    @WINDOWS_BRANCH
+    def test_t2_e1_interpreter_and_flags_on_windows(self):
         folder = Path(mac_seams.temporary(self, "t2-")) / "python" / "3.13.9"
         self.assertEqual(layout.interpreter(folder), folder / "python.exe")
         self.assertEqual(layout.interpreter(folder, windowless=True), folder / "pythonw.exe")
         self.assertEqual(layout.python_flags(), ("-I", "-B"))
+
+    def test_t2_e1_interpreter_and_flags_on_a_mac(self):
+        folder = Path(mac_seams.temporary(self, "t2-")) / "python" / "3.13.9"
         self.assertEqual(layout.PYTHON_FLAGS, ("-I", "-B"))
         with as_mac(folder.parent.parent):
             self.assertEqual(layout.interpreter(folder), folder / "bin" / "python3.13")
@@ -472,6 +482,7 @@ class Dependencies(unittest.TestCase):
         with as_mac(self.home), self.assertRaises(deps.Refused):
             deps.pip_wheel(self.home / "no-python" / "bin" / "python3.13")
 
+    @WINDOWS_BRANCH
     def test_t9_e28_on_windows_pip_has_no_cache_flag_added(self):
         children = mac_seams.Children()
         with children.active(), mock.patch.object(deps, "pip_wheel", lambda python: Path("pip.whl")):

@@ -34,7 +34,7 @@ SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(HERE))
 import mac_seams  # noqa: E402
-from mac_seams import BASE_KEYS, TOOL_LINE, as_mac, key  # noqa: E402
+from mac_seams import BASE_KEYS, TOOL_LINE, WINDOWS_BRANCH, as_mac, key  # noqa: E402
 for _name in ("agent_update", "child_process", "install_confirm", "portable_vault", "secret_store.errors", "secret_window",
               "vault_agent", "vault_agent_runtime", "vault_broker_client", "vault_tray_autostart", "vaultctl",
               "vault_credentials"):
@@ -204,18 +204,20 @@ def mac_tray(home, environ=None):
     helper.callAfter = loop.call_after
     package = types.ModuleType("PyObjCTools")
     package.AppHelper = helper
-    windll = ctypes.windll
+    windll = getattr(ctypes, "windll", None)  # present on Windows only: elsewhere there is nothing to take away
     with as_mac(home, environ=environ) as mac, mock.patch.dict(sys.modules, {"PyObjCTools": package,
                                                                             "PyObjCTools.AppHelper": helper}):
         for name in ("vault_tray", "vault_tray_message", "vault_tray_mac"):
             sys.modules.pop(name, None)
-        del ctypes.windll
+        if windll is not None:
+            del ctypes.windll
         try:
             tray, message = importlib.import_module("vault_tray"), importlib.import_module("vault_tray_message")
             yield SimpleNamespace(mac=mac, loop=loop, tray=tray, message=message,
                                   dialogs=importlib.import_module("vault_tray_mac"))
         finally:
-            ctypes.windll = windll
+            if windll is not None:
+                ctypes.windll = windll
 
 
 @contextlib.contextmanager
@@ -283,12 +285,17 @@ def after_dashes(argv) -> list[str]:
 
 # -- T2 (agent_update's part), T15 ----------------------------------------------------------------------------------
 class Commands(unittest.TestCase):
-    def test_t2_e1_the_entry_command_on_both_systems(self):
-        home, root, _name = mac_seams.installed_mac_root(self)
+    @WINDOWS_BRANCH
+    def test_t2_e1_the_entry_command_on_windows(self):
+        _home, root, _name = mac_seams.installed_mac_root(self)
         python = root / "python" / mac_seams.PYTHON
         windows = agent_update.entry_command(root, "tray", [], windowless=True)
         self.assertEqual([Path(windows[0]), *windows[1:3], Path(windows[3]), *windows[4:]],
                          [python / "pythonw.exe", "-I", "-B", root / "start.py", "tray"])
+
+    def test_t2_e1_the_entry_command_on_a_mac(self):
+        home, root, _name = mac_seams.installed_mac_root(self)
+        python = root / "python" / mac_seams.PYTHON
         with as_mac(home):
             mac = agent_update.entry_command(root, "tray", [], windowless=True)
         self.assertEqual([Path(mac[0]), *mac[1:4], Path(mac[4]), *mac[5:]],
@@ -514,6 +521,8 @@ class UpdateWindow(unittest.TestCase):
         self.assertIs(self.window((3, "", "no Tk"), (0, "2.4.1\n", ""), function="ask")[0], True)
         self.assertIs(self.window((3, "", "no Tk"), (0, "2.4.1, text returned:2.4.1\n", ""), function="ask")[0], False)
 
+    @unittest.skipUnless((sys.platform, os.name == "nt") in start.STARTED_ON,
+                         "start.py runs on Windows and macOS only (FIRST02 elsewhere)")
     def test_t19_e20_start_py_prints_conf04_last_and_the_tray_reads_it_as_later(self):
         _home, root, _name = mac_seams.installed_mac_root(self)
 

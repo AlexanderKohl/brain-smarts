@@ -26,8 +26,10 @@ class CheckoutNotProvingNamesTheFix(unittest.TestCase):
         self.assertIn("as administrator", step)
         self.assertLess(step.index("to list"), step.index("-EnsureUsersRead -Apply"))
         self.assertTrue(step.endswith("then run first.py again"))
-        self.assertNotIn("—", step)
+        self.assertNotIn("\u2014", step)
 
+    @unittest.skipUnless(sys.platform == "win32", "repair() renders the Windows row on Windows only; off Windows "
+                                                  "the row's POSIX form (chmod go-w) is tested in test_mac_ground.py, T3")
     def test_the_repair_line_carries_the_command(self):
         line = recovery.repair("checkout-not-proving")
         self.assertIn(COMMAND, line)

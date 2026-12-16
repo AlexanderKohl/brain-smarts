@@ -8,6 +8,7 @@ only, and without an installed copy or its interpreter file the item is no and -
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -30,6 +31,9 @@ PATH_PYTHON = r"C:\Elsewhere\Python312\python.exe"  # a Python on the PATH: neve
 VERSION_NAME = "2.2.0-0123456789ab"
 SECRETS = ("ed25519-PRIVATE-fixture-key-material", "FINGERPRINT-aa11bb22cc33dd44", "ghp_fixtureTokenValue0123456789")
 LOCKED = sorted(deps.locked_names(deps.LOCK))
+# World is a Windows installed copy (python.exe, the user Path). Off Windows check lists a Mac's items instead, which
+# read and link /usr/local/bin/brain-vault and rewrite the login item: tested behind mac_seams in test_mac_vault.py, T25.
+WINDOWS_COPY = unittest.skipUnless(os.name == "nt", "a Windows installed copy: off Windows check lists the Mac's items")
 
 
 class Store:
@@ -145,6 +149,7 @@ class World:
         return code, text
 
 
+@WINDOWS_COPY
 class CheckItems(unittest.TestCase):
     def setUp(self):
         (Path(tempfile.gettempdir())).mkdir(exist_ok=True)
@@ -230,6 +235,7 @@ class CheckItems(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+@WINDOWS_COPY
 class CheckFix(unittest.TestCase):
     def test_fix_installs_only_the_missing_locked_names_by_hash(self):
         world = World(self, missing=[LOCKED[0]])

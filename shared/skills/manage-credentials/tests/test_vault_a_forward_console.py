@@ -23,7 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 import brain_vault  # noqa: E402
 import child_process  # noqa: E402
 import portable_vault  # noqa: E402
-from install import switch  # noqa: E402
+from install import layout, switch  # noqa: E402
 
 NAME = "1.0.0-aaaaaaaaaaaa"
 STREAMS = ("stdin", "stdout", "stderr", "capture_output", "creationflags", "startupinfo", "input")
@@ -59,7 +59,7 @@ def temporary(test):
 class ForwardKeepsTheConsole(unittest.TestCase):
     def setUp(self):
         self.root = temporary(self) / "vault"
-        self.python = self.root / "python" / "3.13.7" / "python.exe"
+        self.python = layout.interpreter(self.root / "python" / "3.13.7")  # python.exe on Windows, bin/python3.13 else
         self.python.parent.mkdir(parents=True)
         self.python.write_bytes(b"")
         (self.root / "start.py").write_text("", "utf-8")
@@ -67,7 +67,7 @@ class ForwardKeepsTheConsole(unittest.TestCase):
                         mock.patch.object(portable_vault, "installed_layout",
                                           return_value=SimpleNamespace(root=self.root)),
                         mock.patch.object(switch, "current_name", return_value=NAME),
-                        mock.patch.object(switch, "python_of", return_value=self.python.parent)):
+                        mock.patch.object(switch, "python_of", return_value=self.root / "python" / "3.13.7")):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -78,8 +78,8 @@ class ForwardKeepsTheConsole(unittest.TestCase):
         run.assert_called_once()
         argv = run.call_args.args[0]
         self.assertIsInstance(argv, list)
-        self.assertEqual(argv, [str(self.python), "-I", "-B", str(self.root / "start.py"), "cli", "brain_vault.py",
-                                "join", "--team", "a b"])
+        self.assertEqual(argv, [str(self.python), *layout.python_flags(), str(self.root / "start.py"), "cli",
+                                "brain_vault.py", "join", "--team", "a b"])
         options = run.call_args.kwargs
         self.assertIs(options.get("shell", False), False)
         for name in STREAMS:

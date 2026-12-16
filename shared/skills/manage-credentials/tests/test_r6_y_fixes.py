@@ -46,6 +46,9 @@ ENTRY = real_root.ENTRY
 USERS = "*S-1-5-32-545"
 OTHER = "S-1-5-21-1-1-1-1001"
 WINDOWS = real_root.WINDOWS
+# The owner and rights commands follow the host: takeown and icacls on Windows, chown and chmod elsewhere
+# (tests/test_mac_ground.py, T4).
+ICACLS = "takeown and icacls: the Windows commands, chosen by the host"
 CHANGED = [SCRIPTS / "install" / name for name in ("first.py", "migrate.py", "rollback.py", "recovery.py", "acl.py", "deps.py",
                                                     "start.py")]
 CHANGED += [SCRIPTS / "admin_page" / "proof.py", HERE / "real_root.py", Path(__file__)]
@@ -94,6 +97,7 @@ class StaticTest(unittest.TestCase):
             self.assertNotIn("\u2014", text, path.name)
             self.assertNotIn("sta" + "ff", text.lower(), path.name)
 
+    @unittest.skipUnless(os.name == "nt", ICACLS)
     def test_y2_the_owner_command_is_two_elevated_lines_and_the_reset_inside_the_root_only(self):
         root = Path("C:/") / "Users" / "someone" / ".portable-ai-brain" / "vault"
         sid = "S-1-5-21-9-9-9-1001"
@@ -115,6 +119,7 @@ class StaticTest(unittest.TestCase):
             self.assertIn("elevated", recovery.rows(start)[key]["step"], key)
             self.assertTrue(recovery.rows(start)[key]["final"], key)
 
+    @unittest.skipUnless(os.name == "nt", ICACLS)
     def test_y7_the_rights_command_for_an_inherited_entry_acts_on_the_path(self):
         root = Path("C:/") / "Users" / "someone" / ".portable-ai-brain" / "vault"
         above = root.parent

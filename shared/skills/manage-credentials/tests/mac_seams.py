@@ -6,6 +6,7 @@ system's answers replaced. Every value is invented.
                      modules (gid 80 for admin); os.geteuid/os.getuid 501; os.lstat/os.stat overridden from
                      Mac.modes, (mode, uid, gid) by path, every other existing path 0o700 (folder) or 0o600 (file),
                      uid 501, gid 20; symbolic links from Mac.links (os.path.islink, os.readlink, lstat S_IFLNK);
+                     paths in Mac.missing absent although this computer has them (/usr/local/bin on Linux);
                      os.umask, os.chmod and os.mkdir's mode recorded (never applied to the Windows files); os.environ a
                      case-sensitive copy, HOME (and, so that Path.home() agrees on a Windows host, USERPROFILE) set to
                      home; the POSIX signal names added.
@@ -15,7 +16,9 @@ system's answers replaced. Every value is invented.
   spawn_recorder     layout.SPAWN wrapped: each call's argv and declaration recorded, then passed on unchanged.
   Logs               what a module logs, wherever it writes: stderr, the logging module, vault_agent_runtime.log_tray.
 
-Nothing here opens a keychain, a socket or a real launchctl. Windows tests never enter as_mac."""
+Nothing here opens a keychain, a socket or a real launchctl. Windows tests never enter as_mac: no seam stands in
+for Windows on another system (a Windows path cannot be made there), so a test of a Windows branch is WINDOWS_BRANCH
+and runs on a Windows host only; the Mac tests run on every host (on Linux too, the test runners' system)."""
 from __future__ import annotations
 
 import ast
@@ -35,7 +38,7 @@ import time
 import types
 from pathlib import Path
 from typing import Any, Callable
-from unittest import mock
+from unittest import mock, skipUnless
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "scripts"
@@ -51,6 +54,8 @@ DEFAULT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 PRUNED = {"CREDENTIAL_WHEELHOUSE", "GH_TOKEN", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "LANG", "LC_ALL", "LC_CTYPE",
           "SSH_AUTH_SOCK", "TERM", "TMPDIR"}
 _HOST_PATH = type(Path())
+WINDOWS_BRANCH = skipUnless(os.name == "nt", "a Windows branch, chosen by the host (os.name, sys.platform): tested on "
+                                              "Windows; the Mac branch beside it runs on every host")
 
 
 def key(path: Any) -> str:
@@ -85,6 +90,7 @@ class Mac:
         self.umasks: list[int] = []
         self.chmods: list[tuple[str, int]] = []
         self.mkdirs: list[tuple[str, int]] = []
+        self.missing: set[str] = set()
         self.current_umask = 0o022
 
     def mode(self, path: Any, mode: int, uid: int = USER_UID, gid: int = USER_GID) -> None:
@@ -99,6 +105,11 @@ class Mac:
 
     def link(self, path: Any, target: str) -> None:
         self.links[key(path)] = target
+
+    def absent(self, path: Any) -> None:
+        """A path the Mac does not have, whether or not this computer has it (/usr/local/bin exists on Linux)."""
+        self.modes.pop(key(path), None)
+        self.missing.add(key(path))
 
     def chmod_of(self, path: Any) -> list[int]:
         return [mode for where, mode in self.chmods if where == key(path)]
@@ -129,6 +140,8 @@ def as_mac(home: Any, *, machine: str = "arm64", environ: dict[str, str] | None 
             target = mac.links[where]
             target = target if os.path.isabs(target) else os.path.join(os.path.dirname(where), target)
             return fake_stat(os.path.normpath(target), real, True)
+        if where in mac.missing:
+            raise FileNotFoundError(2, "No such file or directory", str(path))
         found = None
         try:
             found = real(path)

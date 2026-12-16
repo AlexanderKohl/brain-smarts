@@ -12,6 +12,7 @@ import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import io
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,7 @@ SKILL = HERE.parent
 SCRIPTS = SKILL / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from install import first, layout, migrate, mirror, pycopy, source, start, switch  # noqa: E402
+from install import first, layout, migrate, mirror, pycopy, pyfetch, source, start, switch  # noqa: E402
 from secret_store.errors import SecretStoreError  # noqa: E402
 from secret_store.repo import repo_lock  # noqa: E402
 
@@ -60,6 +61,12 @@ def git_env(folder: Path) -> dict:
     return env
 
 
+def python_folder() -> str:
+    """The private Python's folder first.private_python takes as there: this interpreter's version on Windows, the
+    pinned build's (pyfetch, card C3) elsewhere. Present and verified, nothing is copied or fetched."""
+    return first.python_name() if os.name == "nt" else pyfetch.pin(platform.machine()).folder
+
+
 def fake_offer():
     return types.SimpleNamespace(version="1.1.0", commit="b" * 40, author="Someone", date="2026-12-05",
                                  changed_files=("SKILL.md",), fingerprint="f" * 64, name="1.1.0-bbbbbbbbbbbb")
@@ -69,7 +76,7 @@ def fake_offer():
 class FirstConfirmsFirst(unittest.TestCase):
     def setUp(self):
         self.root = temporary(self, "r1b-root-")
-        (self.root / "python" / first.python_name()).mkdir(parents=True)
+        (self.root / "python" / python_folder()).mkdir(parents=True)
         self.events = []
         self.build = mock.Mock(side_effect=lambda *a, **k: self.events.append("build") or self.partial())
         self.check = mock.Mock(side_effect=lambda *a, **k: self.events.append("check") or [])
@@ -152,7 +159,7 @@ class FirstRecoversUnderItsLock(unittest.TestCase):
 
     def setUp(self):
         profile = temporary(self, "r1b-first-")
-        patcher = mock.patch.dict(os.environ, {"USERPROFILE": str(profile)})
+        patcher = mock.patch.dict(os.environ, {"USERPROFILE": str(profile), "HOME": str(profile)})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.root = layout.root(os.environ)

@@ -154,11 +154,17 @@ class AutostartScriptTextTests(unittest.TestCase):
             self.assertIn(name, text)
 
 
+# The private Python's interpreter follows the host (layout.interpreter): pythonw.exe on Windows, bin/python3.13 on a
+# Mac (Setup on an installed Mac: tests/test_mac_vault.py, T24).
+PYTHONW = "pythonw.exe is the Windows interpreter, chosen by the host"
+
+
 class SetupStoreTests(unittest.TestCase):
     def setup_for(self, installed, platform="win32"):
         brain = temporary(self, "brain-4d-")
         return setup_store.Setup(brain, say=lambda _text: None, platform=platform, installed=installed)
 
+    @unittest.skipUnless(os.name == "nt", PYTHONW)
     def test_the_windows_tray_starts_through_start_py_in_the_root(self):
         root = installed_root(self)
         with mock.patch.object(setup_store.child_process, "popen") as popen:
@@ -176,6 +182,7 @@ class SetupStoreTests(unittest.TestCase):
         self.assertIn("first.py", str(raised.exception))
         popen.assert_not_called()
 
+    @unittest.skipUnless(os.name == "nt", PYTHONW)
     def test_a_copy_missing_its_python_stops(self):
         root = installed_root(self)
         (root / "python" / PYTHON / "pythonw.exe").unlink()

@@ -327,19 +327,38 @@ def command_line(argv: list[str], root: Any) -> str:
 
 
 # The tokens each line leaves unquoted, so the page can quote a value typed into a form the way the line it
-# shows is quoted: portable_vault.installed_command's characters for an installed root, forms._PLAIN for a
-# checkout. tests/test_admin_page_form_dialog.py holds INSTALLED_PLAIN to installed_command's own quoting.
+# shows is quoted: portable_vault.installed_command's characters for an installed root (INSTALLED_PLAIN on
+# Windows, install.launcher's sh set elsewhere), forms.command_line's for a checkout.
+# tests/test_admin_page_form_dialog.py holds the page's quoting to each line's own.
 INSTALLED_PLAIN = "[A-Za-z0-9_.:=/@-]+"
 
 
-def plain_pattern(root: Any) -> str:
-    """The pattern of an unquoted token on command_line(argv, root); every other token is in single quotes
-    with ' doubled, the empty one included."""
-    if root is not None and (Path(str(root)) / "current.json").is_file():
-        return INSTALLED_PLAIN
-    from .forms import _PLAIN
+def _installed_line(root: Any) -> bool:
+    return root is not None and (Path(str(root)) / "current.json").is_file()
 
-    return _PLAIN.pattern
+
+def plain_pattern(root: Any) -> str:
+    """The pattern of an unquoted token on command_line(argv, root); every other token is in single quotes, the
+    empty one included, a ' inside written as quoting(root) says."""
+    if _installed_line(root):
+        if os.name == "nt":
+            return INSTALLED_PLAIN
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        from install import launcher
+
+        return launcher._SH_PLAIN.pattern
+    from .forms import _PLAIN, _POSIX_PLAIN
+
+    return _PLAIN.pattern if sys.platform == "win32" else _POSIX_PLAIN.pattern
+
+
+def quoting(root: Any) -> str:
+    """How command_line(argv, root) writes a ' inside a quoted token: "powershell" doubles it (''); "sh", the line
+    off Windows, closes the quote, escapes the ' and opens it again ('\\''). Each line's own test decides:
+    installed_command reads os.name, forms.command_line sys.platform."""
+    windows = os.name == "nt" if _installed_line(root) else sys.platform == "win32"
+    return "powershell" if windows else "sh"
 
 
 def update_offer(root: Path, git_env: dict[str, str], offer: Callable[..., Any] | None = None) -> dict | None:
