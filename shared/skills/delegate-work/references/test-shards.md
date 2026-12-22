@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-11T00:24:19+10:00
-updated: 2026-12-15T10:00:47+10:00
+updated: 2026-12-22T14:40:08+10:00
 owner: brain-owner
 ---
 
@@ -36,10 +36,9 @@ The mechanics' full suite runs in shards, with the same command on GitHub's runn
   reason it cannot run on the runner, in the form `N of M tests need Windows: <why>`; first
   `test_secret_store_round9.py`, whose tray tests import `vault_tray`, then the seventeen credential
   files whose every failure on the first runner run, commit 1f00357, needed Windows: Windows paths and
-  commands, `ctypes.windll`, `icacls`, `USERPROFILE`, and `start.py`, which refuses off Windows; and
-  `test_skill_version.py`, whose ledger test failed on the second run, commit 20cae3e, because the
-  fingerprint recorded on Windows hashes the files in case-insensitive path order and Linux sorts
-  them case-sensitively),
+  commands, `ctypes.windll`, `icacls`, `USERPROFILE`, and `start.py`, which refuses off Windows.
+  `test_skill_version.py` was left out until credential skill 2.4.3; its failure on Linux was a real
+  fault that stopped the first Mac install, so a reason to leave a file out is checked against macOS too),
   `shard_cost_mb`, `rerun_limit` 5, `file_timeout_seconds` 1800,
   `shard_margin_seconds` 300 and `weights` (seconds per file, written only by `weigh`).
 - **Held back from the runner.** Whole-file exclusion holds 365 tests in those 18 files back from the

@@ -10,7 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -73,6 +73,28 @@ class OnACopy(unittest.TestCase):
         before = skill_version.fingerprint()
         skill_version.LEDGER.write_text("{}", "utf-8")
         self.assertEqual(skill_version.fingerprint(), before)
+
+
+class TheSameOnEverySystem(unittest.TestCase):
+    """2.4.2's ledger, recorded on Windows, was refused on a Mac: the files were sorted as Path objects, which
+    ignore case on Windows only. Each system's Path order is put in place of this one's."""
+
+    NAMES = ["SKILL.md", "agents/openai.yaml", "scripts/a/b.py", "scripts/a-b.py", "scripts/B.py", "README.md"]
+    ORDER = ["agents/openai.yaml", "README.md", "scripts/a/b.py", "scripts/a-b.py", "scripts/B.py", "SKILL.md"]
+
+    def test_the_order_is_the_one_windows_gave(self):
+        self.assertEqual(sorted(self.NAMES, key=skill_version.file_order), self.ORDER)
+        self.assertEqual(sorted(self.NAMES, key=PureWindowsPath), self.ORDER)  # what 2.4.2 on Windows computes
+        self.assertNotEqual(sorted(self.NAMES, key=PurePosixPath), self.ORDER)  # what 2.4.2 on a Mac computed
+
+    def test_the_installer_and_the_ledger_agree_whatever_a_path_sorts_like(self):
+        from install import source
+        items = [(path.relative_to(skill_version.SKILL).as_posix(), path.read_bytes())
+                 for path in skill_version.product_files()]
+        expected = skill_version.recorded()["fingerprint"]
+        for system in (PurePosixPath, PureWindowsPath):
+            with self.subTest(system=system.__name__), mock.patch.object(source, "Path", system):
+                self.assertEqual(source._digest(list(reversed(items))), expected)
 
 
 class CommandsTest(unittest.TestCase):

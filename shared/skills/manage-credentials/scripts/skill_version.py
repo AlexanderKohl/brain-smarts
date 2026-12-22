@@ -34,11 +34,19 @@ def version() -> str:
     return found.group(1)
 
 
+def file_order(relative: str) -> tuple[list[str], str]:
+    """The sort key of a file in the fingerprint, from its path in the skill with forward slashes: part by part, in
+    lower case, then as written. Never a Path object's own order, which differs between Windows and macOS. It is the
+    order Windows gave up to 2.4.2, so a copy of that version still accepts a newer version's ledger."""
+    return relative.lower().split("/"), relative
+
+
 def product_files() -> list[Path]:
-    """Every file of the skill but the ledger and caches, in a fixed order."""
-    return sorted(path for path in SKILL.rglob("*")
-                  if path.is_file() and path != LEDGER and not _SKIPPED_PARTS & set(path.parts)
-                  and path.suffix != ".pyc")
+    """Every file of the skill but the ledger and caches, in the same order on every system (file_order)."""
+    return sorted((path for path in SKILL.rglob("*")
+                   if path.is_file() and path != LEDGER and not _SKIPPED_PARTS & set(path.parts)
+                   and path.suffix != ".pyc"),
+                  key=lambda path: file_order(path.relative_to(SKILL).as_posix()))
 
 
 def fingerprint() -> str:

@@ -35,6 +35,7 @@ from typing import Mapping
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import skill_version  # noqa: E402
 from install import layout, mirror  # noqa: E402
 
 SKILL_PATH = "shared/skills/manage-credentials"
@@ -107,10 +108,10 @@ def _refuse_compiled(name: str, commit: str | None = None) -> None:
 
 
 def _digest(items: list[tuple[str, bytes]]) -> str:
-    """skill_version.fingerprint's algorithm over (relative posix path, bytes): sorted as the Path objects
-    of this platform sort (part by part, case-folded on Windows), line endings made LF."""
+    """skill_version.fingerprint's algorithm over (relative posix path, bytes): sorted by its file_order, the
+    same on every system, line endings made LF."""
     digest = hashlib.sha256()
-    for relative, data in sorted(items, key=lambda item: Path(item[0])):
+    for relative, data in sorted(items, key=lambda item: skill_version.file_order(item[0])):
         digest.update(relative.encode("utf-8") + b"\0")
         digest.update(data.replace(b"\r\n", b"\n") + b"\0")
     return digest.hexdigest()
