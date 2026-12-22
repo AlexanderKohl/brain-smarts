@@ -756,6 +756,8 @@ above; they are listed so that the next reader of this file finds them. Modules:
   `ENDED_ANSWERED`, `ENDED_UNANSWERED` and `NEW_WORDS` (the suffix where a words window is shown);
   `brain_vault_join.py` `ENDED` matches `ENDED_UNANSWERED`, `ANSWERED_MARKS`, and names the older version only
   when no answer was seen; `secret_window.show_words` cancels every timer it armed before the window is destroyed.
+  On a Mac (2.4.4) `secret_window._run` draws a new window again and `_close` takes it off the screen before it is
+  destroyed; the first answer stands, whatever press was still queued.
 
 ### Stage 2a of the one-command join: the Allow window and the colleague's one join
 

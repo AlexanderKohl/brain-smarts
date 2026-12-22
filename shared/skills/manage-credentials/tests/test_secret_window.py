@@ -233,9 +233,9 @@ class ShowWordsTimerTest(unittest.TestCase):
             self.roots.append(root)
             return root
         module.Tk = tk
-        patcher = mock.patch.dict(sys.modules, {"tkinter": module})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (mock.patch.dict(sys.modules, {"tkinter": module}), mock.patch.object(secret_window, "MAC", False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def show(self, script, still_open=None):
         TimerRoot.script = staticmethod(script)
@@ -267,6 +267,71 @@ class ShowWordsTimerTest(unittest.TestCase):
         self.assertFalse(result)
         self.assertFalse(any(event[0] == "after_cancel" for event in root.events))
         self.assertIn(("destroy",), root.events)
+
+
+class MacRoot(TimerRoot):
+    """TimerRoot, recording what takes a window off a Mac's screen; queued is a press update() still delivers."""
+    queued = None
+
+    def withdraw(self):
+        self.events.append(("withdraw",))
+
+    def update(self):
+        self.events.append(("update",))
+        queued, MacRoot.queued = MacRoot.queued, None
+        if queued is not None:
+            queued()
+
+    def event_generate(self, name):
+        self.events.append(("event", name))
+
+    def winfo_children(self):
+        return []
+
+
+class MacWindowTest(ShowWordsTimerTest):
+    """2.4.4: on a Mac a closed window stood there frozen until the program ended, and the second window of a program
+    came up empty (reproduced on macOS 15 with the pinned Python). Every test of the class above runs too."""
+    def setUp(self):
+        super().setUp()
+        MacRoot.queued = None
+        for patcher in (mock.patch.object(secret_window, "MAC", True),
+                        mock.patch.object(sys.modules[__name__], "TimerRoot", MacRoot)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_show_words_cancels_the_first_timer_on_an_early_press(self):
+        _result, root = self.show(lambda _root: TimerWidget.buttons["They match"](), still_open=lambda: True)
+        self.assertLess(root.events.index(("after_cancel", "after#1")), root.events.index(("withdraw",)))
+
+    def test_show_words_cancels_the_rearmed_timer_and_arms_none_without_still_open(self):
+        _result, root = self.show(lambda _root: TimerWidget.buttons["They differ"]())
+        self.assertFalse(any(event[0] == "after_cancel" for event in root.events))
+
+    def test_the_window_leaves_the_screen_before_it_is_destroyed(self):
+        _result, root = self.show(lambda _root: TimerWidget.buttons["They match"]())
+        self.assertEqual(root.events[-3:], [("withdraw",), ("update",), ("destroy",)])
+
+    def test_the_window_is_drawn_again_after_it_opens(self):
+        def script(root):
+            for callback in list(root.pending.values()):
+                callback()
+            TimerWidget.buttons["They match"]()
+        _result, root = self.show(script)
+        self.assertEqual(root.events.count(("event", "<Expose>")), len(secret_window.REDRAW_MS))
+
+    def test_a_press_still_queued_never_changes_the_answer(self):
+        for first, second, expected in (("They differ", "They match", False), ("They match", "They differ", True)):
+            with self.subTest(first=first):
+                MacRoot.queued = lambda name=second: TimerWidget.buttons[name]()
+                result, root = self.show(lambda _root, name=first: TimerWidget.buttons[name]())
+                self.assertEqual(result, expected)
+                self.assertEqual(root.events.count(("destroy",)), 1)
+
+    def test_elsewhere_a_window_is_only_destroyed(self):
+        with mock.patch.object(secret_window, "MAC", False):
+            _result, root = self.show(lambda _root: TimerWidget.buttons["They match"]())
+        self.assertEqual(root.events, [("destroy",)])
 
 
 class FakeClock:
@@ -476,7 +541,7 @@ class ShowAllowTest(unittest.TestCase):
         real_gate = secret_window.AllowGate  # absent before the build: the test fails here
         gate = mock.patch.object(secret_window, "AllowGate", lambda clock=None: real_gate(clock=self.clock))
         tkinter = mock.patch.dict(sys.modules, {"tkinter": module})
-        for patcher in (gate, tkinter):
+        for patcher in (gate, tkinter, mock.patch.object(secret_window, "MAC", False)):
             patcher.start()
             self.addCleanup(patcher.stop)
 

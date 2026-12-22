@@ -64,6 +64,42 @@ def _tk():
     return tkinter, root
 
 
+MAC = sys.platform == "darwin"
+REDRAW_MS = (200, 1000)  # after a window opens on a Mac; the second look is for a slow one
+
+
+def _run(root: Any) -> None:
+    """root.mainloop(), with a redraw soon after the window opens on a Mac: there, the second window one program
+    opens (the enrolment words after the recovery words) stays empty until something makes Tk draw it. The redraw
+    moves, hides and focuses nothing."""
+    if MAC:
+        for delay in REDRAW_MS:
+            root.after(delay, lambda: _redraw(root))
+    root.mainloop()
+
+
+def _redraw(widget: Any) -> None:
+    widget.event_generate("<Expose>")
+    for child in widget.winfo_children():
+        _redraw(child)
+
+
+def _close(root: Any) -> None:
+    """Destroy the window. On a Mac it is taken off the screen first and that is carried out here (update): a program
+    that goes on working without a window never does it later, and the window would stand there, frozen, until the
+    program ends. update also delivers what was still queued for the window, so each window keeps its first answer."""
+    if MAC:
+        root.withdraw()
+        root.update()
+        try:
+            root.destroy()
+        except Exception as error:  # noqa: BLE001 - only Tk's own error: a queued press closed it during update
+            if type(error).__name__ != "TclError":
+                raise
+        return
+    root.destroy()
+
+
 def _dialog(
     title: str,
     intro: str,
@@ -76,6 +112,7 @@ def _dialog(
     entry), when given, runs once the window exists (vaultctl unlock --window passes activate)."""
     tkinter, root = _tk()
     result: list[list[str]] = []
+    answered: list[bool] = []  # the first answer stands (_close)
     try:
         root.title(title)
         root.resizable(False, False)
@@ -98,6 +135,8 @@ def _dialog(
                 entry.delete(0, "end")
 
         def ok(_event=None) -> None:
+            if answered:
+                return
             values = [entry.get() for entry in entries]
             problem = validate(values)
             if problem:
@@ -106,13 +145,17 @@ def _dialog(
                     clear()
                     entries[0].focus_set()
                 return
+            answered.append(True)
             result.append(values)
             clear()
-            root.destroy()
+            _close(root)
 
         def cancel(_event=None) -> None:
+            if answered:
+                return
+            answered.append(True)
             clear()
-            root.destroy()
+            _close(root)
 
         buttons = tkinter.Frame(frame)
         buttons.grid(row=len(labels) + 2, column=0, columnspan=2, sticky="e", pady=(10, 0))
@@ -129,7 +172,7 @@ def _dialog(
             entries[0].focus_set()
         if ready is not None:
             ready(root, entries[0] if entries else None)
-        root.mainloop()
+        _run(root)
     except tkinter.TclError as exc:
         raise CredentialError(NO_WINDOW) from exc
     return result[0] if result else None
@@ -203,6 +246,7 @@ def show_recovery_words(words: list[str]) -> bool:
     "I have stored these words" and presses OK; False on Cancel, Esc or close."""
     tkinter, root = _tk()
     confirmed: list[bool] = []
+    answered: list[bool] = []  # the first answer stands (_close)
     try:
         root.title("Recovery words")
         root.resizable(False, False)
@@ -237,15 +281,21 @@ def show_recovery_words(words: list[str]) -> bool:
             ok_button.configure(state="normal" if ticked.get() else "disabled")
 
         def ok(_event=None) -> None:
+            if answered:
+                return
             problem = check_words_stored(ticked.get())
             if problem:
                 message.configure(text=problem)
                 return
+            answered.append(True)
             confirmed.append(True)
-            root.destroy()
+            _close(root)
 
         def cancel(_event=None) -> None:
-            root.destroy()
+            if answered:
+                return
+            answered.append(True)
+            _close(root)
 
         tkinter.Checkbutton(frame, text="I have stored these words", variable=ticked,
                             command=changed).grid(row=rows, column=0, columnspan=4, sticky="w", pady=(8, 0))
@@ -261,7 +311,7 @@ def show_recovery_words(words: list[str]) -> bool:
         root.attributes("-topmost", True)
         root.lift()
         root.focus_force()
-        root.mainloop()
+        _run(root)
     except tkinter.TclError as exc:
         raise CredentialError(NO_WINDOW) from exc
     return bool(confirmed)
@@ -285,6 +335,7 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
     (design credential-one-command-join.md 10, finding 5: a newer request needs a fresh window)."""
     tkinter, root = _tk()
     matched: list[bool] = []
+    answered: list[bool] = []  # the first answer stands (_close)
     closed: list[bool] = []
     try:
         root.title(title)
@@ -300,21 +351,27 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
 
         timer: list = [None]  # the pending still_open check, cancelled before the window goes (no Tk after noise)
 
-        def _close() -> None:
+        def close_window() -> None:
             if timer[0] is not None:
                 try:
                     root.after_cancel(timer[0])
                 except tkinter.TclError:
                     pass
                 timer[0] = None
-            root.destroy()
+            _close(root)
 
         def match(_event=None) -> None:
+            if answered:
+                return
+            answered.append(True)
             matched.append(True)
-            _close()
+            close_window()
 
         def differ(_event=None) -> None:
-            _close()
+            if answered:
+                return
+            answered.append(True)
+            close_window()
 
         if compare:
             tkinter.Button(buttons, text="They match", width=12, command=match).pack(side="left", padx=4)
@@ -329,7 +386,7 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
                     timer[0] = root.after(STILL_OPEN_POLL_MS, check)
                 else:
                     closed.append(True)
-                    _close()
+                    close_window()
 
             timer[0] = root.after(STILL_OPEN_POLL_MS, check)
         root.bind("<Escape>", close)
@@ -337,7 +394,7 @@ def show_words(title: str, words: list[str], intro: str = COMPARE_WORDS, compare
         root.attributes("-topmost", True)
         root.lift()
         root.focus_force()
-        root.mainloop()
+        _run(root)
     except tkinter.TclError as exc:
         raise CredentialError(NO_WINDOW) from exc
     return bool(matched) and not closed
@@ -422,17 +479,17 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
         buttons.pack(anchor="e")
         state = {"allow": "disabled"}
 
-        def _close() -> None:
+        def close_window() -> None:
             for name in list(timers):
                 try:
                     root.after_cancel(timers.pop(name))
                 except tkinter.TclError:
                     pass
-            root.destroy()
+            _close(root)
 
         def refuse(_event=None) -> None:
             closed.append(True)
-            _close()
+            close_window()
 
         def disarm(_event=None) -> None:
             gate.reset()
@@ -454,7 +511,7 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
                 return
             allowed.append(True)
             closed.append(True)
-            _close()
+            close_window()
 
         refuse_button = tkinter.Button(buttons, text=REFUSE, width=10, command=refuse, default="active")
         refuse_button.pack(side="left", padx=4)
@@ -511,7 +568,7 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
         root.bind("<FocusOut>", disarm)  # only ever disarms; arming is the poll's alone
         root.protocol("WM_DELETE_WINDOW", refuse)
         refuse_button.focus_set()
-        root.mainloop()
+        _run(root)
     except tkinter.TclError as exc:
         raise CredentialError(NO_WINDOW) from exc
     return bool(allowed)
