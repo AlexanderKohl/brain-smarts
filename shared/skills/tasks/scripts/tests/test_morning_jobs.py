@@ -3,6 +3,7 @@ reported in one line; a failure or a timeout is reported and never stops the nex
 or invalid config is no jobs and one line."""
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -107,6 +108,28 @@ class MorningJobsTest(unittest.TestCase):
         self.assertTrue(nested.timed_out)
         self.assertEqual(nested.last_line, "parent up", "the pipe closed, so the child was killed too")
         self.assertLess(time.monotonic() - clock, morning_jobs.COLLECT_AFTER_KILL_S + 5)
+
+    @unittest.skipUnless(sys.platform == "win32", "console windows are a Windows matter")
+    def test_nothing_started_from_pythonw_opens_a_window(self):
+        # The scheduler's own interpreter, which has no console: a job, and what that job starts.
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        if not pythonw.is_file():
+            self.skipTest("no pythonw.exe beside this interpreter")
+        (self.root / "probe.py").write_text(
+            "import ctypes\n"
+            "print('window', ctypes.windll.kernel32.GetConsoleWindow() or 0, flush=True)\n", encoding="utf-8")
+        (self.root / "nested.py").write_text(
+            "import subprocess, sys\nsubprocess.run([sys.executable, 'probe.py'])\n", encoding="utf-8")
+        self.write_config({"jobs": [
+            {"name": "direct-example", "command": ["python", "probe.py"], "timeout_s": 60},
+            {"name": "nested-example", "command": ["python", "nested.py"], "timeout_s": 60}]})
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                "import morning_jobs, scheduled_review; root = Path(sys.argv[2]); "
+                "lines = [r.last_line for r in morning_jobs.run_jobs(root)[0]]; "
+                "lines += [scheduled_review.run(root, name) for name in ('probe.py', 'nested.py')]; "
+                "(root / 'seen.txt').write_text('|'.join(lines))")
+        subprocess.run([str(pythonw), "-c", code, str(SCRIPTS), str(self.root)], check=True, timeout=120)
+        self.assertEqual((self.root / "seen.txt").read_text(), "|".join(["window 0"] * 4))
 
     def test_a_job_that_cannot_start_is_reported_and_the_next_still_runs(self):
         self.write_config({"jobs": [

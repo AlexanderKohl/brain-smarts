@@ -43,6 +43,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import morning_jobs  # noqa: E402
+from morning_jobs import NO_WINDOW, console_python  # noqa: E402
 
 TASK_NAME = "BrainScheduledReview"
 DAILY_AT = "07:00"
@@ -72,8 +73,8 @@ def owner_brain_root(root: Path) -> Path:
 def run(root: Path, *args: str) -> str:
     # A Windows child writes to a pipe in the console code page unless told otherwise.
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-    result = subprocess.run([sys.executable, *args], cwd=root, capture_output=True, text=True, env=env,
-                            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+    result = subprocess.run([console_python(), *args], cwd=root, capture_output=True, text=True, env=env,
+                            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     return (result.stdout + result.stderr).strip()
 
 
@@ -84,9 +85,10 @@ def freshness(root: Path) -> list[str]:
         path = root / folder
         if not (path / ".git").exists():
             continue
-        fetch = subprocess.run(["git", "fetch", "--quiet", "origin"], cwd=path, capture_output=True, text=True)
+        fetch = subprocess.run(["git", "fetch", "--quiet", "origin"], cwd=path, capture_output=True, text=True,
+                               creationflags=NO_WINDOW)
         counts = subprocess.run(["git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"], cwd=path,
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, creationflags=NO_WINDOW)
         if counts.returncode != 0:
             lines.append(f"- {label}: no upstream to compare with")
             continue
@@ -193,7 +195,7 @@ def notify(title: str, message: str) -> bool:
     else:
         return False
     env = {**os.environ, "BRAIN_TITLE": title, "BRAIN_MESSAGE": message}
-    return subprocess.run(command, env=env, capture_output=True).returncode == 0
+    return subprocess.run(command, env=env, capture_output=True, creationflags=NO_WINDOW).returncode == 0
 
 
 LAUNCHD_LABEL = "local.brain.scheduled-review"

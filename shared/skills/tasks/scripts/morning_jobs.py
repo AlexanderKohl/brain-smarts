@@ -13,6 +13,11 @@ after it; a timeout kills the job and every process it started. A command whose 
 `python` or `python3` runs with the interpreter running the review, so the scheduler's PATH does
 not choose it.
 
+No window opens: the scheduler starts the review with `pythonw.exe`, which has no console, and
+Windows gives every console program such a process starts a new window of its own. Each program is
+therefore started with NO_WINDOW, which gives it a console nobody sees, and Python runs as
+`python.exe` (`console_python`), so that everything the program starts in turn shares that console.
+
 Imported by scheduled_review.py; standard library only.
 """
 from __future__ import annotations
@@ -36,6 +41,15 @@ MAX_TIMEOUT_S = 24 * 60 * 60
 COLLECT_AFTER_KILL_S = 10
 LAST_LINE_CHARS = 200
 PYTHON_WORDS = ("python", "python3")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 0 outside Windows
+
+
+def console_python() -> str:
+    """The `python.exe` beside a `pythonw.exe`, else the interpreter running this. NO_WINDOW does
+    nothing for `pythonw.exe`: it would have no console to share, and its own children would open windows."""
+    exe = Path(sys.executable)
+    console = exe.with_name("python.exe")
+    return str(console if exe.name.lower() == "pythonw.exe" and console.is_file() else exe)
 
 
 @dataclass
@@ -146,7 +160,8 @@ def _kill_tree(process: subprocess.Popen) -> None:
     """Kill the job and every process it started: a job's real work is often in a child of its
     own (a credential wrapper around a script), and a pipe held open by a survivor would block."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True,
+                       creationflags=NO_WINDOW)
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -157,7 +172,7 @@ def _kill_tree(process: subprocess.Popen) -> None:
 
 def _start(command: list[str], root: Path, env: dict[str, str]) -> subprocess.Popen:
     # Its own process group (Windows) or session (POSIX), so a timeout can kill the whole tree.
-    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW} if sys.platform == "win32"
              else {"start_new_session": True})
     return subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", **group)
@@ -165,7 +180,7 @@ def _start(command: list[str], root: Path, env: dict[str, str]) -> subprocess.Po
 
 def run_job(root: Path, job: Job, log_dir: Path) -> Result:
     """Run one job from the brain root, write its log, and say what happened; never raises."""
-    command = [sys.executable, *job.command[1:]] if job.command[0] in PYTHON_WORDS else job.command
+    command = [console_python(), *job.command[1:]] if job.command[0] in PYTHON_WORDS else job.command
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     started = datetime.now().astimezone().isoformat(timespec="seconds")
     clock = time.monotonic()
