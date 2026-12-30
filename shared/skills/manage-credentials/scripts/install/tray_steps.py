@@ -91,6 +91,15 @@ def cli_status(root: Path) -> tuple[int, str]:
     return done_.returncode, (lines[-1] if lines else f"exit code {done_.returncode}")
 
 
+def remove_partial(root: Path, name: str) -> None:
+    """The partial folder of the offered version, if a former run left one: nothing installed stays."""
+    import shutil
+
+    partial = root / "versions" / f"{name}.partial"
+    if partial.exists():
+        shutil.rmtree(partial, ignore_errors=True)
+
+
 def launch_tray(root: Path, args: list) -> Any:
     """start.py tray started from the root, detached, as agent_update.launch_tray does, in _environment()."""
     import agent_update

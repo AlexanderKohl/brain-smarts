@@ -28,6 +28,10 @@ EXTERNAL_MODULES = EXTERNAL_MODULES | {
 EXTERNAL_SYMBOLS.update({
     ("shutil", "install/deps.py"): ("copyfile", "copytree", "ignore_patterns", "rmtree"),
     ("shutil", "install/pyfetch.py"): ("copyfile", "copyfileobj", "rmtree"),
+    ("shutil", "install/packages.py"): ("rmtree",),
+    ("shutil", "install/tray_steps.py"): ("rmtree",),
+    ("subprocess", "install/packages.py"): ("DEVNULL", "SubprocessError", "run"),
+    ("tempfile", "install/packages.py"): ("mkdtemp",),
     ("subprocess", "install/layout.py"): ("PIPE", "Popen", "run"),
     ("subprocess", "vault_tray_mac.py"): ("DEVNULL", "PIPE", "TimeoutExpired"),
     ("urllib.request", "install/pyfetch.py"): ("urlopen",),
@@ -35,6 +39,10 @@ EXTERNAL_SYMBOLS.update({
 NO_CREDENTIAL_EXTERNAL.update({
     ("shutil", "install/deps.py"): "copies the previous version's site-packages when the lock is unchanged, and on a "
                                    "Mac the previous lock (copyfile)",
+    ("shutil", "install/packages.py"): "removes the folder of the installer's own packages when it ends",
+    ("shutil", "install/tray_steps.py"): "removes the partial folder of a version the person did not accept",
+    ("subprocess", "install/packages.py"): "this Python's pip, once, for the pinned packages the installer itself needs",
+    ("tempfile", "install/packages.py"): "the folder those packages go into, open to this person only",
     ("shutil", "install/pyfetch.py"): "a given archive copied in, the download written, a failed partial folder removed",
     ("subprocess", "install/layout.py"): "spawn: every child of the installed copy on a Mac, the person's own command "
                                          "included, with the environment the caller gives and the signals reset; it "
@@ -75,6 +83,7 @@ NO_CREDENTIAL.update({
     "vault_tray_mac.py": "the tray on a Mac: osascript dialogs and the unlock child (vaultctl unlock --window), "
                          "which sends the passphrase to the agent itself; the tray never sees a value",
     "install/autostart_mac.py": "the login item: the plist's paths and PATH, launchctl bootstrap and bootout",
+    "install/packages.py": "the packages the installer itself needs on a Python that has none, for one run",
     "install/pyfetch.py": "the pinned private Python: download, size and SHA-256 check, safe extraction, a probe",
 })
 NO_CREDENTIAL_EXTERNAL[("subprocess", "vault_tray_mac.py")] = (

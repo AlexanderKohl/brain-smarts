@@ -341,8 +341,7 @@ STAGE4_EXTERNAL_SYMBOLS: dict[tuple[str, str], tuple[str, ...]] = {
     (_SH, "install/prune.py"): ("rmtree",),
     (_SH, "install/pycopy.py"): ("copytree", "rmtree"),
     (_SH, "install/source.py"): ("rmtree",),
-    # fix rounds 1 to 9: the build moved from start.py to rollback.py; first.py removes a failed private Python
-    (_SH, "install/first.py"): ("rmtree",),
+    # fix rounds 1 to 9: the build moved from start.py to rollback.py
     (_SH, "install/rollback.py"): ("rmtree",),
     # install.lock with the standard library, before anything but the boot modules is verified (round 1)
     ("fcntl", "install/start.py"): ("LOCK_EX", "LOCK_NB", "LOCK_UN", "flock"),

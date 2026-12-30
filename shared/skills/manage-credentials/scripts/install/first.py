@@ -511,15 +511,6 @@ def recover_switch(root: Path, say: Callable[[str], None]) -> None:
                        f"{_repair('journal-refused')}"])
 
 
-def remove_partial(root: Path, name: str) -> None:
-    """The partial folder of the offered version, if a former run left one: nothing installed stays."""
-    import shutil
-
-    partial = root / "versions" / f"{name}.partial"
-    if partial.exists():
-        shutil.rmtree(partial, ignore_errors=True)
-
-
 def private_python(root: Path, say: Callable[[str], None], *, repairing: bool = False, archive: str | None = None) -> Path:
     """root\\python\\<this interpreter's version>, copied when absent. One that fails its manifest is moved
     aside (python\\<name>.aside.<stamp>, kept by the tray as a version's aside folder is) and copied again
@@ -591,7 +582,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     switch, or the install (steps 4 to 6), the move (7), the switch (8) and the finish (9). places is None once the
     journal holds `launched` (round 7, Z1): no old place is read, and a first install then builds, switches and
     runs the finish again, with the layout written from the typed URL before the fetch."""
-    from install import layout, migrate, mirror, source, start, switch, tools
+    from install import layout, migrate, mirror, source, start, switch, tools, tray_steps
 
     pins = getattr(args, "expect", None)
     recover_switch(root, say)
@@ -677,7 +668,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
                        f"{_repair('no-offer')}"])
     lines = start.offer_lines(offer) + [f"  fingerprint {offer.fingerprint}"]
     if not start.ask_typed(offer.version, lines, ask=(lambda _p: offer.version) if pins else ask, say=say):  # before any build
-        remove_partial(root, offer.name)
+        tray_steps.remove_partial(root, offer.name)
         say("Nothing installed.")
         return REFUSED
     say(f"Building {offer.name} ...")
@@ -781,6 +772,12 @@ def main(argv: list[str] | None = None) -> int:
             problems = [str(exc)]
         if problems:
             raise Refused([*problems, _repair("checkout-not-proving")])
+        from install import packages
+
+        try:  # the store's own packages, for this run, on a computer whose Python has none (2.5.0)
+            packages.ensure(print)
+        except packages.Refused as exc:
+            raise Refused([str(exc)]) from None
         places = settled_places(brain_root, proof)
         if places is not None:  # None once the journal holds `launched`: no old place is proved (round 7, Z1)
             problems = proof.prove(clone_paths(places))  # strictly: what moves into the root (N6)
