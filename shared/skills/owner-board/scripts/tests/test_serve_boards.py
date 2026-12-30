@@ -195,6 +195,23 @@ class MemoryStatusTests(unittest.TestCase):
         self.assertTrue(status["error"])
         self.assertNotIn(str(plain), status["error"])    # git's own words, with paths, stay on the server
 
+    @unittest.skipUnless(sys.platform == "win32", "console windows are a Windows matter")
+    def test_git_started_from_pythonw_opens_no_window(self):
+        # The log-on task runs the server under pythonw, which has no console. The git alias shares
+        # git's own console, so the window it sees is the one git was given; 0 means none.
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        if not pythonw.is_file():
+            self.skipTest("no pythonw.exe beside this interpreter")
+        probe, seen = self.base / "probe.py", self.base / "seen.txt"
+        probe.write_text("import ctypes\nprint('window', ctypes.windll.kernel32.GetConsoleWindow() or 0)\n", encoding="utf-8")
+        alias = "alias.probe=!'%s' '%s'" % (Path(sys.executable).as_posix(), probe.as_posix())
+        git(self.base, "init", "-q", str(self.base / "repo"))
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import serve_boards; "
+                "Path(sys.argv[4]).write_text(serve_boards._git(Path(sys.argv[2]), '-c', sys.argv[3], 'probe').strip())")
+        subprocess.run([str(pythonw), "-c", code, str(Path(serve_boards.__file__).parent), str(self.base / "repo"),
+                        alias, str(seen)], check=True, timeout=60)
+        self.assertEqual(seen.read_text(), "window 0")
+
     def test_a_git_that_hangs_is_stopped_and_reported(self):
         repo = MemoryCheckout(self.base)
         with mock.patch.object(serve_boards.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 5)):

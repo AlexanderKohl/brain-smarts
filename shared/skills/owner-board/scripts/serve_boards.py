@@ -74,6 +74,8 @@ STATUS_PATH = "/_boards-status.json"
 UPSTREAM = "origin/main"
 MAX_CHANGED = 20
 GIT_TIMEOUT = 5
+# The log-on task runs this under pythonw, which has no console: without this each git call opens a window.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)     # 0 outside Windows
 PORT_TAKEN = {errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", errno.EADDRINUSE), 10048, 10013}
 
 
@@ -84,7 +86,8 @@ class GitFailed(Exception):
 def _git(folder: Path, *args: str) -> str:
     try:
         out = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT)
+                             encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT,
+                             creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise GitFailed("git " + args[0] + " took longer than " + str(GIT_TIMEOUT) + " seconds")
     except OSError:
