@@ -201,7 +201,7 @@ def proof_paths(brain_root: Path, places: dict[str, Path] | None) -> list[Path]:
     paths = [Path(sys.executable), Path(sys.executable).parent, Path(sys.base_prefix), Path(sys.base_exec_prefix)]
     if os.name != "nt":
         paths = [real for path in paths for real in load_proof().real_paths(path)]
-    paths += [SKILL, SCRIPTS]
+    paths += [SKILL, SCRIPTS, *sorted(SKILL.glob("requirements*"))]  # the pins packages.py goes by, too
     for folder, folders, files in os.walk(SCRIPTS, followlinks=False):
         folders.sort()
         paths += [Path(folder) / name for name in folders]

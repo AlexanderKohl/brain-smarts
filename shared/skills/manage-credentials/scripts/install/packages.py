@@ -7,8 +7,8 @@ Python that reads the keys is also what the macOS Keychain asks about again and 
 ensure(say) returns at once when they are there. Else it puts the skill's own pinned set into a new folder only this
 person can open, adds the folder to this process's import path, and removes it when the process ends. The installed
 copy never uses it: it has a Python and packages of its own (pyfetch or pycopy, and deps). Called by first.py once the
-checkout is proved, so the pins read here are the proved checkout's. With a lock (Windows, and a Mac whose chip has a
-committed one) every file is checked against its hash. Standard library only."""
+checkout is proved, its pin files included, and every file is checked against the hash of the committed lock of this
+computer; without a lock nothing is fetched. Standard library only."""
 from __future__ import annotations
 
 import atexit
@@ -36,12 +36,13 @@ def missing() -> list[str]:
     return [name for name in NEEDED if importlib.util.find_spec(name) is None]
 
 
-def pins(skill: Path) -> tuple[Path, bool]:
-    """(the file of pinned names, whether it carries hashes) for this computer."""
-    if os.name == "nt":
-        return skill / "requirements.lock", True
-    lock = skill / f"requirements-darwin-{platform.machine()}.lock"
-    return (lock, True) if lock.is_file() else (skill / "requirements-darwin.txt", False)
+def pins(skill: Path) -> Path:
+    """The committed lock of this computer: names, versions and hashes. Refused when there is none for its chip."""
+    lock = skill / ("requirements.lock" if os.name == "nt" else f"requirements-darwin-{platform.machine()}.lock")
+    if not lock.is_file():
+        raise Refused(f"the skill has no {lock.name}, so the packages the installer needs cannot be checked. Repair: ask "
+                      "whoever publishes the skill for a version with the lock of this chip")
+    return lock
 
 
 def _pip(argv: list[str]) -> Any:
@@ -59,12 +60,12 @@ def ensure(say: Callable[[str], None], *, skill: Path | None = None, run: Callab
     """The folder the packages were put in, or None when nothing was missing."""
     if not missing():
         return None
-    source, hashed = pins(skill or Path(__file__).resolve().parents[2])
+    source = pins(skill or Path(__file__).resolve().parents[2])
     folder = Path(tempfile.mkdtemp(prefix="vault-install-"))
     atexit.register(shutil.rmtree, folder, ignore_errors=True)
     say("Fetching the packages the installer needs (used for this install only) ...")
     argv = [sys.executable, "-m", "pip", "install", "--isolated", "--quiet", "--disable-pip-version-check", "--no-input",
-            "--no-deps", "--no-compile", "--only-binary=:all:", *(["--require-hashes"] if hashed else []),
+            "--no-deps", "--no-compile", "--only-binary=:all:", "--require-hashes",
             "--target", str(folder), "-r", str(source)]
     try:
         done = run(argv)
@@ -74,7 +75,7 @@ def ensure(say: Callable[[str], None], *, skill: Path | None = None, run: Callab
     if why:
         raise Refused(f"the packages of {source.name} could not be fetched: {why}. Repair: check the internet "
                       "connection, then run first.py again")
-    sys.path.insert(1, str(folder))
+    sys.path.append(str(folder))  # last: nothing in it stands in for the standard library or the checkout
     importlib.invalidate_caches()
     if missing():
         raise Refused(f"{', '.join(missing())} still cannot be imported by {sys.executable}. Repair: run first.py with "

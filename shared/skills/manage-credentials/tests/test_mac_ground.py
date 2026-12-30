@@ -398,7 +398,8 @@ class Dependencies(unittest.TestCase):
         for name in ("cffi", "cryptography", "keyring", "pillow", "pycparser", "pyobjc-core", "pyobjc-framework-cocoa",
                      "pyobjc-framework-quartz", "pystray"):
             self.assertIn(name, names)
-        self.assertFalse(list(SCRIPTS.parent.glob("requirements-darwin-*.lock")), "no Mac lock at build time (M6)")
+        self.assertEqual(sorted(path.name for path in SCRIPTS.parent.glob("requirements-darwin-*.lock")),  # 2.5.3: committed
+                         ["requirements-darwin-arm64.lock", "requirements-darwin-x86_64.lock"])
         self.assertEqual(deps.lock_name("win32", "AMD64"), "requirements.lock")
         self.assertEqual(deps.lock_name("darwin", "arm64"), "requirements-darwin-arm64.lock")
         self.assertEqual(deps.lock_name("darwin", "x86_64"), "requirements-darwin-x86_64.lock")

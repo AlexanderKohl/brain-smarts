@@ -28,6 +28,8 @@ class Packages(unittest.TestCase):
         return run
 
     def ensure(self, missing, run):
+        for name in ("requirements.lock", f"requirements-darwin-{packages.platform.machine()}.lock"):
+            (self.skill / name).write_text("", "utf-8")
         with mock.patch.object(packages, "missing", side_effect=missing), \
                 mock.patch.object(packages.atexit, "register") as registered:
             try:
@@ -45,23 +47,30 @@ class Packages(unittest.TestCase):
         argv = self.calls[0]
         self.assertEqual(argv[:4], [sys.executable, "-m", "pip", "install"])
         self.assertEqual(argv[argv.index("--target") + 1], str(folder))
-        for flag in ("--isolated", "--no-deps", "--only-binary=:all:"):
+        for flag in ("--require-hashes", "--isolated", "--no-deps", "--only-binary=:all:"):
             self.assertIn(flag, argv)
-        self.assertIn(str(folder), sys.path)
+        self.assertEqual(sys.path[-1], str(folder))  # it stands in for nothing of the standard library
         registered.assert_called_once()
         self.assertFalse(folder.exists())
 
-    def test_a_lock_is_used_with_its_hashes_and_only_a_mac_without_one_goes_by_names(self):
-        for system, machine, lock, expected in (("nt", "AMD64", None, ("requirements.lock", True)),
-                                                ("posix", "arm64", None, ("requirements-darwin.txt", False)),
-                                                ("posix", "arm64", "arm64", ("requirements-darwin-arm64.lock", True)),
-                                                ("posix", "x86_64", "arm64", ("requirements-darwin.txt", False))):
-            if lock:
-                (self.skill / f"requirements-darwin-{lock}.lock").write_text("", "utf-8")
+    def test_only_a_committed_lock_is_used(self):
+        for system, machine, name in (("nt", "AMD64", "requirements.lock"),
+                                      ("posix", "arm64", "requirements-darwin-arm64.lock")):
             with mock.patch.object(packages, "os", SimpleNamespace(name=system)), \
                     mock.patch.object(packages.platform, "machine", return_value=machine):
-                source, hashed = packages.pins(self.skill)
-            self.assertEqual((source.name, hashed), expected)
+                with self.assertRaisesRegex(packages.Refused, name):
+                    packages.pins(self.skill)
+                (self.skill / name).write_text("", "utf-8")
+                self.assertEqual(packages.pins(self.skill).name, name)
+
+    def test_the_skill_ships_a_lock_for_both_mac_chips_and_the_checkout_proof_covers_it(self):
+        from install import deps, first
+        for chip in deps.MAC_MACHINES:
+            lock = first.SKILL / f"requirements-darwin-{chip}.lock"
+            names = {line.split("==")[0] for line in lock.read_text("utf-8").splitlines() if "==" in line}
+            self.assertEqual({deps._canonical(name) for name in names}, set(deps.pinned(first.SKILL / "requirements-darwin.txt")))
+            self.assertEqual(lock.read_text("utf-8").count("--hash=sha256:"), len(names))
+            self.assertIn(lock, first.proof_paths(first.find_brain_root(), None))
 
     def test_a_failure_says_what_to_do(self):
         with self.assertRaisesRegex(packages.Refused, "no route.*check the internet"):

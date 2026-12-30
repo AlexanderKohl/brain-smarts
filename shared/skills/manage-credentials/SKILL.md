@@ -9,7 +9,7 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.5.2
+  version: 2.5.3
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
   updated: 2026-12-16T19:30:00+10:00
@@ -1059,9 +1059,10 @@ source only.
   checkout (CPython 3.13: `brew install python@3.13`), then the join line; the join line does not install the
   copy. The copy's Python is a `python-build-standalone` CPython 3.13 pinned by URL and SHA-256 in
   `scripts/install/python-pins.json` (`--python-archive <file>` installs from a file already downloaded), run
-  with `-I -S -B`. Its packages are the exact set of `requirements-darwin.txt`; the first Mac of each chip
-  resolves their hashes once into `requirements-darwin-<chip>.lock` in the version folder, which is then
-  reviewed and committed into the skill, and every later install uses it with `--require-hashes`. Outside
+  with `-I -S -B`. Its packages are the exact set of `requirements-darwin.txt`, installed with
+  `--require-hashes` from the committed lock of the chip, `requirements-darwin-arm64.lock` or `-x86_64.lock` (2.5.3).
+  When the person's own Python lacks what the installer needs, `first.py` fetches it from the same lock into a folder of
+  that run (`scripts/install/packages.py`), so nobody builds an environment by hand. Outside
   the root, a folder of the `admin` group writable by that group (a Homebrew folder) passes the proof for
   the tools and the checkout only; inside the root nothing is relaxed. The login item is the LaunchAgent
   plist with `PATH` from `runtime/tool-path`, rewritten by every switch and rollback. Before 2.4.0 is called

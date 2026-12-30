@@ -957,7 +957,8 @@ them in a terminal of their own. The steps below are then not needed; go on once
 every item.
 
 **A person on their own.** After a yes, the agent installs the version the original has published, pinned by
-`upstream`'s own record, so nothing is typed back:
+`upstream`'s own record, so nothing is typed back. A brain with no `upstream` (its owner publishes the originals) takes
+the pin from its own `origin/main`: read `origin` for `upstream` in the first command.
 
 ```powershell
 cd C:\dev\brain
@@ -1009,8 +1010,7 @@ python shared/skills/manage-credentials/scripts/vault_credentials.py put-entry -
   --entry <entry> --secret <field> [--secret <field> ...] [--empty-json oauth_token_json]
 ```
 
-**You do:** paste each value into its field of the window and press OK. While the tray is
-unlocked the window asks for nothing else; when it is locked, it also asks for the passphrase.
+**You do:** paste each value into its field of the window and press OK. The window asks for nothing else.
 
 Every `put-entry` command in the skills below runs this way: the agent runs it with `--window`
 added, and the person pastes into the window, never into the chat. Without a window, the person
