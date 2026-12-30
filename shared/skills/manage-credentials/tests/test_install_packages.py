@@ -1,7 +1,6 @@
 """2.5.0: the installer fetches the packages it needs on a computer whose Python has none. Found by the Mac rehearsal:
 on a clean Mac first.py ended in ModuleNotFoundError. No network here: pip is a stand-in."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,8 +22,8 @@ class Packages(unittest.TestCase):
         self.skill = Path(folder.name)
 
     def pip(self, code=0, stderr=b""):
-        def run(argv, **options):
-            self.calls.append((argv, options))
+        def run(argv):
+            self.calls.append(argv)
             return SimpleNamespace(returncode=code, stderr=stderr)
         return run
 
@@ -43,12 +42,11 @@ class Packages(unittest.TestCase):
 
     def test_they_go_to_a_folder_of_this_run_that_is_removed_when_it_ends(self):
         folder, registered = self.ensure([["cryptography"], []], self.pip())
-        argv, options = self.calls[0]
+        argv = self.calls[0]
         self.assertEqual(argv[:4], [sys.executable, "-m", "pip", "install"])
         self.assertEqual(argv[argv.index("--target") + 1], str(folder))
         for flag in ("--isolated", "--no-deps", "--only-binary=:all:"):
             self.assertIn(flag, argv)
-        self.assertEqual(options["stdin"], subprocess.DEVNULL)
         self.assertIn(str(folder), sys.path)
         registered.assert_called_once()
         self.assertFalse(folder.exists())

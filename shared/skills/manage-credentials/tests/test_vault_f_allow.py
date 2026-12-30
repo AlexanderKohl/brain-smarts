@@ -390,9 +390,7 @@ class InviteLineTest(unittest.TestCase):
         kind, params = events[0]
         self.assertEqual(kind, "invitation")
         self.assertEqual((params["join"], params["command"]), (join_id, command))
-        self.assertIn(brain_secrets.JOIN_LINE.format(login="bob", url=url, fingerprint=fingerprint, join_id=join_id),
-                      out.getvalue())
-        self.assertIn("  " + command + "\n", out.getvalue())
+        self.assertEqual(params["expect"], brain_secrets._expect())
 
 
 class OwnWordingTest(unittest.TestCase):

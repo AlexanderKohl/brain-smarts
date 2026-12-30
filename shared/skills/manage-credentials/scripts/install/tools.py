@@ -45,10 +45,14 @@ def admit(root: str | os.PathLike, start: ModuleType, *, environ: dict[str, str]
     problems = proof.prove([path for tool in tools.values() for path in (Path(tool), Path(tool).parent)], **admin)
     if problems:
         raise refused(problems)
-    exec_path = start._exec_path(tools["git"], tools)
-    if exec_path is None:
+    found = start._exec_path(tools["git"], tools)
+    if found is None:
         raise refused([f"{tools['git']}: it does not name its exec path"])
-    problems = proof.prove([Path(exec_path)], **admin)
+    try:  # 2.5.2: Homebrew's git names it through a link (opt/git): the real folder is proved, and git runs from it
+        exec_path, holders = gitconfig.follow("git exec path", found)
+    except gitconfig.Refused as exc:
+        raise refused([str(exc)]) from None
+    problems = proof.prove([Path(exec_path), *(Path(folder) for folder in holders)], **admin)
     if problems:
         raise refused(problems)
     runtime = root / start.RUNTIME
@@ -56,6 +60,8 @@ def admit(root: str | os.PathLike, start: ModuleType, *, environ: dict[str, str]
     checked = []
     try:
         env = gitconfig.write(runtime, tools, source=environ)
+        if exec_path != found:
+            env["GIT_EXEC_PATH"] = exec_path
         if (root / layout.MIRROR / "HEAD").is_file():
             gitconfig.check_clone(root / layout.MIRROR, tools["git"], env, bare=True)
             checked.append(root / layout.MIRROR)

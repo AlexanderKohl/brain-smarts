@@ -32,7 +32,7 @@ OWN_COMMAND_CALLS = {("brain_vault.py", "_run_in_console"): 1, ("vault_credentia
                      ("vaultctl.py", "main"): 1}
 # The five starts outside the helper: the installed copy runs on the standard library alone and does not
 # import child_process, so each passes NO_WINDOW (creationflags) itself. By module, function and count.
-INSTALL_CALLS = {("install/deps.py", "_pip"): 1, ("install/manifest.py", "compile"): 1,
+INSTALL_CALLS = {("install/deps.py", "_pip"): 1, ("install/packages.py", "_pip"): 1, ("install/manifest.py", "compile"): 1,
                  ("install/pycopy.py", "copy"): 1, ("install/switch.py", "_autostart"): 1,
                  ("admin_page/launch.py", "install_update"): 1}
 # Stage 3 (2.4.0): the Mac's own starter, install/layout.py spawn, which every child of the installed copy goes

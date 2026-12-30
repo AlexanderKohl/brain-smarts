@@ -558,6 +558,7 @@ ALLOWED_CALL_SITES = {
     ("child_process.py", "popen"): ({"call", "reference"}, "the Windows branch; spawn off Windows"),
     ("child_process.py", "popen_detached"): ({"call", "reference"}, "the Windows branch; spawn off Windows"),
     ("install/deps.py", "_pip"): ({"call", "reference"}, "the Windows branch; spawn off Windows"),
+    ("install/packages.py", "_pip"): ({"call", "reference"}, "the Windows branch; spawn on a Mac"),
     ("install/manifest.py", "compile"): ({"call", "reference"}, "the Windows branch; spawn off Windows"),
     ("install/switch.py", "_autostart"): ({"call", "reference"}, "the Windows branch; autostart_mac off Windows"),
     ("install/pycopy.py", "copy"): ({"call", "reference"}, "Windows only"),

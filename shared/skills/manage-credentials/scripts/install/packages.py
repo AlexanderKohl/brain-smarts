@@ -44,7 +44,18 @@ def pins(skill: Path) -> tuple[Path, bool]:
     return (lock, True) if lock.is_file() else (skill / "requirements-darwin.txt", False)
 
 
-def ensure(say: Callable[[str], None], *, skill: Path | None = None, run: Callable[..., Any] = subprocess.run) -> Path | None:
+def _pip(argv: list[str]) -> Any:
+    """pip once: on a Mac through layout.spawn, whose environment is the safe base and the proxies (as deps._pip)."""
+    if sys.platform == "darwin":
+        from install import deps, layout
+
+        proxies = {name: os.environ[name] for name in deps.PROXY_VARIABLES if os.environ.get(name)}
+        return layout.spawn(argv, tools=False, env_add=proxies, capture_output=True, stdin=subprocess.DEVNULL,
+                            timeout=TIMEOUT)
+    return subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT, creationflags=NO_WINDOW)
+
+
+def ensure(say: Callable[[str], None], *, skill: Path | None = None, run: Callable[[list[str]], Any] = _pip) -> Path | None:
     """The folder the packages were put in, or None when nothing was missing."""
     if not missing():
         return None
@@ -56,7 +67,7 @@ def ensure(say: Callable[[str], None], *, skill: Path | None = None, run: Callab
             "--no-deps", "--no-compile", "--only-binary=:all:", *(["--require-hashes"] if hashed else []),
             "--target", str(folder), "-r", str(source)]
     try:
-        done = run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT, creationflags=NO_WINDOW)
+        done = run(argv)
         why = done.stderr.decode("utf-8", "replace").strip()[-400:] if done.returncode else ""
     except (OSError, subprocess.SubprocessError) as error:
         why = f"{type(error).__name__}: {error}"

@@ -182,12 +182,14 @@ class EventTexts(unittest.TestCase):
 
     def test_the_invitation_lines_are_what_invite_prints(self):
         params = {"login": "carol", "fingerprint": " ".join(["ab12"] * 16),
-                  "address": "https://github.com/example-team/brain-team-secrets.git"}
+                  "address": "https://github.com/example-team/brain-team-secrets.git", "expect": "2.5.0:" + "cd" * 32,
+                  "command": "brain-vault join --login carol"}
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             brain_secrets.print_event("invitation", params)
-        page = [EXPLAIN["events"]["invitation"]["intro"], *EXPLAIN["events"]["invitation"]["lines"]]
-        page = [line.format(**params) for line in page]
+        event = EXPLAIN["events"]["invitation"]
+        page = [line.replace("{login}", "carol").replace("{words}", "join --login carol").replace("{expect}", params["expect"])
+                for line in (event["intro"], *event["lines"], event["version"])]
         self.assertEqual([line for line in printed.getvalue().splitlines() if line.strip()], page)
 
     def test_the_rotations_text_is_the_terminals(self):
