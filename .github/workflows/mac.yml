@@ -1,0 +1,44 @@
+name: mac
+# The credential skill on a real Mac: a new person's install and every window (.github/mac/README.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'shared/skills/manage-credentials/**'
+      - '.github/mac/**'
+      - '.github/workflows/mac.yml'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: command -v python3.13 || brew install --quiet python@3.13
+      - run: OUT="$PWD/mac-out" bash .github/mac/install.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install
+          path: mac-out
+  windows:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: The Python a Mac's installed copy runs
+        run: |
+          python3 -c "import json;p=json.load(open('shared/skills/manage-credentials/scripts/install/python-pins.json'))['darwin']['arm64'];print(p['url'], p['sha256'])" > pin.txt
+          read -r URL SHA < pin.txt
+          curl -fsSL "$URL" -o python.tgz
+          echo "$SHA  python.tgz" | shasum -a 256 -c -
+          tar xzf python.tgz
+          ./python/bin/python3.13 -m pip install -q -r shared/skills/manage-credentials/requirements-darwin.txt
+      - run: ./python/bin/python3.13 .github/mac/windows.py mac-out allow+words compare+allow dialog+compare recovery+words words+dialog words+recovery words
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: mac-out
