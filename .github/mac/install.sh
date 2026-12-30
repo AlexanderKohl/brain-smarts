@@ -5,7 +5,7 @@ OUT="${OUT:-$PWD/mac-out}"; mkdir -p "$OUT"
 SOURCE="$PWD"; WORK="$HOME/dev"; BRAIN="$WORK/brain"; ORIGIN="$WORK/origin.git"
 ROOT="$HOME/.portable-ai-brain/vault"; SKILL=shared/skills/manage-credentials
 step() { echo; echo "== $*"; }
-PYTHON="$(command -v python3.13 || echo /opt/homebrew/opt/python@3.13/bin/python3.13)"
+PYTHON="$(brew --prefix python@3.13)/bin/python3.13"  # the one the guide has a person install
 
 step "a throwaway brain"
 mkdir -p "$WORK"; chmod 700 "$WORK"

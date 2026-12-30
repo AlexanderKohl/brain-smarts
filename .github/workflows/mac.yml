@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - run: command -v python3.13 || brew install --quiet python@3.13
+      - run: brew list python@3.13 >/dev/null 2>&1 || brew install --quiet python@3.13
       - run: OUT="$PWD/mac-out" bash .github/mac/install.sh
       - if: always()
         uses: actions/upload-artifact@v4
