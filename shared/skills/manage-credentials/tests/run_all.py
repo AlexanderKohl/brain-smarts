@@ -257,6 +257,9 @@ def run_files(folder: Path, names: list[str], args: argparse.Namespace,
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # a test's output may hold what this console's code page cannot print
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--folder", default=str(HERE), help="the folder of test files")
     parser.add_argument("--pattern", default="test_*.py", help="which files are test files")

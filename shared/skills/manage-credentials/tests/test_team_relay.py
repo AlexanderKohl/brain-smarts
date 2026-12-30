@@ -473,6 +473,15 @@ class CheckWaitsForThePolicy(unittest.TestCase):
             self.assertIn(code, str(result))
             self.assertEqual(written, [])
 
+    def test_two_changes_in_one_minute_wait_for_the_first(self):  # 2.5.0: the relay still holds the version before it
+        early = (200, {"ok": False, "code": "wrong-predecessor", "error": "x"})
+        held = lambda n: (200, {"policy_epoch": 3, "relay_epoch": n})  # noqa: E731
+        result, written, _now, _t, actions = self.change([early, held(0), held(1), (200, {"ok": True})])
+        self.assertEqual((result, len(written), actions), ("c0ffee", 1, ["check", "status", "status", "check"]))
+        result, written, _now, _t, actions = self.change([early, held(1)])  # it holds the predecessor: a real refusal
+        self.assertIn("wrong-predecessor", str(result))
+        self.assertEqual((written, actions), ([], ["check", "status"]))
+
     def test_a_refusal_at_the_first_check_is_not_retried(self):
         result, written, _now, _t, actions = self.change([(200, {"ok": False, "code": "bad-signature", "error": "x"})])
         self.assertIn("bad-signature", str(result))

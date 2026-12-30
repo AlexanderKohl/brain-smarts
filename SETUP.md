@@ -54,11 +54,8 @@ Each step splits the work into **Agent does** and **You do** (addressed to the p
 agent never takes over a "You do" item, even when the host would let it. These stay with the
 person without exception:
 
-1. **Choosing and typing the vault passphrase.** It is typed only into the vault's own masked
-   window, which the agent opens with `vault_credentials.py init --window` (D.1), or into the
-   hidden prompt of the same command run without `--window` in a terminal the person opens
-   themselves. It never appears in chat, in a file, in a command argument or in an environment
-   variable (`/shared/skills/manage-credentials/`).
+1. **Writing down the recovery words** (D.1), which the vault shows once in its own window. They never appear in
+   chat, in a file, in a command argument or in an environment variable (`/shared/skills/manage-credentials/`).
 2. **Pasting a secret.** Client secrets, API tokens and the ABR GUID are pasted only into the
    masked window of `vault_credentials.py put-entry --window`, which the agent opens, or into
    the hidden prompt of `put-entry` in the person's own terminal. If a secret is pasted into chat
@@ -468,12 +465,9 @@ no work of its own. Then:
    `git remote add upstream <address>` then `git remote set-url --push upstream DISABLED`. A brain
    whose owner maintains the originals has none, and a library made from the skeleton (B3a) has
    none until its owner adds one; skip what is not named.
-2. **Each computer has its own vault.** The vault is never in Git and is never shared: sign-in
-   tokens change every time they are used, so a copy stops working as soon as the other computer
-   refreshes it. In D.1 this computer gets a new vault with its own passphrase prompt, and in D
-   the person signs in afresh to each service this computer needs (Xero, Google, HighLevel) and
-   types the few fixed keys (such as the ABR GUID) into the hidden prompt again. The list of
-   which entries exist, `credential-registry.json`, is shared through memory and needs no change.
+2. **The vault follows the person.** On this computer the agent installs it as D.1 says; then, on the computer that
+   already has it, the person runs `brain-vault add-computer` and pastes the line it prints here. Both screens show
+   the same four words. Nothing is signed in to or typed again.
 3. **This computer's folders.** `brain_root` and `project_repos_root` in `/memory/OWNER.md` are the
    first computer's. When this computer's differ, say so in its B1a row and use the real folders
    here for every `cd`; do not change `OWNER.md` for it.
@@ -875,7 +869,7 @@ others. Numbers run through both groups so a reply stays short.
 | 2 | crm | Remembers the people and organisations you deal with, and which of your identities to reply as | Nothing external; chosen automatically with 4 |
 | 3 | gohighlevel-access | Reads and, with your confirmation, writes HighLevel CRM data across sub-accounts | A HighLevel **agency** account; a Marketplace app you register; the vault |
 | 4 | google-workspace-access | Gmail (draft-first), Calendar, Tasks, Drive and Contacts for one or more Google accounts | A Google account; an OAuth client, either one shared with you or one you register in a Google Cloud project; the vault; the contact register (2) |
-| 5 | manage-credentials | The encrypted vault every credentialed skill uses | A passphrase you choose; chosen automatically with 1, 3, 4, 6 or 9 |
+| 5 | manage-credentials | The encrypted vault every credentialed skill uses | Pen and paper for the recovery words; chosen automatically with 1, 3, 4, 6 or 9 |
 | 6 | railway-access | Reads Railway projects, deployments and logs | A Railway account token you create; the vault |
 | 7 | ui-implementation | Rules a live screen must keep while data changes underneath it | Nothing external |
 | 8 | ui-mockup | Builds a preview of a screen for you to refine before anything is built | Nothing external |
@@ -913,7 +907,7 @@ person stops part-way ("leave Xero for now") is marked `waiting_on_owner` and do
 (section 1.5).
 
 Every command below runs from the brain root. Commands that read the vault need the **Vault
-Agent unlocked** (tray icon red, or `vaultctl.py status` reports unlocked).
+Agent running** (its icon by the clock or in the menu bar; `brain-vault vaultctl.py status` says so).
 
 **Shells.** The command blocks in this step are PowerShell; section 1.4 gives the bash forms
 and the Git Bash `MSYS_NO_PATHCONV=1` prefix (the bash variants below show it).
@@ -948,63 +942,63 @@ Set the file's `updated` value whenever an item changes.
 
 ### D.1 manage-credentials – the vault
 
-**Agent does**, after a yes (it installs three Python packages, `cryptography`, `pystray` and
-`Pillow`, into the Python on `PATH` or the chosen virtual environment; section 1.3):
+The vault is an installed copy of the skill in the person's own folder (`~/.portable-ai-brain/vault/`, on
+Windows `%USERPROFILE%\.portable-ai-brain\vault\`). It keeps this computer's keys in the operating system's
+keychain and the secrets, encrypted, in the person's own private repository `brain-secrets`. There is **no
+passphrase** to choose. The way back when every computer is lost is 24 recovery words, shown once.
+
+**Before it, the agent checks:** the brain is up to date with `upstream`, `shared/skills/manage-credentials` is
+the same as `upstream/main`'s, and this is pushed to the person's own `origin`, because the install fetches the
+skill from there and never from the checkout; `github_account` in `/memory/OWNER.md` is the person's; Python
+3.13 is there (macOS: `brew install python@3.13`, and that Python runs the install).
+
+**A person joining a team** gets a message from the administrator with the install line and the join line, and pastes
+them in a terminal of their own. The steps below are then not needed; go on once `brain-vault check` says yes to
+every item.
+
+**A person on their own.** After a yes, the agent installs the version the original has published, pinned by
+`upstream`'s own record, so nothing is typed back:
 
 ```powershell
 cd C:\dev\brain
-python -m pip install -r shared/skills/manage-credentials/requirements.txt
+$pin = git show upstream/main:shared/skills/manage-credentials/VERSION-LEDGER.json | ConvertFrom-Json
+python shared\skills\manage-credentials\scripts\install\first.py --expect "$($pin.version):$($pin.fingerprint)"
 ```
 
-Then, after a second yes, the Windows sign-in start-up. The installer first creates a shortcut in
-the person's Startup folder (no administrator rights needed), then tries to also register a
-logon scheduled task; if Windows refuses the task, it says so and the shortcut alone starts the
-tray at every sign-in. It looks up `python` on `PATH` to find `pythonw.exe`, so run it only when
-`python --version` works in the same terminal (not only `py -3`):
+```bash
+cd ~/dev/brain
+pin=$(git show upstream/main:shared/skills/manage-credentials/VERSION-LEDGER.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"]+":"+d["fingerprint"])')
+python3.13 shared/skills/manage-credentials/scripts/install/first.py --expect "$pin"
+```
+
+Then the person makes their store, in a terminal of their own, because the recovery words appear in a window:
 
 ```powershell
-cd C:\dev\brain
-powershell -NoProfile -File shared/skills/manage-credentials/scripts/install_vault_agent_login.ps1
+& "$env:USERPROFILE\.portable-ai-brain\vault\brain-vault.cmd" setup_store.py
 ```
 
-Then the agent opens the window that creates the vault. Before it does, it tells the person in
-the chat: choose a passphrase of **at least 20 characters** used nowhere else, keep it in a
-password manager or on paper away from the computer, **there is no reset: a lost passphrase is
-a lost vault**, and never type it into the chat.
-
-```powershell
-cd C:\dev\brain
-python shared/skills/manage-credentials/scripts/vault_credentials.py init --window
+```bash
+~/.portable-ai-brain/vault/brain-vault setup_store.py
 ```
 
-**You do:** type the passphrase twice into the window and press OK.
+**You do:** write the 24 recovery words on paper when the window shows them, keep them away from the computer, and
+never type them into the chat.
 
-**Agent does** next: starts the tray in the background; it opens its own unlock window at once:
-
-```powershell
-cd C:\dev\brain
-pythonw shared\skills\manage-credentials\scripts\vault_tray.py
-```
-
-**You do:** type the passphrase into the unlock window; the tray icon turns from grey to red.
-
-Fallback, when no window can open (section 1.6): the person runs `vault_credentials.py init`
-without `--window` in their own terminal, then starts the tray the same way.
+**A passphrase vault from an earlier version** (`credentials.vault`): `setup_store.py` asks for its passphrase once
+and moves what it holds. A person who joins a team leaves it as it is; nothing in it is moved or deleted.
 
 **Agent verifies:**
 
 ```powershell
-cd C:\dev\brain
-python shared/skills/manage-credentials/scripts/vaultctl.py status
+& "$env:USERPROFILE\.portable-ai-brain\vault\brain-vault.cmd" check
 ```
 
-`done` when it reports an unlocked agent. Never ask for the passphrase to "help"; if the check
-fails, follow the skill's "Access from a sandboxed Python process" section.
+`done` when every item says yes. Linux has no installed copy; the skill's *On Linux* section says how it runs there.
 
-macOS and Linux: the tray uses `pystray`, which is untested there (`verify`). The console
-alternative is `python shared/skills/manage-credentials/scripts/vault_agent.py serve` in a
-terminal the person keeps open, then `vaultctl.py unlock` in another; the broker uses a socket
-under `$XDG_RUNTIME_DIR` or `~/.cache`. The Windows logon task has no equivalent yet.
+**Commands from here on.** Once the vault is installed, a vault script runs only from the installed copy. Where a
+step below says `python shared/skills/manage-credentials/scripts/<script>.py ...`, run `brain-vault <script>.py ...`
+by its full path above, always with that one command: on a Mac the Keychain asks again for every other Python that
+reads the keys.
 
 **Storing a secret**, used by every skill below. **Agent does:** opens the window, with the
 entry and fields filled in:

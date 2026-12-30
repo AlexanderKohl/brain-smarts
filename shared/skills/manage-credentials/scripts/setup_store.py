@@ -614,9 +614,9 @@ class Setup:
             return
         with self.step("Restarting the Vault Agent on the store"):
             if self.agent_status() is not None:
-                if self.tray and self.platform != "win32":
-                    self.say("    Quit the Vault tray from its menu-bar icon: click it and choose Quit. "
-                             "It starts again at the next login, or start it with brain-vault.")
+                if self.tray and self.platform != "win32":  # 2.5.0: as the installer does; nobody is asked to quit it
+                    from install import tray_steps
+                    tray_steps.end_on_mac(self.say)
                 elif self.tray:
                     self.say("    Quit the Vault Agent: right-click its icon by the clock and choose Quit. "
                              "It starts again by itself.")

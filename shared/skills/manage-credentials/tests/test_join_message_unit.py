@@ -1,10 +1,10 @@
 """The invitation message is one line that carries the team fingerprint: pasted as it is, setup_store
---join gets the same fingerprint the administrator's message shows, so the person is not asked for it."""
+--join gets the same fingerprint the administrator's message shows, so the person is not asked for it.
+2.5.0: one message names the installed command by its full path and the install line pinned to this version."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
 import contextlib
 import io
 import json
-import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -13,48 +13,48 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import brain_secrets  # noqa: E402
-import setup_store  # noqa: E402
+import brain_vault_join  # noqa: E402
+import skill_version  # noqa: E402
 
-FINGERPRINT = "e555 770d b952 48e2 659d 01ac 087f 5163 ac29 2373 2bfc b0de 5497 b72b 9dcd 6183"
-ADDRESS = "https://github.com/example-team/brain-team-secrets.git"
+COMMAND = ("brain-vault join --login erin --team https://github.com/example-team/brain-team-secrets.git "
+           "--team-fingerprint " + "ab" * 32 + " --join 0123456789abcdef")
+INVITATION = {"login": "erin", "fingerprint": " ".join(["abab"] * 16), "command": COMMAND, "join": "0123456789abcdef",
+              "address": "https://github.com/example-team/brain-team-secrets.git", "expect": "2.5.0:" + "cd" * 32}
 
 
-def command_lines(text: str) -> list[str]:
-    return [line.strip() for line in text.splitlines() if "setup_store.py --join" in line]
+def printed() -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        brain_secrets.print_event("invitation", INVITATION)
+    return out.getvalue()
 
 
 class JoinMessage(unittest.TestCase):
-    def check(self, line: str):
-        argv = shlex.split(line, posix=True)[2:]  # past "python" and the script path
-        parse = setup_store.argparse.ArgumentParser.parse_args
-        seen = {}
+    def test_each_system_gets_the_installed_command_by_its_full_path(self):
+        lines = [line.strip() for line in printed().splitlines() if " join --login " in line]
+        mac, windows = lines
+        self.assertTrue(mac.startswith("~/.portable-ai-brain/vault/brain-vault join "), mac)
+        self.assertTrue(windows.startswith('& "$env:USERPROFILE\\.portable-ai-brain\\vault\\brain-vault.cmd" join '), windows)
+        for line in lines:  # what follows is what brain-vault join reads
+            found = brain_vault_join.parse(line.split(" join ", 1)[1].split())
+            self.assertEqual((found["--login"], found["--join"]), ("erin", "0123456789abcdef"))
 
-        def capture(parser, args=None, namespace=None):
-            seen["args"] = parse(parser, args, namespace)
-            raise SystemExit(0)
-        with mock.patch.object(setup_store.argparse.ArgumentParser, "parse_args", capture),                 self.assertRaises(SystemExit):
-            setup_store.main(argv)
-        self.assertEqual(seen["args"].join, ADDRESS)
-        self.assertEqual("".join(seen["args"].fingerprint.split()), "".join(FINGERPRINT.split()))
-
-    def test_the_terminal_message_carries_the_fingerprint_in_the_command(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            brain_secrets.print_event("invitation", {"login": "erin", "fingerprint": FINGERPRINT, "address": ADDRESS})
-        windows, mac = command_lines(out.getvalue())
-        self.assertTrue(windows.startswith("python shared\skills\\"), windows)
-        self.assertTrue(mac.startswith("python3 shared/skills/"), mac)  # a Mac's shell reads a backslash as an escape
-        for line in (windows.replace("\\", "/"), mac):
-            self.assertIn(f'--fingerprint "{FINGERPRINT}"', line)
-            self.check(line)
+    def test_the_install_line_is_pinned_and_the_old_command_is_gone(self):
+        text = printed()
+        self.assertEqual(text.count("first.py --expect " + INVITATION["expect"]), 2)
+        self.assertNotIn("setup_store.py", text)
 
     def test_the_page_message_matches(self):
         explain = json.loads((SCRIPTS / "admin_page" / "static" / "explain.json").read_text("utf-8"))
-        lines = [x.format(fingerprint=FINGERPRINT, address=ADDRESS) for x in explain["events"]["invitation"]["lines"]]
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            brain_secrets.print_event("invitation", {"login": "erin", "fingerprint": FINGERPRINT, "address": ADDRESS})
-        self.assertEqual(command_lines("\n".join(lines)), command_lines(out.getvalue()))  # page and terminal agree
+        words = COMMAND.removeprefix("brain-vault ")
+        page = [x.replace("{words}", words).replace("{expect}", INVITATION["expect"])
+                for x in explain["events"]["invitation"]["lines"]]
+        shown = printed().splitlines()
+        self.assertEqual(page, shown[2:2 + len(page)])
+
+    def test_the_pin_is_this_computers_own_version(self):
+        ledger = skill_version.recorded()
+        self.assertEqual(brain_secrets._expect(), f"{ledger['version']}:{ledger['fingerprint']}")
 
 
 if __name__ == "__main__":

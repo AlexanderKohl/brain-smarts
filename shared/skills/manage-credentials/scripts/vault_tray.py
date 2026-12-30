@@ -9,6 +9,7 @@ import os
 import signal
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import agent_update
@@ -358,7 +359,8 @@ def _win_password_dialog(title: str, window: dict[str, Any] | None = None) -> st
 class VaultTrayApp(MacTray):
     def __init__(self, vault_path: str | None = None) -> None:
         self.pystray, self.Image, self.ImageDraw = _require_tray_deps()
-        self.agent = build_agent(vault_path or default_vault_path())  # raises for a malformed configuration
+        self._vault_file = Path(vault_path or default_vault_path())
+        self.agent = build_agent(self._vault_file)  # raises for a malformed configuration
         self._serve_thread: threading.Thread | None = None
         self._icon: Any = None
         self._stop = threading.Event()
@@ -370,6 +372,9 @@ class VaultTrayApp(MacTray):
         self._worker: threading.Thread | None = None
         self._autostart_thread: threading.Thread | None = None
         self._mac_setup()  # off Windows the R2 machinery of MacTray (vault_tray_mac)
+
+    def _vault_there(self) -> bool:  # 2.5.0: a new person has none, and could only guess at a passphrase
+        return self._vault_file.is_file()
 
     def _unlocked(self, poll: bool = False) -> bool:
         if _mac():  # memory only on pystray's main thread (V3); a menu callable asks for the next poll
@@ -706,7 +711,7 @@ class VaultTrayApp(MacTray):
             return 2
         self._after_start()  # the agent's state file exists: the tray state is written and old copies pruned
 
-        if prompt_on_start and self.agent._store is None and not self._unlocked():
+        if prompt_on_start and self.agent._store is None and self._vault_there() and not self._unlocked():
             if _ask_unlock_now():
                 self._do_unlock()
 

@@ -133,6 +133,21 @@ class FirstConfirmsFirst(unittest.TestCase):
             switch.apply.assert_not_called()
             self.assertFalse(self.partial().exists(), answer)
 
+    def test_a_pinned_line_installs_without_a_question_and_another_version_builds_nothing(self):  # 2.5.0
+        def no_question(prompt):
+            raise AssertionError(prompt)
+        self.args.expect = "1.1.0:" + "f" * 64
+        self.assertEqual(first.install_and_move(self.root, Path("C:/brain"), {}, self.args, ask=no_question,
+                                                say=lambda line: None), 0)
+        self.assertEqual(self.events[-2:], ["build", "check"])
+        for pins in ("1.1.0:" + "e" * 64, "1.0.9:" + "f" * 64, "1.1.0"):
+            self.build.reset_mock()
+            self.args.expect = pins
+            with self.assertRaises(first.Refused) as caught:
+                first.install_and_move(self.root, Path("C:/brain"), {}, self.args, ask=no_question, say=lambda line: None)
+            self.assertIn("this line is for", str(caught.exception))
+            self.build.assert_not_called()
+
     def test_recover_is_called_with_the_lock_held_before_building(self):
         self.assertEqual(self.run_first("1.1.0"), 0)
         self.recover.assert_called_once_with(self.root, lock_held=True)

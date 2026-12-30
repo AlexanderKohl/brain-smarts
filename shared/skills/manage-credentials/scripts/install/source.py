@@ -197,6 +197,16 @@ def installed(root: str | os.PathLike) -> tuple[str, str] | None:
     return found.group(1), commit
 
 
+def expected(found: Offer | None, pins: str | None) -> Offer | None:
+    """found, or Refused unless found is exactly the version and fingerprint of pins ("2.4.5:<64 hex>", first.py --expect): the
+    line an administrator's computer wrote names what may be installed, so nobody types the address or version back."""
+    if found is not None and pins and pins != f"{found.version}:{found.fingerprint}":
+        raise Refused(f"your repository holds credential skill {found.version} ({found.fingerprint[:12]}), and this line "
+                      f"is for {pins.partition(':')[0]} ({pins.partition(':')[2][:12]}). Repair: bring your brain up to "
+                      "date and push it to your own GitHub, or ask for a new line when yours is the newer one")
+    return found
+
+
 def offer(root: str | os.PathLike, git_env: Mapping[str, str], *, commit: str | None = None,
           repair: bool = False) -> Offer | None:
     """The offer at the mirror's origin/main (or at commit, reachable from a branch of origin); None

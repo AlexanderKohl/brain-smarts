@@ -9,7 +9,7 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.4.4
+  version: 2.5.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
   updated: 2026-12-16T19:30:00+10:00
@@ -569,13 +569,17 @@ its own Allow window it removes that computer from your personal store, lists wh
 `add-computer` starts fresh. It takes only a computer that is in your personal store and not yet in the team
 store; a computer the team store holds is removed by an administrator (`brain_secrets.py team-remove`).
 
-On an administrator's computer, `python brain_secrets.py invite --login L --group G` invites the
-person on GitHub, prints the message to send them (the team fingerprint and the `setup_store.py
---join` command) and, from 2.3.0, the one line they paste (`brain-vault join --login L --team URL
---team-fingerprint F --join ID`), then waits: it answers their request, shows the four words to compare with the
+On an administrator's computer, `brain-vault invite --login L --template T` (the template's id, such as `t-google`)
+invites the person on GitHub and prints the one message to send them (2.5.0): the join line, `brain-vault join --login L
+--team URL --team-fingerprint F --join ID`, with the installed command's full path on a Mac and on Windows, and, for a
+computer that has no vault yet, the install line `first.py --expect VERSION:FINGERPRINT`. That pin is the
+administrator's own version: the installer compares it with what the person's repository holds before it builds anything,
+so the person types neither the address nor the version back, and another version is refused with what to do. Then it
+waits: it answers their request, shows the four words to compare with the
 words they send back, enrols the computer and admits the person to their first groups, or to their first templates
 once the team has switched (see *Sharing, requests and the switch to templates*). The person pastes the line and is
-asked nothing; if it stops, the same line continues and says what was granted so far. For a person already in the
+asked nothing; if it stops, the same line continues and says what was granted so far. On a Mac the join stops and starts
+the tray itself (2.5.0). For a person already in the
 team store the words are in the Allow window, and the new computer keeps what the person already has: an
 invitation never adds an existing person to a template without a request and that window. The fingerprint and the four words are not secrets, so a message app carries
 them; the person's passphrase and recovery words never leave their own windows. Both ends must finish
@@ -597,7 +601,7 @@ admin page all ask this way; the admin page opens the window on this computer an
 A colleague's second computer (until stage 2b) joins the team store through an invitation, as their first
 did, with two lines pasted on the new computer. On their first computer they run `brain-vault add-computer`
 and paste its line on the new computer first: that enrols it in their personal store. An administrator then
-runs `brain-vault invite --login L` and sends the invitation line; the colleague pastes it on the new
+runs `brain-vault invite --login L --template T` and sends the message it prints; the colleague pastes it on the new
 computer, which is asked nothing. The administrator compares the words the new computer shows in their Allow
 window, with no typed login. One click for a colleague's second computer comes with stage 2b. While the
 invitation has not happened, `brain-vault add-computer --forget COMPUTER` on the first computer gives the
@@ -1085,7 +1089,8 @@ This authenticates with the current passphrase, then re-encrypts the vault with 
 The skill's version is `metadata.version` above, and nowhere else (`SMART-RULE-0026`); it was
 raised to 1.0.0, the first released version, with the moves and the sign-in handover, and to 1.1.0 with the
 protected installed copy (Stage 4, Windows), and to 2.4.0 with the installed copy on macOS (a new install
-path: the pinned Python, the login item, the menu-bar tray, `brain-vault` inside the copy).
+path: the pinned Python, the login item, the menu-bar tray, `brain-vault` inside the copy), and to 2.5.0 with the
+pinned install line, the one invitation message and no passphrase question for a person who has no passphrase vault.
 `python scripts/skill_version.py` prints it, and
 `--verbose` adds the commit, the branch and whether the checkout has changes; `brain_secrets.py
 --version` and `setup_store.py --version` print the same, and `setup_store.py` names it first, so a

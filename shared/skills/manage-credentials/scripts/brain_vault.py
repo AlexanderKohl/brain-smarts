@@ -1,8 +1,9 @@
 """brain-vault: the one short command of the credential skill (plan credential-one-command-join-stage1-plan.md 1).
 
-  brain-vault check [--fix]       what this computer has and lacks (built in a later packet)
-  brain-vault join [...]          this computer joins your store, the team's and the relay (later packet)
-  brain-vault add-computer        let your other computer in (later packet)
+  brain-vault check [--fix]       what this computer has and lacks
+  brain-vault join [...]          this computer joins your store, the team's and the relay
+  brain-vault add-computer        let your other computer in
+  brain-vault invite --login L --template T    let a colleague in (administrator)
   brain-vault version             the skill's version
   brain-vault <script>.py [args]  one of start.py's cli commands, for example vault_credentials.py
 
@@ -93,6 +94,10 @@ def main(argv: list[str] | None = None) -> int:
             print(NOT_BUILT.format(verb=verb), file=sys.stderr)
             return 2
         return module.main(rest)
+    if verb == "invite":
+        import brain_secrets
+
+        return brain_secrets.main(words)
     from install import start
 
     if verb.removesuffix(".py") in start.CLI_COMMANDS and verb.removesuffix(".py") != "brain_vault":

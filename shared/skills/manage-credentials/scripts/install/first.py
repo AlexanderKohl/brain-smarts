@@ -317,7 +317,8 @@ def python_name() -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Install the credential skill into its protected root, once.")
-    parser.add_argument("--repository", help="the brain's repository on GitHub, under OWNER.md's github_account")
+    parser.add_argument("--repository", default="brain-smarts", help="the brain's repository under OWNER.md's github_account")
+    parser.add_argument("--expect", help="VERSION:FINGERPRINT an administrator's line pins; nothing is typed back then")
     parser.add_argument("--origin", help="the full origin URL instead (https, ssh or, for tests, file)")
     parser.add_argument("--python-archive", help="on a Mac: the pinned Python's archive, already downloaded (C3)")
     return parser
@@ -570,7 +571,7 @@ def typed_url(brain_root: Path, args: argparse.Namespace, ask: Callable[[str], s
     except layout.LayoutError as exc:
         raise Refused([str(exc)]) from None
     say(why.format(url=url))
-    if ask("Type the URL back to pin it: ").strip() != url:
+    if not getattr(args, "expect", None) and ask("Type the URL back to pin it: ").strip() != url:
         say("Nothing installed.")
         return None
     return url
@@ -592,6 +593,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     runs the finish again, with the layout written from the typed URL before the fetch."""
     from install import layout, migrate, mirror, source, start, switch, tools
 
+    pins = getattr(args, "expect", None)
     recover_switch(root, say)
     for folder in ("python", "versions"):  # rebuilt anyway: created before decide_repair classifies (round 5, X2)
         (root / folder).mkdir(exist_ok=True)
@@ -667,14 +669,14 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     except mirror.Refused as exc:  # its line carries its own row (round 5, X9)
         raise Refused([str(exc)]) from None
     try:
-        offer = source.offer(root, git_env, repair=repairing)
+        offer = source.expected(source.offer(root, git_env, repair=repairing), pins)
     except source.Refused as exc:
         raise Refused([str(exc)]) from None
     if offer is None:
         raise Refused([f"origin/main of {url} holds no recorded version whose files match its ledger. "
                        f"{_repair('no-offer')}"])
     lines = start.offer_lines(offer) + [f"  fingerprint {offer.fingerprint}"]
-    if not start.ask_typed(offer.version, lines, ask=ask, say=say):  # before anything of the commit is built
+    if not start.ask_typed(offer.version, lines, ask=(lambda _p: offer.version) if pins else ask, say=say):  # before any build
         remove_partial(root, offer.name)
         say("Nothing installed.")
         return REFUSED
@@ -690,7 +692,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
         return repair_switch(root, offer.name, check=check, ask=ask, say=say)
     if move is not None:  # never once the journal holds `launched` (round 7, Z1)
         try:
-            migrate.move(move, check=check, ask=ask, say=say)
+            migrate.move(move, agreed=bool(pins), check=check, ask=ask, say=say)
         except migrate.Refused as exc:
             raise Refused(exc.problems) from None
     try:

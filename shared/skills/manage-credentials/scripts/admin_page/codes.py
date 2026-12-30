@@ -188,6 +188,7 @@ _FINGERPRINT = r"[0-9a-f]{4}( [0-9a-f]{4}){15}"
 _REPOSITORY = (r"(https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\.git)?/?"
                r"|git@github\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\.git)?)")
 _JOIN_ID = r"[0-9a-f]{16}"
+_EXPECT = r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}:[0-9a-f]{64}"
 # The colleague's one line (brain_secrets._invite, card CARD-20261212-090217 C8): names, an address, the trust-root
 # fingerprint as one word and the join id; nothing in it is secret.
 _JOIN_COMMAND = (r"brain-vault join --login " + _NAME + r" --team " + _REPOSITORY + r" --team-fingerprint [0-9a-f]{64}"
@@ -224,6 +225,7 @@ EVENTS: dict[str, dict[str, dict[str, Any]]] = {
         "address": _param(_REPOSITORY),
         "join": _param(_JOIN_ID, optional=True, omit=True),
         "command": _param(_JOIN_COMMAND, optional=True, omit=True),
+        "expect": _param(_EXPECT, optional=True, omit=True),  # 2.5.0: what first.py --expect takes
     },
     # What relay_signin prints before its "Type yes" prompt: the fixed DISCLOSURE text of
     # team_relay/commands.py, for this credential. The page holds the text; only the name travels.

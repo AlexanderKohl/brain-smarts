@@ -127,6 +127,19 @@ class OneBuilder(Patched):
         app._do_unlock()  # the menu's unlock in store mode: no window either
         ask.assert_not_called()
 
+    def test_a_person_with_no_vault_is_asked_for_no_passphrase(self):  # 2.5.0: a new person could only guess at one
+        vault_tray = self.tray()
+        ask = mock.Mock(return_value=False)
+        self.use(mock.patch.object(broker_backend, "backend_if_enabled", return_value=None),
+                 mock.patch.object(vault_tray, "_ask_unlock_now", ask))
+        for exists in (False, True):
+            if exists:
+                Path(self.path).write_bytes(b"x")
+            app = vault_tray.VaultTrayApp(self.path)
+            with mock.patch.object(app, "_start_broker"):
+                self.assertEqual(app.run(prompt_on_start=True), 0)
+            self.assertEqual(ask.called, exists)
+
 
 class VaultAgentWithTheStoreOn(VaultCase):
     """M2: a vault-backed agent refuses every credential request once the store is switched on."""

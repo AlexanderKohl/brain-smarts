@@ -149,15 +149,16 @@ class Events(unittest.TestCase):
     def test_the_invitation_carries_exactly_what_invite_prints(self):
         """The page renders its invitation from the event's parameters; the terminal prints the same
         parameters through print_event. Both are fed by one call in _invite (brain_secrets.py)."""
-        params = {"login": "alice", "fingerprint": FINGERPRINT, "address": ADDRESS}
+        params = {"login": "alice", "fingerprint": FINGERPRINT, "address": ADDRESS, "join": "0" * 16,
+                  "command": f"brain-vault join --login alice --team {ADDRESS} --team-fingerprint "
+                             f"{FINGERPRINT.replace(' ', '')} --join {'0' * 16}", "expect": "2.5.0:" + "a" * 64}
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             brain_secrets.print_event("invitation", params)
         text = printed.getvalue()
-        for value in params.values():
+        for value in (params["login"], params["command"].removeprefix("brain-vault "), params["expect"]):
             self.assertIn(value, text)
         self.assertEqual(codes.check_event("invitation", params)["params"], params)
-        self.assertIn("setup_store.py --join " + ADDRESS, text)
 
     def test_the_disclosure_is_the_relay_commands_own_text(self):
         printed = io.StringIO()

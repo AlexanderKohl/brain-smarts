@@ -95,13 +95,17 @@ def print_event(kind: str, params: dict) -> None:
     terminal shows what it showed before the hook existed. Every parameter is a name, never a value."""
     if kind == "invitation":
         print(f"Send {params['login']} this message (a message app is fine; nothing in it is secret):\n")
-        print("  In your brain folder, run this one line (it carries the team fingerprint).")
-        print("  On Windows (PowerShell):")
-        print(f"  python shared\\skills\\manage-credentials\\scripts\\setup_store.py --join {params['address']}"
-              f" --fingerprint \"{params['fingerprint']}\"")
-        print("  On a Mac (Terminal):")
-        print(f"  python3 shared/skills/manage-credentials/scripts/setup_store.py --join {params['address']}"
-              f" --fingerprint \"{params['fingerprint']}\"\n")
+        words, install = params["command"].removeprefix("brain-vault "), "manage-credentials/scripts/install/first.py"
+        print("  Paste one line and leave the window open. On a Mac, in Terminal:")
+        print(f"  ~/.portable-ai-brain/vault/brain-vault {words}")
+        print("  On Windows, in PowerShell:")
+        print(f"  & \"$env:USERPROFILE\\.portable-ai-brain\\vault\\brain-vault.cmd\" {words}")
+        print("  If it says there is no such file, the vault is not installed yet. In your brain folder, brought up to date "
+              "and pushed to your own GitHub, run this first, then paste the line above again. On a Mac:")
+        print(f"  python3.13 shared/skills/{install} --expect {params['expect']}")
+        print("  On Windows:")
+        print(f"  python shared\\skills\\{install.replace('/', chr(92))} --expect {params['expect']}")
+        print(f"\n{JOIN_VERSION}\n")
     elif kind == "rotate-after-removal":
         print("Removed and re-keyed. Change these provider secrets: " + (", ".join(params["secrets"]) or "none") + ".")
     elif kind == "signin-disclosure":
@@ -157,7 +161,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("team-init", help="create the team repository").add_argument("--owner", required=True)
     invite = sub.add_parser("invite", help="administrator: invite a person, then enrol and admit their computer")
     invite.add_argument("--login", required=True, help="their GitHub username")
-    invite.add_argument("--group", action="append", required=True)
+    invite.add_argument("--template", "--group", dest="group", action="append", required=True)
     sub.add_parser("add-computer", help="one of your computers: enrol your new computer in your personal store")
     admit = sub.add_parser("team-admit", help="admit an enrolled person to their first groups")
     admit.add_argument("--login", required=True)
@@ -492,9 +496,13 @@ def _unfinished(store, apply_id, discard_id, confirm) -> int:
 # Review 1, L4: an older brain-vault answers the line with its own usage text; the admin page says the same words.
 JOIN_VERSION = ("Their brain-vault must be at 2.3.0 or later (the tray offers the update); if it prints a usage line, "
                 "update it and paste the line again.")
-JOIN_LINE = ("On their computer, in a terminal, they paste:\n  brain-vault join --login {login} --team {url} "
-             "--team-fingerprint {fingerprint} --join {join_id}\n(the same line on Windows and Mac; the fingerprint "
-             "names the team's trust root and is not a secret).\n" + JOIN_VERSION)
+
+
+def _expect() -> str:
+    """This computer's own version and fingerprint, as first.py --expect takes them: what a colleague may install."""
+    import skill_version
+    ledger = skill_version.recorded()
+    return f"{ledger['version']}:{ledger['fingerprint']}"
 
 
 def _github_spelling(github, opened, repository: str, member: str) -> str:
@@ -549,8 +557,7 @@ def _invite(store, member: str, groups: list[str], display, github=None, wait=No
     command = (f"brain-vault join --login {member} --team {url} --team-fingerprint {fingerprint} "
                f"--join {join_id}")
     (event or print_event)("invitation", {"login": member, "fingerprint": opened._pinned, "address": url,
-                                          "join": join_id, "command": command})
-    print(JOIN_LINE.format(login=member, url=url, fingerprint=fingerprint, join_id=join_id) + "\n")
+                                          "join": join_id, "command": command, "expect": _expect()})
     print(f"This window waits for their computer; leave it open. Their {_word_count()} words come back to you "
           "by message.")
     waiting = {"wait": wait} if wait is not None else {}

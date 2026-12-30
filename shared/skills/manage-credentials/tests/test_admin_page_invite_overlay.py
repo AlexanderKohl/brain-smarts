@@ -30,7 +30,10 @@ JOBS_JS = PAGE / "static" / "jobs.js"
 NODE = shutil.which("node")
 # Fictional invitation parameters, in the forms codes.check_event accepts.
 INVITATION = {"login": "ann-example", "fingerprint": " ".join(["ab12"] * 16),
-              "address": "https://github.com/example-team/example-store.git"}
+              "address": "https://github.com/example-team/example-store.git", "join": "0123456789abcdef",
+              "expect": "2.5.0:" + "cd" * 32}
+INVITATION["command"] = (f"brain-vault join --login {INVITATION['login']} --team {INVITATION['address']} "
+                         f"--team-fingerprint {'ab12' * 16} --join {INVITATION['join']}")
 
 
 def stages_block() -> str:
@@ -133,12 +136,12 @@ class Stages(unittest.TestCase):
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             brain_secrets.print_event("invitation", INVITATION)
-        terminal = [line for line in printed.getvalue().splitlines()[1:] if line.strip()]
+        terminal = printed.getvalue().rstrip().splitlines()[2:]
         explain = json.loads((PAGE / "static" / "explain.json").read_text("utf-8"))
         message, = run_node([["message", INVITATION, explain["events"]["invitation"]]])
         self.assertEqual(message.split("\n"), terminal)
-        self.assertIn(INVITATION["fingerprint"], message)
-        self.assertIn("setup_store.py --join " + INVITATION["address"], message)
+        self.assertIn(INVITATION["fingerprint"].replace(" ", ""), message)
+        self.assertIn("first.py --expect " + INVITATION["expect"], message)
 
     def test_other_jobs_keep_the_panel(self):
         jobs_seen = [{"command": name, "state": "running", "codes": [], "events": []}
@@ -194,7 +197,7 @@ class JoinCommandTest(unittest.TestCase):
         explain = json.loads((PAGE / "static" / "explain.json").read_text("utf-8"))
         params = {**INVITATION, "join": self.JOIN, "command": self.command()}
         message, = run_node([["message", params, explain["events"]["invitation"]]])
-        self.assertIn(self.command(), message)
+        self.assertEqual(message.count(self.command().removeprefix("brain-vault ")), 2)  # a Mac's line and Windows'
 
     def test_the_version_sentence_is_the_terminals(self):  # review 1, L4: the same words as JOIN_LINE's
         explain = json.loads((PAGE / "static" / "explain.json").read_text("utf-8"))
@@ -204,10 +207,8 @@ class JoinCommandTest(unittest.TestCase):
     def test_the_overlay_says_which_version_the_line_needs(self):  # review 1, L4
         explain = json.loads((PAGE / "static" / "explain.json").read_text("utf-8"))
         params = {**INVITATION, "join": self.JOIN, "command": self.command()}
-        with_line, without = run_node([["message", params, explain["events"]["invitation"]],
-                                       ["message", INVITATION, explain["events"]["invitation"]]])
-        self.assertTrue(with_line.endswith(self.command() + "\n" + brain_secrets.JOIN_VERSION), with_line)
-        self.assertNotIn("2.3.0", without)  # an older command sends no line, so no version sentence either
+        message, = run_node([["message", params, explain["events"]["invitation"]]])
+        self.assertTrue(message.endswith("\n\n" + brain_secrets.JOIN_VERSION), message)
 
 
 if __name__ == "__main__":

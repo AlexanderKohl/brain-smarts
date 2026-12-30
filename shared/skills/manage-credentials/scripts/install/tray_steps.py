@@ -140,14 +140,14 @@ def stop_tray(root: Path, *, say: Callable[[str], None], ask: Callable[[str], st
               clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
     """Design 5 step 4, first half: the owner quits the running tray from its icon, and this returns once its
     agent no longer answers and its singleton lock is free (review round 3, L6). On a Mac nothing is asked: the
-    LaunchAgent's job is booted out and the answering agent gets one checked SIGTERM (_end_on_mac, C10, N11)."""
+    LaunchAgent's job is booted out and the answering agent gets one checked SIGTERM (end_on_mac, C10, N11)."""
     if not running() and held() is None:
         return
     if os.name == "nt":
         say("Quit the Vault tray now: right-click its icon and choose Quit (it quits once the agent is idle).")
         ask("Press Enter once the tray icon is gone: ")
     else:
-        _end_on_mac(say)
+        end_on_mac(say)
     deadline = clock() + QUIT_SECONDS
     while True:
         answering, holder = running(), held()
@@ -161,7 +161,7 @@ def stop_tray(root: Path, *, say: Callable[[str], None], ask: Callable[[str], st
         sleep(1.0)
 
 
-def _end_on_mac(say: Callable[[str], None]) -> None:
+def end_on_mac(say: Callable[[str], None]) -> None:
     """launchctl bootout of the login item's job, then, while the agent answers, SIGTERM once to the pid its status
     reply names, after `ps` shows a command line holding start.py or vault_agent (N11); else STOP01 is said and nothing
     is signalled. Never raises: the wait that follows decides."""

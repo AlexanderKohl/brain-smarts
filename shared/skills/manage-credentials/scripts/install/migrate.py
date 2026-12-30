@@ -629,7 +629,7 @@ def sync_data(root: Path, old: Path, new: Path, *, ask: Callable[[str], str], sa
     return actions
 
 
-def move(plan_: Plan, *, check: Callable[[], list[str]], ask: Callable[[str], str] = input,
+def move(plan_: Plan, *, agreed: bool = False, check: Callable[[], list[str]], ask: Callable[[str], str] = input,
          say: Callable[[str], None] = print, opener: Callable[[str, dict], tuple] = open_store,
          relay: Callable[[Path, str], Any] = open_relay, seconds: float = FENCE_SECONDS) -> None:
     """Steps shown to layout (before the switch). Refused leaves the old layout working. Never run once the journal
@@ -640,7 +640,7 @@ def move(plan_: Plan, *, check: Callable[[], list[str]], ask: Callable[[str], st
     begin(plan_, say)
     for line in shown_lines(plan_):
         say(line)
-    if ask("Type yes to move them: ").strip().lower() != "yes":
+    if not agreed and ask("Type yes to move them: ").strip().lower() != "yes":
         raise Refused(["nothing was moved. Repair: run first.py again when ready"])
     record(plan_.root, "shown")
     with fenced(plan_.old, seconds=seconds):

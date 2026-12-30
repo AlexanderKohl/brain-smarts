@@ -374,8 +374,9 @@ class RelayCheck:
     check(doc, timeout) and status(timeout) are signed administrator requests. When the relay answers
     exactly policy-behind (the document names a policy epoch it has not pulled yet), its signed status
     is polled every 5 seconds until it holds that epoch, within 90 seconds of the first check, and the
-    document is checked once more; that answer is the one that counts. Any other answer is returned at
-    once, so a real refusal is never retried or hidden."""
+    document is checked once more; that answer is the one that counts. The same wait serves wrong-predecessor
+    when the relay's own status shows it still holds an older relay document than the one this change follows (two
+    changes in one minute). Any other answer is returned at once, so a real refusal is never retried or hidden."""
 
     def __init__(self, check: Callable[[dict, float], dict], status: Callable[[float], dict],
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -387,23 +388,32 @@ class RelayCheck:
         def left() -> float:
             return deadline - self.clock()
 
-        answer = self.check(doc, min(CHECK_REQUEST, CHECK_DEADLINE))
-        if answer.get("code") != "policy-behind":
+        answer, epoch, what = self.check(doc, min(CHECK_REQUEST, CHECK_DEADLINE)), "policy_epoch", "policy epoch"
+        if answer.get("code") == "wrong-predecessor":
+            epoch, what, named = "relay_epoch", "relay document epoch", doc.get("epoch", 0) - 1
+            try:
+                held = self.status(min(CHECK_REQUEST, left())).get(epoch)
+            except RelayUnreachable:
+                return answer
+            if not isinstance(held, int) or held >= named:
+                return answer  # it holds the version before this one: a real refusal
+        elif answer.get("code") != "policy-behind":
             return answer
-        held, named = answer.get("held"), answer.get("named")
+        else:
+            held, named = answer.get("held"), answer.get("named")
         while not (isinstance(held, int) and isinstance(named, int) and held >= named):
             if left() <= 0:
-                raise SecretStoreError(f"the relay still serves policy epoch {held}, this change names {named}; "
+                raise SecretStoreError(f"the relay still serves {what} {held}, this change names {named}; "
                                        "try again in a minute")
             self.sleep(min(CHECK_POLL, left()))
             if left() <= 0:
                 continue
             try:
-                held = self.status(min(CHECK_REQUEST, left())).get("policy_epoch", held)
+                held = self.status(min(CHECK_REQUEST, left())).get(epoch, held)
             except RelayUnreachable:
                 continue  # no answer in time: polled again until the deadline
         if left() <= 0:
-            raise SecretStoreError(f"the relay still serves policy epoch {held}, this change names {named}; "
+            raise SecretStoreError(f"the relay still serves {what} {held}, this change names {named}; "
                                    "try again in a minute")
         return self.check(doc, min(CHECK_REQUEST, left()))
 

@@ -169,8 +169,7 @@ class InviteTests(unittest.TestCase):
         import brain_secrets
         seen = {}
         self._run(False, seen=seen)
-        line = next(p for p in seen["printed"] if "brain-vault join --login" in p)
-        self.assertIn(brain_secrets.JOIN_VERSION, line)
+        self.assertIn("--join ", seen["event"]["command"])
         self.assertEqual(brain_secrets.JOIN_VERSION, "Their brain-vault must be at 2.3.0 or later (the tray offers "
                          "the update); if it prints a usage line, update it and paste the line again.")
 
@@ -178,8 +177,6 @@ class InviteTests(unittest.TestCase):
         for pending, people in ((["carol"], None), ([], {"carol": {"computers": {"desk": {}}}})):
             seen = {}
             self._run(False, typed="Carol", pending=pending, people=people, seen=seen)
-            line = next(p for p in seen["printed"] if "brain-vault join --login" in p)
-            self.assertIn("--login carol ", line)
             self.assertIn("--login carol ", seen["event"]["command"])
             self.assertEqual((seen["event"]["login"], seen["member"]), ("carol", "carol"))
 
