@@ -57,7 +57,7 @@ ROWS = {
     # Stage 2 (credential-admin-stage-2.md, P): team-groups is gone, so its two forms are; templates are
     # page actions (ACTION_ROWS below)
     "invite, team-admit, team-remove, enrol-approve --team, handover-accept, supersede: administrators": (
-        {f: "administrator" for f in ("invite", "team-admit", "team-remove",
+        {f: "administrator" for f in ("invite", "invitation-new", "invitation-continue", "invitation-cancel", "team-admit", "team-remove",
                                       "team-remove-computer", "enrol-approve-team", "handover-accept", "supersede",
                                       "supersede-all")},
         [(invite.check_can_invite, ("_require_admin",)), (team_ops._require_admin, ("administrator",)),

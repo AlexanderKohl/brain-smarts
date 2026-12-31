@@ -396,12 +396,13 @@
       : "Field names (values are typed in the window on this computer)";
     if (field.name === "empty_json") return "Empty JSON fields (names)";
     if (field.name === "record") return "Relay record (pasted JSON, no secret values)";
+    if (field.name === "google") return "Their Google address, the only one they can connect";
     if (field.name === "login") return "GitHub user" + (field.flag ? " (" + field.flag + ")" : "");
     return field.name.replace(/_/g, " ") + (field.flag ? " (" + field.flag + ")" : "");
   }
 
   // Under templates a person's first --group values are template ids (secret_store/team.py _check_groups).
-  const TEMPLATE_FORMS = ["invite", "team-admit"];
+  const TEMPLATE_FORMS = ["invite", "invitation-new", "team-admit"];
 
   // The Template field: a tick per live template, by name, then New template… with a name box. Several may be
   // ticked; the ids are sent, and NEW_TEMPLATE stands for the one Run creates first.
@@ -419,7 +420,7 @@
   // Every field naming something that exists is a choice from the inventory (owner, 7 December 2026). Free text
   // stays for a new name (FREE_NAMES), field names whose values the window asks for, an account address, a date,
   // a typed confirmation, a template's label and a pasted record: fieldChoices gives null for those.
-  const FREE_NAMES = {put: ["entry"], "put-group-new": ["entry"], invite: ["login"], "share-accept": ["as"]};
+  const FREE_NAMES = {put: ["entry"], "put-group-new": ["entry"], invite: ["login"], "invitation-new": ["login"], "share-accept": ["as"]};
   function fieldChoices(id, field, prefill) {
     if (!["name", "id", "target", "share-path"].includes(field.rule)) return null;
     if ((FREE_NAMES[id] || []).includes(field.name) || ["secret", "empty_json"].includes(field.name)) return null;
@@ -431,9 +432,10 @@
     const waiting = data.waiting || [];
     const targets = people.flatMap((p) => (p.computers || []).map((c) => p.login + "/" + c.name));
     switch (field.name) {
+      case "id": return (data.invitations || {kept: []}).kept.map((r) => ({value: r.id, label: r.login + " (" + r.state + ")"}));
       case "entry": return opt(creds.filter((c) => c.home === home && (!prefill.group || !c.group || c.group === prefill.group)).map((c) => c.name));
       case "field": return opt(creds.filter((c) => c.home === home && (!prefill.entry || c.name === prefill.entry)).flatMap((c) => c.fields || []));
-      case "credential": return opt(creds.filter((c) => c.home === "relay").map((c) => c.name));
+      case "credential": return opt(creds.filter((c) => c.home === "relay" || (id === "invitation-new" && c.home === "team")).map((c) => c.name));
       case "person": case "with": return opt(people.filter((p) => !p.invited).map((p) => p.login));
       case "login": return opt([...people.map((p) => p.login), ...(id === "team-admit" ? waiting.map((r) => r.login) : [])]);
       case "computer": return opt(people.filter((p) => !prefill.login || p.login === prefill.login).flatMap((p) => (p.computers || []).map((c) => c.name)));

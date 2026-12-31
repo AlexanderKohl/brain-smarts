@@ -154,7 +154,7 @@ class TheDialog(Roots):
     def test_github_user_and_the_template_field(self):
         script = PAGE_JS.read_text("utf-8")
         self.assertIn('if (field.name === "login") return "GitHub user"', script)
-        self.assertIn('const TEMPLATE_FORMS = ["invite", "team-admit"];', script)
+        self.assertIn('const TEMPLATE_FORMS = ["invite", "invitation-new", "team-admit"];', script)
         self.assertIn('field.name === "group" && TEMPLATE_FORMS.includes(id) && schema2()', script)
         self.assertIn("New template\u2026", script)
         self.assertIn('act("template-create", {name})', script)

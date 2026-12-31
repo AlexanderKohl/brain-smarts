@@ -22,6 +22,8 @@
                                                   (brain-vault join --login L ... --join ID), then wait for L's
                                                   computer, compare words (in the Allow window when L already
                                                   has a computer), enrol and admit a new person
+  brain_secrets.py invitation new | list | continue | cancel      administrator: the one-line join
+                                                  (brain_secrets_invite.py; not switched on yet)
   brain_secrets.py add-computer                   one of your computers: print the personal fingerprint, then
                                                   wait for your new computer (setup_store.py), compare, enrol
   brain_secrets.py team-admit --login L --group G [--group G ...]
@@ -76,9 +78,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import brain_secrets_invite  # noqa: E402
 from brain_secrets_relay import (
     RelaySide, _fmt, _payload, _snapshot, _resolve, _relay_edit, _request_make, _preview_lines,
-    _request, _template, _relay_cids, _suspend, _revoke, _migrate, _ask_window, STAGE_3, Stage3Side, stage_3,
+    _request, _template, _relay_cids, _suspend, _revoke, _migrate, _ask_window, _share, STAGE_3, Stage3Side, stage_3,
 )
 
 _GROUPED = ("list", "put", "get-check", "delete", "handover-release", "handover-accept", "supersede",
@@ -106,6 +109,9 @@ def print_event(kind: str, params: dict) -> None:
         print("  On Windows (it shows two things to type back):")  # pinned there too once a fresh Windows account has tried it
         print(f"  python shared\\skills\\{install.replace('/', chr(92))}")
         print(f"\n{JOIN_VERSION}\n")
+    elif kind == "one-line":
+        import join_line
+        print(join_line.texts()["intro"].replace("{login}", params["login"]) + "\n\n" + join_line.message(params) + "\n")
     elif kind == "rotate-after-removal":
         print("Removed and re-keyed. Change these provider secrets: " + (", ".join(params["secrets"]) or "none") + ".")
     elif kind == "signin-disclosure":
@@ -119,6 +125,20 @@ def _word_count() -> str:
     """The number of enrolment words, in words (enrol.WORD_COUNT)."""
     from secret_store import enrol
     return {4: "four", 5: "five", 6: "six"}.get(enrol.WORD_COUNT, str(enrol.WORD_COUNT))
+
+
+def _invitation_parser(sub) -> None:
+    found = sub.add_parser("invitation", help="administrator: invite a person who joins with one pasted line")
+    steps = found.add_subparsers(dest="step", required=True)
+    new = steps.add_parser("new")
+    new.add_argument("--login", required=True, help="their GitHub username")
+    new.add_argument("--template", action="append", default=[], help="a template's id")
+    new.add_argument("--credential", action="append", default=[], help="a single login, by name")
+    new.add_argument("--google", help="the one Google address they may connect")
+    new.add_argument("--account", action="append", default=[], help="NAME=ADDRESS, for another login of their own")
+    steps.add_parser("list")
+    steps.add_parser("continue").add_argument("--id", required=True)
+    steps.add_parser("cancel").add_argument("--id", required=True)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -166,6 +186,7 @@ def _parser() -> argparse.ArgumentParser:
     admit = sub.add_parser("team-admit", help="admit an enrolled person to their first groups")
     admit.add_argument("--login", required=True)
     admit.add_argument("--group", action="append", required=True)
+    _invitation_parser(sub)
     _stage_2_parsers(sub)
     _stage_3_parsers(sub)
     remove = sub.add_parser("team-remove", help="remove a person or one of their computers")
@@ -578,31 +599,6 @@ def _add_computer(store, display, wait=None, ask=None, say=print, allow=None) ->
     return own_computer.add_computer(store, display, wait=wait, ask=ask, say=say, allow=allow)
 
 
-def _share(args, team_factory=None, personal_factory=None) -> int:
-    """Design team-credential-relay.md 8.6: a member's own login, shared without an administrator."""
-    from secret_store import SecretStoreError, share
-    from secret_store.store import SecretStore
-    from secret_store.team import TeamStore
-    team, personal = (team_factory or TeamStore)(), (personal_factory or SecretStore)()
-    try:
-        if args.command == "share":
-            from team_relay import document
-            relayed = (document.read(document.clone_path()) or {}).get("credentials", {})
-            path = share.share(team, personal, args.entry, args.to, relayed)
-            print(f"Shared {args.entry} with {args.to} ({path}). It cannot be taken back once read: to end it, "
-                  "change its password at the provider.")
-        elif args.file:
-            print(f"Stored {share.accept(team, personal, args.file, args.name)} in your personal store.")
-        else:
-            found = share.incoming(team)
-            lines = [f"{path}: {doc['entry']} from {doc['from']}" for path, doc in found]
-            print("\n".join(lines) if lines else "Nothing has been shared with you.")
-        return 0
-    except SecretStoreError as error:
-        print(f"Secrets store: {error}", file=sys.stderr)
-        return 1
-
-
 CONSOLE_COMMANDS = ("enrol-approve", "invite", "add-computer")  # each may ask a question in the console
 NEXT_PERSONAL = "Next: nothing; the new computer finishes by itself."
 NEXT_TEAM = ("Next: when the team has a relay, run brain_secrets.py relay-admit --waiting LOGIN/COMPUTER here, or "
@@ -669,7 +665,7 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
         return _restore(args, ask, (SecretStoreError, CredentialError))
     group = getattr(args, "group", None) if args.command in _GROUPED else None
     use_team = bool(getattr(args, "team", False) or group or args.command.startswith("team-")
-                    or args.command in ("invite", *STAGE_2))
+                    or args.command in ("invite", "invitation", *STAGE_2))
     store = (team_factory or team_ops.TeamStore)() if use_team else (store_factory or SecretStore)()
     try:
         if args.command == "status":
@@ -742,6 +738,9 @@ def main(argv=None, store_factory=None, team_factory=None, ask=None, confirm=Non
             print(store.init_team(args.owner))
         elif args.command == "invite":
             return _invite(store, args.login, args.group, display, allow=allow, say=say, event=event)
+        elif args.command == "invitation":  # the one-line join, refused until it is switched on
+            return brain_secrets_invite.invitation(store, args, relay or RelaySide(), allow=allow, say=say,
+                                                   event=event or print_event)
         elif args.command == "add-computer":
             return _add_computer(store, display, ask=confirm or input, say=say, allow=allow)
         elif args.command == "team-admit":

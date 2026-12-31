@@ -202,6 +202,27 @@
       "note": "The message must reach the person unchanged. The fingerprint lets their computer check it joins this team.",
       "version": "Their brain-vault must be at 2.3.0 or later (the tray offers the update); if it prints a usage line, update it and paste the line again."
     },
+    "one-line": {
+      "intro": "Send {login} this message, by a chat you two already use (nothing in it is secret):",
+      "lines": [
+        "1. Paste one line and leave the window open. It takes a few minutes and says when it is done.",
+        "",
+        "On a Mac, in the app Terminal:",
+        "",
+        "(umask 077; d=\"$HOME/.portable-ai-brain/join\"; mkdir -p \"$d\" && chmod 700 \"$d\" && curl -fsSL '{raw}/join.sh' -o \"$d/join.sh\" && [ \"$(shasum -a 256 \"$d/join.sh\" | cut -c1-64)\" = {sha_mac} ] || { echo 'The download did not arrive whole. Paste the line again, or ask for a new one.'; exit 1; }; exec bash \"$d/join.sh\" --origin {origin} --commit {commit} --expect {expect} --login {login} --team {address} --team-fingerprint {fingerprint} --join {join})",
+        "",
+        "On Windows, in the app Windows PowerShell:",
+        "",
+        "& { $d=\"$env:USERPROFILE\\.portable-ai-brain\\join\"; [void](New-Item -ItemType Directory -Force $d); [Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing '{raw}/join.ps1' -OutFile \"$d\\join.ps1\"; if ((Get-FileHash \"$d\\join.ps1\").Hash -eq '{sha_windows}') { powershell -NoProfile -ExecutionPolicy Bypass -File \"$d\\join.ps1\" -Origin {origin} -Commit {commit} -Expect {expect} -Login {login} -Team {address} -TeamFingerprint {fingerprint} -Join {join} } else { 'The download did not arrive whole. Paste the line again, or ask for a new one.' } }",
+        "",
+        "It asks you to sign in to GitHub, to write 24 words on paper, and to send me four words. Your computer may ask for permission to install something. If you have a vault on another computer already, tell me first.",
+        "",
+        "2. Then paste this into your AI app:",
+        "",
+        "Set up my portable AI brain, or bring it up to date if I have one: read https://raw.githubusercontent.com/{origin_path}/{commit}/SEED_PROMPT.md and do what its prompt says. My vault is installed already and I have joined the team; leave both as they are."
+      ],
+      "note": "The message must reach the person unchanged. The line works for three days and only for them."
+    },
     "signin-disclosure": {
       "text": "Your own account will be connected to the team credential relay. The relay keeps your sign-in, not your computer, and uses it only for your own brain's calls. Whoever runs the relay (its administrator, with the relay's server and database) could read the mail, calendar and files this sign-in reaches. You can disconnect at any time with relay-signout, or by removing the app in your account's security settings."
     },

@@ -4,5 +4,8 @@
  "darwin": {
   "arm64": {"version": "3.13.18", "tag": "20261211", "size": 23069637, "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-aarch64-apple-darwin-install_only.tar.gz", "sha256": "137a78fae17e63f1e099bb4efb721bcdd71325ad56bb2d548611a641e794f26f"},
   "x86_64": {"version": "3.13.18", "tag": "20261211", "size": 22598742, "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-x86_64-apple-darwin-install_only.tar.gz", "sha256": "12948b9d71fc1e7818bb5087dd17a0a04fd8e293eab2d9a6603ad97c557c1430"}
+ },
+ "windows": {
+  "AMD64": {"version": "3.13.18", "tag": "20261211", "size": 48601828, "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-x86_64-pc-windows-msvc-install_only.tar.gz", "sha256": "b2beeb6595d743546592a04c476f80b0f840073c04f281993b07499f7c80fa9e"}
  }
 }

@@ -724,3 +724,28 @@ def stage_3(args, ask, confirm, side=None) -> int:
     if args.command == "handover":
         return handover_step(args, confirm, side)
     return move_step(args, ask, confirm, side)
+
+
+def _share(args, team_factory=None, personal_factory=None) -> int:
+    """Design team-credential-relay.md 8.6: a member's own login, shared without an administrator."""
+    from secret_store import SecretStoreError, share
+    from secret_store.store import SecretStore
+    from secret_store.team import TeamStore
+    team, personal = (team_factory or TeamStore)(), (personal_factory or SecretStore)()
+    try:
+        if args.command == "share":
+            from team_relay import document
+            relayed = (document.read(document.clone_path()) or {}).get("credentials", {})
+            path = share.share(team, personal, args.entry, args.to, relayed)
+            print(f"Shared {args.entry} with {args.to} ({path}). It cannot be taken back once read: to end it, "
+                  "change its password at the provider.")
+        elif args.file:
+            print(f"Stored {share.accept(team, personal, args.file, args.name)} in your personal store.")
+        else:
+            found = share.incoming(team)
+            lines = [f"{path}: {doc['entry']} from {doc['from']}" for path, doc in found]
+            print("\n".join(lines) if lines else "Nothing has been shared with you.")
+        return 0
+    except SecretStoreError as error:
+        print(f"Secrets store: {error}", file=sys.stderr)
+        return 1

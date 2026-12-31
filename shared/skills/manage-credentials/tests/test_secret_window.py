@@ -587,6 +587,14 @@ class ShowAllowTest(unittest.TestCase):
         self.clock.now += secret_window.ALLOW_ARM_S + 0.1
         self.poll(root)
 
+    def test_the_notice_is_on_top_takes_no_focus_and_grants_nothing(self):
+        for script in (lambda root: self.click(secret_window.OPEN), lambda root: root.protocols["WM_DELETE_WINDOW"]()):
+            AllowRoot.script = staticmethod(script)
+            self.assertIsNone(secret_window.show_notice("ann-example's computer is ready"))
+            self.assertEqual(self.roots[-1].forbidden, ["topmost"])  # no lift, no focus_force
+            self.assertEqual([w.kwargs["text"] for w in AllowWidget.made if "command" in w.kwargs], [secret_window.OPEN])
+            AllowWidget.made.clear()
+
     def show(self, script, words=WORDS, note=None, still_open=None):
         AllowRoot.script = staticmethod(script)
         result = secret_window.show_allow(list(self.BODY), words, note, still_open)

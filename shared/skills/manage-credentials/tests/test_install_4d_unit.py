@@ -167,7 +167,7 @@ class SetupStoreTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", PYTHONW)
     def test_the_windows_tray_starts_through_start_py_in_the_root(self):
         root = installed_root(self)
-        with mock.patch.object(setup_store.child_process, "popen") as popen:
+        with mock.patch.object(setup_store.child_process, "popen_detached") as popen:
             self.setup_for(root).start_agent()
         command, options = popen.call_args.args[0], popen.call_args.kwargs
         self.assertEqual(command, [str(root / "python" / PYTHON / "pythonw.exe"), "-I", "-B",

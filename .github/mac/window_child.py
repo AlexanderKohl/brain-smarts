@@ -25,8 +25,10 @@ import secret_window as windows  # noqa: E402
 FOUR = ["alpha", "bravo", "charlie", "delta"]
 SHOW = {
     "allow": lambda: windows.show_allow(["A line about the person", "Another line"], FOUR, None),
+    "connect": lambda: windows.show_connect("Google", "person@example.com", "What connecting means, in a few lines. " * 6),
     "compare": lambda: windows.show_words("Enrolment words", FOUR, still_open=lambda: True),
     "dialog": lambda: windows._dialog("A masked field", "Type it", ["Value"], lambda values: None),
+    "notice": lambda: windows.show_notice("A computer is ready to join. Open the window here."),
     "recovery": lambda: windows.show_recovery_words([f"word{number}" for number in range(24)]),
     "words": lambda: windows.show_words("Enrolment words", FOUR, "Send these four words", False),
 }

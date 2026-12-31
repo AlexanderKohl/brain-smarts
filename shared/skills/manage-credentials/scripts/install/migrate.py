@@ -769,7 +769,7 @@ def closing_lines(old: dict[str, Path], copied: Iterable[str] = (), today: datet
     default read from this process), the reminder to remove it is said again here, with the PowerShell line that
     removes a user-level variable, since closing the terminal does not (review round 5, X5). Off Windows (stage 3,
     C11) the same lines in their POSIX form: unset, and the shell profile files the variable is set in."""
-    from install import recovery
+    from install import fresh, recovery
 
     after = (today or datetime.date.today()) + datetime.timedelta(days=KEEP_DAYS)
     windows = os.name == "nt"
@@ -778,6 +778,8 @@ def closing_lines(old: dict[str, Path], copied: Iterable[str] = (), today: datet
              "this script changed nothing on C:\\dev's access lists." if windows else
              "The checkout may be opened to other accounts again without reaching a key; this script changed nothing "
              "of the checkout's modes."]
+    if old and all(path.parent.name == fresh.NOTHING for path in old.values()):
+        lines = lines[:1]  # install/fresh.py: a person with no earlier vault has nothing to open again or to delete
     if variable_set if variable_set is not None else bool(os.environ.get(VAULT_PATH_VARIABLE)):
         lines.append(f"{VAULT_PATH_VARIABLE} is still set; the installed copy refuses it. Remove it for this terminal "
                      f"(Remove-Item Env:{VAULT_PATH_VARIABLE}) and for your sign-in: {recovery.REMOVE_VAULT_VARIABLE}"

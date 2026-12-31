@@ -247,14 +247,29 @@ def conflicted(repo: Path) -> list[str]:
     return [line for line in git(repo, "diff", "--name-only", "--diff-filter=U").stdout.splitlines() if line]
 
 
+def later_time_kept(repo: Path, path: str) -> bool:
+    """Settle a file whose only conflict is its `updated` line: the later time stands (CONTRACT §8.2)."""
+    import stamp
+    try:
+        settled = stamp.later_updated((repo / path).read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return False
+    if settled is None:
+        return False
+    (repo / path).write_bytes(settled.encode("utf-8"))
+    return git(repo, "add", "--", path).returncode == 0
+
+
 def rebuild(copy: Path, repo_name: str, repo: Path, files: list[str]) -> list[str]:
-    """Take main's version of each conflicted generated file and rebuild it; return the rest."""
+    """Settle what needs no judgement: the later time where only `updated` conflicts, and main's version of
+    a generated file, rebuilt. Returns the rest."""
     left: list[str] = []
     commands: list[list[str]] = []
     for path in files:
         match = next((cmd for pattern, cmd in GENERATED.get(repo_name, []) if Path(path).match(pattern)), None)
         if match is None:
-            left.append(path)
+            if not later_time_kept(repo, path):
+                left.append(path)
             continue
         git(repo, "checkout", "--theirs", "--", path)
         if match not in commands:

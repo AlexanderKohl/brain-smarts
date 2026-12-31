@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.8.0
+  version: 2.8.1
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-31T17:01:46+10:00
+  updated: 2026-12-31T20:43:24+10:00
 ---
 
 # Credential Management
@@ -577,6 +577,11 @@ that waits for the invitation (lost, or never invited), run `brain-vault add-com
 its own Allow window it removes that computer from your personal store, lists what it could read, and the next
 `add-computer` starts fresh. It takes only a computer that is in your personal store and not yet in the team
 store; a computer the team store holds is removed by an administrator (`brain_secrets.py team-remove`).
+
+`first.py --fresh --origin URL --commit ID --expect VERSION:FINGERPRINT` (2.6.0) installs the vault for a person who has none,
+from a temporary checkout of the original at that commit and on its own CPython 3.13. It looks for no earlier vault or store,
+moves nothing and leaves what it could have found where it is; the commit must be on the origin's `main`. It is a part of the
+one-line join, which is not offered yet.
 
 On an administrator's computer, `brain-vault invite --login L --template T` (the template's id, such as `t-google`)
 invites the person on GitHub and prints the one message to send them (2.5.0): the join line, `brain-vault join --login L

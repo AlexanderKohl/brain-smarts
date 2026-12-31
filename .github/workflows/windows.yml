@@ -1,0 +1,22 @@
+name: windows
+# The credential skill on a real Windows computer: a new person's install from nothing (.github/mac/README.md).
+on:
+  push:
+    branches: [main, 'ci-check/**']
+    paths:
+      - 'shared/skills/manage-credentials/**'
+      - '.github/windows/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - shell: powershell
+        run: .\.github\windows\install.ps1

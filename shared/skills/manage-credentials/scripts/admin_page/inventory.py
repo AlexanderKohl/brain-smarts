@@ -357,6 +357,19 @@ def _waiting(stores: list[tuple[str, Any]], pending: Callable, now: float) -> li
     return sorted(found, key=lambda r: (_fold(r["login"]), _fold(r["computer"]), r["home"], r["request"]))
 
 
+def _invitations(team: Any, now: float) -> dict:
+    """The one-line join's invitations this administrator's computer keeps (secret_store/invitation.py): id, login, state, until."""
+    from secret_store import invitation
+    if team is None or not invitation.offered():
+        return {"offered": False, "kept": []}
+    try:
+        kept = invitation.kept(team, now)
+    except Exception:  # noqa: BLE001 - the records cannot be read: the form still works, and says why
+        kept = []
+    return {"offered": True, "kept": [{"id": r["id"], "login": r["login"], "state": r["state"], "expires": r.get("expires")}
+                                      for r in kept]}
+
+
 # ---------------------------------------------------------------- this computer
 
 def _unfinished(stores: list[tuple[str, Any]], writes: Callable) -> list[dict]:
@@ -736,6 +749,7 @@ def load(team: Any, personal: Any, clone: Any, client: Any, invited: Any, *, pul
                 "credentials": credentials, "people": people, "waiting": waiting, "groups": groups,
                 "relay": relay, "computer": computer, "skill_version": skill,
                 "schema": schema, "templates": templates, "requests": found_requests, "migration": migrating,
+                "invitations": _invitations(team_store if me["administrator"] else None, loaded_at),
                 "shares": shared, "shares_unchecked": unchecked, "shares_read": shares_read}
 
 

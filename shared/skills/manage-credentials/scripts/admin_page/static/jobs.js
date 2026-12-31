@@ -12,16 +12,16 @@ window.AdminPageJobs = function (core) {
   // INVITE_STAGES: start. The overlay's parts that touch no page, so tests/test_admin_page_invite_overlay.py runs
   // this block under Node: which jobs show as the overlay, the stage a job is in, and the message to send.
   const INVITE_STAGES = function (active) {
-    const OVERLAY = ["invite"];  // the jobs whose command waits by itself for another person's computer
+    const OVERLAY = ["invite", "invitation-new", "invitation-continue"];  // the jobs whose command waits by itself for another person's computer
     const WORDS = ["window-open", "approve", "allow"];  // the codes the words and Allow windows add (jobs.py _display, _allow)
     const ENDS = ["cancelled", "finished", "no-window", "refused"];  // the first code a job ends with (jobs.py _run)
-    const invitation = (job) => (job.events || []).find((event) => event.kind === "invitation") || null;
+    const invitation = (job) => (job.events || []).find((event) => ["invitation", "one-line"].includes(event.kind)) || null;
     // 1 before the command has the invitation; 2 once it waits with the message given; 3 once the words window
     // is open; 4 once the job has ended. Nothing is guessed: each stage is a state, an event or a code.
     function stage(job) {
       if (!active.includes(job.state)) return 4;
       if (job.prompt || (job.codes || []).some((c) => WORDS.includes(c.code))) return 3;
-      return invitation(job) ? 2 : 1;
+      return invitation(job) || job.command === "invitation-continue" ? 2 : 1;  // continuing: the message was sent before
     }
     return {
       invitation, stage,
@@ -29,7 +29,7 @@ window.AdminPageJobs = function (core) {
       login: (job) => { const event = invitation(job); return (event && event.params && event.params.login) || (job.fields || {}).login || ""; },
       // the message the command displays, as its terminal prints it: the colleague's one line, with the installed
       // command's path of each system, and the install line for a computer that has no vault yet
-      message: (params, texts) => texts.lines.map((line) => line.replace("{words}", (params.command || "").replace(/^brain-vault /, "")).replace("{expect}", params.expect || "")).join("\n") +
+      message: (params, texts) => params.sha_mac ? texts.lines.join("\n").replace(/\{(\w+)\}/g, (all, name) => (name in params ? params[name] : all)) : texts.lines.map((line) => line.replace("{words}", (params.command || "").replace(/^brain-vault /, "")).replace("{expect}", params.expect || "")).join("\n") +
         (texts.version ? "\n\n" + texts.version : ""),  // review 1, L4: the version the line needs
       succeeded: (job) => job.state === "done" && job.exit_code === 0,
       ending: (job) => { const codes = job.codes || []; const at = codes.findIndex((c) => ENDS.includes(c.code)); return at < 0 ? [] : codes.slice(at); },
@@ -95,11 +95,12 @@ window.AdminPageJobs = function (core) {
   function renderEvent(event) {
     const texts = S.explain.events;
     const p = event.params || {};
-    if (event.kind === "invitation") {
-      const message = stages.message(p, texts.invitation);
-      const printed = texts.invitation.intro.replace("{login}", p.login) + "\n\n" + message + "\n";
+    if (event.kind === "invitation" || event.kind === "one-line") {
+      const own = texts[event.kind];
+      const message = stages.message(p, own);
+      const printed = own.intro.replace("{login}", p.login) + "\n\n" + message + "\n";
       return h("div", {}, h("pre", {class: "event"}, printed), copyButton(message),
-        h("p", {class: "note small"}, texts.invitation.note));
+        h("p", {class: "note small"}, own.note));
     }
     if (event.kind === "signin-disclosure") {
       return h("div", {class: "note"}, h("strong", {}, "Before you connect " + p.credential + ": "), texts["signin-disclosure"].text);
@@ -162,17 +163,19 @@ window.AdminPageJobs = function (core) {
   function overlayParts(job) {
     const t = S.explain.invite_job;
     const at = stages.stage(job);
-    const name = (text) => text.replace("{login}", stages.login(job));
+    const kept = (((S.data || {}).inventory || S.data || {}).invitations || {kept: []}).kept.find((r) => r.id === (job.fields || {}).id);
+    const name = (text) => text.replace("{login}", stages.login(job) || (kept || {}).login || "this person");
     const spinner = (text) => h("p", {class: "spin"}, name(text));
     const parts = [head(job),
       h("div", {class: "steps wrap"}, t.steps.map((label, i) => h("span", {class: i + 1 === at ? "on" : i + 1 < at ? "done" : ""}, (i + 1) + ". " + label)))];
     if (at <= 2) {
       const event = stages.invitation(job);
-      parts.push(h("h3", {}, name(t.send)));
+      if (event || at === 1) parts.push(h("h3", {}, name(t.send)));
       if (event) {
-        const message = stages.message(event.params || {}, S.explain.events.invitation);
-        parts.push(h("pre", {class: "event"}, message), copyButton(message), h("p", {class: "note small"}, S.explain.events.invitation.note));
-      } else parts.push(spinner(t.inviting));
+        const own = S.explain.events[event.kind];
+        const message = stages.message(event.params || {}, own);
+        parts.push(h("pre", {class: "event"}, message), copyButton(message), h("p", {class: "note small"}, own.note));
+      } else if (at === 1) parts.push(spinner(t.inviting));
     }
     if (at === 2) parts.push(h("h3", {}, name(t.waiting)), spinner(t.waiting_line));
     if (at === 3) parts.push(h("h3", {}, t.compare), h("p", {}, name(t.compare_line)), promptPart(job) || spinner(t.carrying_on));

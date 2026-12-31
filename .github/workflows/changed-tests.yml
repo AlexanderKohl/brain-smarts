@@ -1,0 +1,47 @@
+name: changed-tests
+# While a change to the credential skill is worked on: the skill's test files that the branch changed, with the whole output of
+# a failing one (tests.yml runs every test, and names a failure without its text). Only on branches ci-check/...
+on:
+  push:
+    branches: ['ci-check/**']
+permissions:
+  contents: read
+jobs:
+  changed:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: .github/requirements-tests.txt
+      - run: python -m pip install -q -r .github/requirements-tests.txt
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        # as on a person's own computer: a Python only they can change, and a temporary folder without a shortened name
+        run: |
+          $source = python -c "import sys; print(sys.base_prefix)"
+          Copy-Item -Recurse $source "$env:USERPROFILE\python313"
+          "$env:USERPROFILE\python313" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          New-Item -ItemType Directory "$env:USERPROFILE\scratch" | Out-Null
+          "TEMP=$env:USERPROFILE\scratch", "TMP=$env:USERPROFILE\scratch" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - shell: bash
+        working-directory: shared/skills/manage-credentials
+        run: |
+          # four files at a time: the tests with real repositories are slow on Windows
+          { git diff --name-only --diff-filter=d origin/main -- 'tests/test_*.py' | sed 's#.*/##'
+            # what only Windows can run, tests.yml (Linux) skips: here on every push
+            [ "$RUNNER_OS" != Windows ] || grep -lE 'skipUnless\(.*("nt"|win32|WINDOWS)|Windows only' tests/test_*.py | sed 's#.*/##'
+            printf '%s\n' test_credential_paths.py test_mac_ground.py test_skill_version.py; } | sort -u |
+            # two that pass on a person's Windows computer and not on this one: run them there after a change to the agent
+            # (test_agent_barrier.py, timing with the state file open) or the mirror (test_install_planted_git.py, its Git)
+            { if [ "$RUNNER_OS" = Windows ]; then grep -vxE 'test_agent_barrier.py|test_install_planted_git.py'; else cat; fi; } |
+            xargs -P 4 -I{} sh -c 'python -B tests/run_all.py --pattern "{}" --rerun-limit 0 > "$RUNNER_TEMP/{}.log" 2>&1; code=$?; cat "$RUNNER_TEMP/{}.log"; exit $code'

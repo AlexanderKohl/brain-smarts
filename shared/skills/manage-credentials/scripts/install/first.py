@@ -320,6 +320,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--repository", default="brain-smarts", help="the brain's repository under OWNER.md's github_account")
     parser.add_argument("--expect", help="VERSION:FINGERPRINT an administrator's line pins; nothing is typed back then")
     parser.add_argument("--origin", help="the full origin URL instead (https, ssh or, for tests, file)")
+    parser.add_argument("--fresh", action="store_true", help="a person with no vault yet (install/fresh.py); needs --commit")
+    parser.add_argument("--commit", help="with --fresh: the full commit id to install, on the origin's main")
     parser.add_argument("--python-archive", help="on a Mac: the pinned Python's archive, already downloaded (C3)")
     return parser
 
@@ -582,7 +584,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     switch, or the install (steps 4 to 6), the move (7), the switch (8) and the finish (9). places is None once the
     journal holds `launched` (round 7, Z1): no old place is read, and a first install then builds, switches and
     runs the finish again, with the layout written from the typed URL before the fetch."""
-    from install import layout, migrate, mirror, source, start, switch, tools, tray_steps
+    from install import fresh, layout, migrate, mirror, source, start, switch, tools, tray_steps
 
     pins = getattr(args, "expect", None)
     recover_switch(root, say)
@@ -624,7 +626,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     if layout.installed(root) and not repairing:  # the switch was made; the move's finish was not
         say(f"Finishing the move a former run of first.py began ({root / migrate.JOURNAL}) ...")
         try:
-            migrate.finish(root, check=check, say=say, ask=ask)
+            migrate.finish(root, check=check, say=say, ask=ask, restart=fresh.restart(args))
         except migrate.Refused as exc:
             raise Refused(exc.problems) from None
         return 0
@@ -660,7 +662,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     except mirror.Refused as exc:  # its line carries its own row (round 5, X9)
         raise Refused([str(exc)]) from None
     try:
-        offer = source.expected(source.offer(root, git_env, repair=repairing), pins)
+        offer = source.expected(fresh.offer(root, args, git_env, repair=repairing), pins)
     except source.Refused as exc:
         raise Refused([str(exc)]) from None
     if offer is None:
@@ -680,7 +682,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     if problems:
         raise Refused(problems)
     if repairing:
-        return repair_switch(root, offer.name, check=check, ask=ask, say=say)
+        return tray_steps.repair_switch(root, offer.name, check=check, ask=ask, say=say)
     if move is not None:  # never once the journal holds `launched` (round 7, Z1)
         try:
             migrate.move(move, agreed=bool(pins), check=check, ask=ask, say=say)
@@ -692,18 +694,10 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
         raise Refused([str(exc)]) from None
     say(f"Installed {offer.name} in {root}.")
     try:  # round 6, Y1, and round 7, Z1: over a launched journal (a reinstall) the autostart and the tray start run again
-        migrate.finish(root, check=check, say=say, ask=ask, again=launched)
+        migrate.finish(root, check=check, say=say, ask=ask, again=launched, restart=fresh.restart(args))
     except migrate.Refused as exc:
         raise Refused(exc.problems) from None
     return 0
-
-
-def repair_switch(root: Path, name: str, *, check: Callable[[], list[str]], ask: Callable[[str], str],
-                  say: Callable[[str], None]) -> int:
-    """The end of the repair install: tray_steps.repair_switch (moved there in stage 3, the 800-line limit)."""
-    from install import tray_steps
-
-    return tray_steps.repair_switch(root, name, check=check, ask=ask, say=say)
 
 
 def rebuilt_row(root: Path, name: str, problems: list[Any]) -> str:
@@ -772,13 +766,14 @@ def main(argv: list[str] | None = None) -> int:
             problems = [str(exc)]
         if problems:
             raise Refused([*problems, _repair("checkout-not-proving")])
-        from install import packages
+        from install import fresh, packages
 
         try:  # the store's own packages, for this run, on a computer whose Python has none (2.5.0)
+            fresh.check(args)
             packages.ensure(print)
-        except packages.Refused as exc:
+            places = fresh.settled(proof.prove) if args.fresh else settled_places(brain_root, proof)
+        except (packages.Refused, fresh.Refused) as exc:
             raise Refused([str(exc)]) from None
-        places = settled_places(brain_root, proof)
         if places is not None:  # None once the journal holds `launched`: no old place is proved (round 7, Z1)
             problems = proof.prove(clone_paths(places))  # strictly: what moves into the root (N6)
             if problems:
