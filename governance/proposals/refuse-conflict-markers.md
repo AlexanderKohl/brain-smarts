@@ -4,10 +4,16 @@ title: The validator refuses unresolved Git conflict markers
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: proposed
+status: implemented
 created: 2026-12-31T15:52:36+10:00
-updated: 2026-12-31T15:52:36+10:00
+updated: 2026-12-31T16:33:44+10:00
+accepted_by: brain-owner
+accepted_at: 2026-12-31T16:33:44+10:00
+implemented_at: 2026-12-31T16:33:44+10:00
 owner: brain-owner
+rule_id: SMART-RULE-0009
+previous_contract_version: 3.10.0
+new_contract_version: 3.10.0
 target_files:
   - /shared/skills/repository-preflight/SKILL.md
 ---
