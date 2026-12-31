@@ -182,7 +182,7 @@ class FullRunTestCase(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "the first run never started")
             time.sleep(0.05)
         second = begin(other, "second")
-        self.assertIn("then running", second.stderr.readline())
+        self.assertIn("our turn, then running", second.stderr.readline())
         (other / "tracked.txt").write_text("changed during the wait\n", encoding="utf-8")
         out, err = second.communicate(timeout=60)
         self.finish(first)
@@ -203,6 +203,113 @@ class FullRunTestCase(unittest.TestCase):
         other = self.base / "other"
         subprocess.run(["git", "clone", "-q", str(self.repo), str(other)], check=True, capture_output=True)
         self.run_beside(other)
+
+    def hold(self, label: str, *extra: str, seconds: float = 0.5, exit_code: int = 0) -> subprocess.Popen:
+        code = ("import sys, time; f = open(sys.argv[1], 'a'); f.write(sys.argv[2] + ' start\\n'); f.flush(); "
+                "time.sleep(float(sys.argv[3])); f.write(sys.argv[2] + ' end\\n'); f.close(); print('said', sys.argv[2]); "
+                "sys.exit(int(sys.argv[4]))")
+        child = subprocess.Popen(
+            [sys.executable, str(FULL_RUN), "hold", "--repo", str(self.repo), "--state-dir", str(self.state),
+             "--poll", "0.1", *extra, "--", sys.executable, "-c", code, str(self.base / "stamps.log"), label,
+             str(seconds), str(exit_code)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        self.children.append(child)
+        return child
+
+    def wait_until(self, ready, what: str) -> None:
+        deadline = time.monotonic() + 20
+        while not ready():
+            self.assertLess(time.monotonic(), deadline, what)
+            time.sleep(0.05)
+
+    def stamps(self) -> list[str]:
+        path = self.base / "stamps.log"
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+    def test_hold_passes_output_and_exit_code_through_and_shares_nothing_in_its_own_folder(self) -> None:
+        first = self.hold("first", seconds=1, exit_code=3)
+        self.wait_until(self.stamps, "the first hold never started")
+        second = self.hold("second")
+        out, _ = first.communicate(timeout=60)
+        self.assertEqual((first.returncode, out.strip()), (3, "said first"))
+        out, _ = second.communicate(timeout=60)
+        self.assertEqual((second.returncode, out.strip()), (0, "said second"))
+        self.assertEqual(self.stamps(), ["first start", "first end", "second start", "second end"])
+
+    def test_a_run_behind_a_hold_of_its_own_folder_runs_for_itself(self) -> None:
+        held = self.hold("held", seconds=1)
+        self.wait_until(self.stamps, "the hold never started")
+        code, result, _ = self.call()
+        held.communicate(timeout=60)
+        self.assertEqual(code, 0)
+        self.assertFalse(result["shared_with_caller"])
+        self.assertEqual(self.starts(), 1)
+
+    def test_callers_are_served_in_the_order_they_asked_and_a_first_one_ahead_of_them(self) -> None:
+        self.hold("holder", seconds=3)
+        self.wait_until(self.stamps, "the holder never started")
+        queue = self.state / "queue"
+        for count, (label, extra) in enumerate((("one", ()), ("two", ()), ("push", ("--first",))), start=1):
+            self.hold(label, *extra, seconds=0.1)
+            self.wait_until(lambda: len(list(queue.glob("[0-9]*.json"))) == count, f"{label} took no ticket")
+        for child in self.children:
+            child.communicate(timeout=60)
+        self.assertEqual([s.split()[0] for s in self.stamps() if s.endswith("start")], ["holder", "push", "one", "two"])
+
+    def test_a_waiting_caller_that_was_killed_does_not_hold_up_the_queue(self) -> None:
+        self.hold("holder", seconds=2)
+        self.wait_until(self.stamps, "the holder never started")
+        gone = self.hold("gone")
+        self.wait_until(lambda: list((self.state / "queue").glob("[0-9]*.json")), "no ticket was taken")
+        gone.kill()
+        gone.wait()
+        last = self.hold("last", seconds=0.1)
+        last.communicate(timeout=60)
+        self.assertEqual(last.returncode, 0)
+        self.assertNotIn("gone start", self.stamps())
+
+    def test_a_locked_command_inside_a_locked_command_runs_at_once(self) -> None:
+        inner = [sys.executable, str(FULL_RUN), "hold", "--repo", str(self.repo), "--timeout", "2", "--",
+                 sys.executable, "-c", "print('inner ran')"]
+        for action in ("run", "hold"):
+            done = subprocess.run([sys.executable, str(FULL_RUN), action, "--repo", str(self.repo), "--state-dir",
+                                   str(self.state), "--", *inner], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("inner ran", done.stdout)
+
+    def test_a_run_inside_a_run_keeps_a_result_of_its_own(self) -> None:
+        inner = self.argv(exit_code=3)
+        done = subprocess.run([sys.executable, str(FULL_RUN), "run", "--repo", str(self.repo), "--state-dir",
+                               str(self.state), "--", *inner], capture_output=True, text=True, timeout=60)
+        outer = json.loads(done.stdout)
+        results = [json.loads(p.read_text(encoding="utf-8")) for p in self.state.glob("*/results/*.json")]
+        self.assertEqual(len({r["run_id"] for r in results}), 2, "a caller waiting for the outer run must not get the inner's")
+        self.assertEqual(outer["exit_code"], 3)
+
+    def test_hold_that_never_gets_a_turn_does_not_run(self) -> None:
+        self.hold("holder", seconds=3)
+        self.wait_until(self.stamps, "the holder never started")
+        late = self.hold("late", "--timeout", "0.3")
+        late.communicate(timeout=60)
+        self.assertEqual(late.returncode, full_run.EXIT_TIMEOUT)
+        self.assertNotIn("late start", self.stamps())
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a process without a signal it could pass on")
+    def test_a_signal_to_stop_reaches_the_command(self) -> None:
+        held = self.hold("held", seconds=30)
+        self.wait_until(self.stamps, "the hold never started")
+        held.terminate()
+        held.communicate(timeout=20)
+        self.assertEqual(held.returncode, 128 + 15)
+        self.assertFalse((self.state / "lock.json").exists())
+
+    def test_a_lock_file_left_empty_is_taken_over(self) -> None:
+        self.state.mkdir()
+        lock = self.state / "lock.json"
+        lock.write_text("", encoding="utf-8")
+        old = time.time() - 2 * full_run.UNREADABLE_SECONDS
+        os.utime(lock, (old, old))
+        code, _, _ = self.call("--timeout", "5")
+        self.assertEqual(code, 0)
 
     def test_a_lock_whose_process_id_now_belongs_to_another_process_is_taken_over(self) -> None:
         if full_run.process_created(os.getpid()) is None:

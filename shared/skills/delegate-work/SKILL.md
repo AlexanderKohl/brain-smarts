@@ -21,7 +21,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/test_shards_local.py
   - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-31T10:12:27+10:00
+updated: 2026-12-31T11:13:30+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -206,9 +206,10 @@ path. The command writes its output to a file there. The result, printed as JSON
 `git status --porcelain` and `git diff HEAD`), `started`, `finished`, `exit_code`, `summary` (the
 last 200 lines) and `output_file`.
 
-A caller that finds the lock held waits (`--poll`, `--timeout`; no fixed order). Behind a run of its
+Callers wait in the order they asked (`--poll`, `--timeout`). Behind a run of its
 own folder, it prints that run's result with `shared_with_caller: true`, `caller_tree` and
-`same_tree`. Behind a run of another repository or worktree, it runs once the lock is free. A lock
+`same_tree`. Behind any other, it runs in its turn. `full_run.py hold` only holds the lock, for a project's own
+test command. A lock
 whose process is gone is taken over with a warning. Exit codes: the command's own when this caller
 ran it or the shared run covered the same tree; `125` for a shared result of a different tree (never
 a pass for the caller's change); `124` when the wait timed out. `full_run.py latest` prints the last

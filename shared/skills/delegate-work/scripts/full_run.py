@@ -8,10 +8,20 @@ Commands
           prints its result instead of running, saying whether that run's tree equals the
           caller's own tree. A caller that finds it held by a run of another folder (another
           repository, or another worktree of this one) waits for its turn, then runs.
+  hold    --repo PATH [--name LABEL] [--timeout SECONDS] [--poll SECONDS] [--first] -- COMMAND...
+          Wait for the lock, run COMMAND under it in the current folder with its output going
+          straight through, and exit with its code. Nothing is recorded or shared: for a project's
+          own test command, and for a check of a commit that is not the folder's working tree.
+          --first goes ahead of the callers waiting without it (a push check).
   latest  --repo PATH
           Print the last result without running anything.
 
-Common option: --state-dir PATH (otherwise a per-user folder under the system temp folder).
+Common option: --state-dir PATH (otherwise BRAIN_FULL_RUN_DIR, else a per-user folder under the
+system temp folder).
+
+Callers are served in the order they asked, by a ticket each in `queue/`. COMMAND runs with
+BRAIN_FULL_RUN set to the run's id: a `run` or `hold` inside it, whose lock is already held for it,
+runs at once.
 
 The lock is one file, `lock.json`, in a per-user state folder; results and outputs are kept beside it
 in a folder per repository path. The lock records the repository, the process id and when that
@@ -20,10 +30,10 @@ process was created, the start time, the commit (git rev-parse HEAD) and a hash 
 belongs to another process, is taken over with a warning. COMMAND given as one argument runs
 through the shell; given as several, it runs as an argument list. Its output goes to a file in the state folder; the result keeps the last 200 lines.
 
-Every result is printed as JSON on stdout. Exit codes: the command's own exit code when this
+Every result but `hold`'s is printed as JSON on stdout. Exit codes: the command's own exit code when this
 caller ran it, or when it received the result of a run of the same tree; 125 when it received the
 result of a run of a different tree (never a pass for the caller's tree); 124 when it waited
-longer than --timeout; 1 for `latest` with no result yet. Standard library only, Windows and POSIX.
+longer than --timeout, and never ran COMMAND; 1 for `latest` with no result yet. Standard library only, Windows and POSIX.
 """
 
 from __future__ import annotations
@@ -33,6 +43,7 @@ import getpass
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -47,6 +58,9 @@ EXIT_TIMEOUT = 124
 EXIT_OTHER_TREE = 125
 DEFAULT_TIMEOUT = 3600.0
 DEFAULT_POLL = 2.0
+HELD_ENV = "BRAIN_FULL_RUN"      # the run_id whose lock covers this process and its children
+DIR_ENV = "BRAIN_FULL_RUN_DIR"   # the state folder of that lock
+UNREADABLE_SECONDS = 60          # a lock file without a readable record for this long is stale
 
 
 # ---------------------------------------------------------------- helpers
@@ -62,6 +76,8 @@ def now_stamp() -> str:
 
 
 def default_state_dir() -> Path:
+    if os.environ.get(DIR_ENV):
+        return Path(os.environ[DIR_ENV])
     try:
         user = getpass.getuser()
     except Exception:  # no login name on this platform: still one folder per account
@@ -184,6 +200,8 @@ class Paths:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.lock = state_dir / "lock.json"  # one per machine, whatever the repository
         self.latest = self.folder / "latest.json"
+        self.queue = state_dir / "queue"
+        self.queue.mkdir(exist_ok=True)
         self.results = self.folder / "results"
         self.outputs = self.folder / "outputs"
         self.results.mkdir(exist_ok=True)
@@ -202,6 +220,58 @@ def try_acquire(paths: Paths, record: dict) -> bool:
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(record, handle, indent=2)
     return True
+
+
+def release(paths: Paths) -> None:
+    """Remove our lock. On Windows a waiting caller that is reading it can hold it for a moment."""
+    for _ in range(40):
+        try:
+            paths.lock.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.05)
+
+
+def read_holder(paths: Paths) -> dict | None:
+    """The lock's record; {} for a lock file left without one; None when free or just being written."""
+    holder = read_json(paths.lock)
+    if holder is not None:
+        return holder
+    try:
+        return {} if time.time() - paths.lock.stat().st_mtime > UNREADABLE_SECONDS else None
+    except OSError:
+        return None
+
+
+def my_turn(paths: Paths, ticket: Path) -> bool:
+    """No live caller has an earlier ticket. Tickets of callers that are gone are removed."""
+    for other in sorted(paths.queue.glob("[0-9]*.json")):
+        if other.name >= ticket.name:
+            return True
+        waiting = read_json(other)
+        if waiting is None:  # removed since the listing, or being read by another caller
+            if other.exists():
+                return False
+        elif holder_alive(waiting):
+            return False
+        else:
+            try:
+                other.unlink()
+            except OSError:
+                pass
+    return True
+
+
+def held_for_us(paths: Paths) -> bool:
+    """This process runs inside a command that already holds this lock."""
+    mark = os.environ.get(HELD_ENV)
+    return bool(mark) and (read_json(paths.lock) or {}).get("run_id") == mark
+
+
+def child_env(paths: Paths, record: dict) -> dict:
+    return {**os.environ, HELD_ENV: record["run_id"], DIR_ENV: str(paths.lock.parent.resolve())}
 
 
 def take_over(paths: Paths, stale: dict) -> None:
@@ -236,12 +306,13 @@ def shared(result: dict, my_tree: str) -> tuple[dict, int]:
     return out, (int(result.get("exit_code", 1)) if same else EXIT_OTHER_TREE)
 
 
-def execute(paths: Paths, record: dict, command: list[str]) -> tuple[dict, int]:
+def execute(paths: Paths, record: dict, command: list[str], env: dict) -> tuple[dict, int]:
     output = paths.outputs / f"{record['run_id']}.log"
     shell = len(command) == 1
     try:
         with open(output, "wb") as sink:
             done = subprocess.run(command[0] if shell else command, shell=shell, cwd=record["repo"],
+                                  env=env,
                                   stdout=sink, stderr=subprocess.STDOUT)
         code = done.returncode
     except OSError as exc:
@@ -258,68 +329,120 @@ def execute(paths: Paths, record: dict, command: list[str]) -> tuple[dict, int]:
 # ---------------------------------------------------------------- commands
 
 
-def cmd_run(args) -> int:
+def prepare(args) -> tuple[list[str], Path, Paths]:
     command = list(args.command)
     if command and command[0] == "--":
         command = command[1:]
     if not command:
         raise SystemExit("error: give the command after --")
     repo = Path(args.repo).resolve()
-    paths = Paths(Path(args.state_dir) if args.state_dir else default_state_dir(), repo)
-    commit, tree = tree_state(repo)
+    return command, repo, Paths(Path(args.state_dir) if args.state_dir else default_state_dir(), repo)
+
+
+def new_record(repo: Path, name: str | None, command: list[str], shares: bool) -> dict:
+    return {"run_id": f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{uuid.uuid4().hex[:6]}",
+            "repo": str(repo), "name": name, "command": command, "pid": os.getpid(),
+            "pid_created": process_created(os.getpid()), "started": now_stamp(), "shares": shares}
+
+
+def take_lock(paths: Paths, record: dict, args, first: bool = False) -> tuple[str, dict]:
+    """Wait for our turn: ("held", our record), ("shared", the result of the run waited for) or
+    ("timeout", the holder). Only a caller and a holder that both share receive a result."""
+    ticket = paths.queue / f"{0 if first else 1}-{time.time_ns():020d}-{os.getpid()}-{uuid.uuid4().hex[:6]}.json"
+    write_json(ticket, record)
     deadline = time.monotonic() + args.timeout
-    awaited: dict | None = None
+    awaited: str | None = None    # the run_id whose result we will take
     announced: str | None = None  # the run_id of the holder last named
-    while True:
-        record = {"run_id": f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{uuid.uuid4().hex[:6]}",
-                  "repo": str(repo), "name": args.name, "command": command, "pid": os.getpid(),
-                  "pid_created": process_created(os.getpid()), "started": now_stamp(),
-                  "commit": commit, "tree": tree}
-        if try_acquire(paths, record):
-            try:
-                if announced:  # the files may have changed during the wait: name the tree that is run
-                    record["commit"], record["tree"] = tree_state(repo)
-                result, code = execute(paths, record, command)
-            finally:
-                try:
-                    paths.lock.unlink()
-                except OSError:
-                    pass
-            print(json.dumps(dict(result, shared_with_caller=False), indent=2))
-            return code
-        holder = read_json(paths.lock)
-        if holder is None:  # released between our attempt and our read, or half written
-            time.sleep(0.05)
-            continue
-        if awaited and holder.get("run_id") != awaited.get("run_id"):
-            finished = read_json(paths.result(awaited["run_id"]))
-            if finished:
-                out, code = shared(finished, tree)
-                print(json.dumps(out, indent=2))
-                return code
-        if not holder_alive(holder):
-            take_over(paths, holder)
-            awaited = None
-            continue
-        if holder.get("run_id") != announced:
-            mine = same_folder(holder, repo)
-            awaited = holder if mine else None  # another folder's result says nothing about this one
-            warn(f"a full run of {holder.get('repo')} holds the machine's lock (process {holder.get('pid')}, "
-                 f"started {holder.get('started')}); waiting for "
-                 + ("its result instead of starting another" if mine else "it to end, then running"))
-            announced = holder.get("run_id")
-        if time.monotonic() >= deadline:
-            warn(f"gave up after {args.timeout:g} s; the run of process {holder.get('pid')} is still going")
-            print(json.dumps({"repo": str(repo), "waiting_for": holder, "timed_out": True,
-                              "caller_tree": tree}, indent=2))
-            return EXIT_TIMEOUT
-        time.sleep(args.poll)
-        if awaited and not paths.lock.exists():
-            finished = read_json(paths.result(awaited["run_id"]))
-            if finished:
-                out, code = shared(finished, tree)
-                print(json.dumps(out, indent=2))
-                return code
+    try:
+        while True:
+            if awaited:
+                finished = read_json(paths.result(awaited))
+                if finished:
+                    return "shared", finished
+            if my_turn(paths, ticket):
+                record["started"] = now_stamp()
+                if try_acquire(paths, record):
+                    return "held", record
+            holder = read_holder(paths)
+            if holder is not None and not holder_alive(holder):
+                take_over(paths, holder)
+                awaited = None
+                continue
+            if holder and holder.get("run_id") != announced:
+                announced = holder.get("run_id")
+                share = record["shares"] and holder.get("shares", True) and same_folder(holder, Path(record["repo"]))
+                awaited = announced if share else None  # another folder's result says nothing about this one
+                warn(f"a full run of {holder.get('repo')} holds the machine's lock (process {holder.get('pid')}, "
+                     f"started {holder.get('started')}); waiting for "
+                     + ("its result instead of starting another" if share else "our turn, then running"))
+            if time.monotonic() >= deadline:
+                warn(f"gave up after {args.timeout:g} s without a turn"
+                     + (f"; the run of process {holder.get('pid')} is still going" if holder else ""))
+                return "timeout", holder or {}
+            time.sleep(args.poll)
+    finally:
+        try:
+            ticket.unlink()
+        except OSError:
+            pass  # being read by another caller: it is dropped once this process has ended
+
+
+def cmd_run(args) -> int:
+    command, repo, paths = prepare(args)
+    commit, tree = tree_state(repo)
+    record = dict(new_record(repo, args.name, command, shares=True), commit=commit, tree=tree)
+    if held_for_us(paths):
+        outcome, found = "nested", record
+    else:
+        outcome, found = take_lock(paths, record, args)
+    if outcome == "shared":
+        out, code = shared(found, tree)
+        print(json.dumps(out, indent=2))
+        return code
+    if outcome == "timeout":
+        print(json.dumps({"repo": str(repo), "waiting_for": found, "timed_out": True, "caller_tree": tree}, indent=2))
+        return EXIT_TIMEOUT
+    if outcome == "nested":
+        result, code = execute(paths, record, command, dict(os.environ))  # still the outer run's lock
+    else:
+        try:
+            # The files may have changed during the wait: name the tree that is run.
+            record["commit"], record["tree"] = tree_state(repo)
+            result, code = execute(paths, record, command, child_env(paths, record))
+        finally:
+            release(paths)
+    print(json.dumps(dict(result, shared_with_caller=False), indent=2))
+    return code
+
+
+def run_through(command: list[str], env: dict) -> int:
+    """Run with our own input and output. A signal to stop goes to the command, whose end we await,
+    so that the lock is never free while the command still runs."""
+    try:
+        child = subprocess.Popen(command[0] if len(command) == 1 else command, shell=len(command) == 1, env=env)
+    except OSError as exc:
+        warn(f"could not start the command: {exc}")
+        return 127
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda number, _frame: child.send_signal(number))
+    signal.signal(signal.SIGINT, lambda *_: None)  # Ctrl+C reaches the command by itself
+    code = child.wait()
+    return code if code >= 0 else 128 - code
+
+
+def cmd_hold(args) -> int:
+    command, repo, paths = prepare(args)
+    if held_for_us(paths):
+        return run_through(command, dict(os.environ))
+    record = new_record(repo, args.name, command, shares=False)
+    outcome, _ = take_lock(paths, record, args, first=args.first)
+    if outcome == "timeout":
+        return EXIT_TIMEOUT
+    try:
+        return run_through(command, child_env(paths, record))
+    finally:
+        release(paths)
 
 
 def cmd_latest(args) -> int:
@@ -345,14 +468,19 @@ def cmd_latest(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="action", required=True)
-    p = sub.add_parser("run", help="run the full suite under the machine lock, or receive the running one's result")
-    p.add_argument("--repo", required=True)
-    p.add_argument("--name", help="a label for the run, recorded in the result")
-    p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds to wait for a running one")
-    p.add_argument("--poll", type=float, default=DEFAULT_POLL, help="seconds between looks at the lock")
-    p.add_argument("--state-dir", help="where locks and results live (tests)")
-    p.add_argument("command", nargs=argparse.REMAINDER)
-    p.set_defaults(func=cmd_run)
+    for action, func, text in (
+            ("run", cmd_run, "run the full suite under the machine lock, or receive the running one's result"),
+            ("hold", cmd_hold, "run a command under the machine lock with its own output, sharing nothing")):
+        p = sub.add_parser(action, help=text)
+        p.add_argument("--repo", required=True)
+        p.add_argument("--name", help="a label for the run, recorded in the lock")
+        p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds to wait for a turn")
+        p.add_argument("--poll", type=float, default=DEFAULT_POLL, help="seconds between looks at the lock")
+        p.add_argument("--state-dir", help="where locks and results live (tests)")
+        if action == "hold":
+            p.add_argument("--first", action="store_true", help="go ahead of the callers waiting without it")
+        p.add_argument("command", nargs=argparse.REMAINDER)
+        p.set_defaults(func=func)
     p = sub.add_parser("latest", help="print the last result without running")
     p.add_argument("--repo", required=True)
     p.add_argument("--state-dir", help="where locks and results live (tests)")
