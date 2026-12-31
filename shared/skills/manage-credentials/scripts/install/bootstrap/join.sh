@@ -100,7 +100,7 @@ main() {
   read_line "$@"
   [ -d "$WORK" ] && [ ! -L "$HOME_ROOT" ] && [ ! -L "$WORK" ] && [ -O "$WORK" ] || stop "the folder $WORK is not yours alone. Send this line to the person who invited you."
   chmod 700 "$HOME_ROOT" "$WORK"
-  need_git; need_gh; need_signin
+  need_git; need_gh; [ -n "${BRAIN_JOIN_TEST_STOP:-}" ] || need_signin
   [ -x "$VAULT" ] || install_vault
   [ "$("$VAULT" join --protocol 2>/dev/null || true)" = "$PROTOCOL" ] || stop "your vault is a different version from this line. Click the vault icon, Check for updates, Install now; then paste the line again. If it stays, ask for a new line."
   cd "$HOME"; rm -rf "$WORK"

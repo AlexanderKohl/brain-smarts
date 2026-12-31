@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [brain, fresh]  # from a person's own brain, and from nothing (first.py --fresh)
+        mode: [brain, line]  # from a person's own brain, and from nothing by the one pasted line
         computer: [macos-15, macos-15-intel]  # Apple's chip and Intel's: each has its own lock and its own Python
     runs-on: ${{ matrix.computer }}
     timeout-minutes: 20
