@@ -393,9 +393,15 @@ window.AdminPageScreens = function (core) {
     const admitNext = (r) => () => h("div", {class: "note"}, h("p", {}, "Approved. The manual approval ends after the store enrolment; continue with:"),
       action("team-admit", {login: r.login}, "Admit " + r.login + " to their first groups", {lock: false}),
       action("relay-admit-waiting", {waiting: r.login + "/" + r.computer}, "Add the computer's relay key"));
+    const oneLine = data.invitations || {offered: false, kept: []};
+    const open = (r) => ["waiting", "approving", "relay"].includes(r.state);
     fill($("screen-people"),
       h("h1", {}, "People"),
-      h("div", {class: "actions"}, action("invite", {}, "Invite a person", {note: "The invitation's message and fingerprint appear in the job; they must reach the person unchanged. The job then waits for their computer; words appear in a window here."})),
+      oneLine.offered ? h("div", {class: "actions"}, action("invitation-new", {}, "Invite a person", {note: "Send them the one message that appears. When their computer is ready, a window on this computer lists what you chose here and shows four words; allowing it gives them all of it."})) : h("div", {class: "actions"}, action("invite", {}, "Invite a person", {note: "The invitation's message and fingerprint appear in the job; they must reach the person unchanged. The job then waits for their computer; words appear in a window here."})),
+      oneLine.offered && oneLine.kept.length ? [h("h2", {}, "Invitations"),
+        h("table", {}, h("tr", {}, ["Login", "State", "Valid until", ""].map((t) => h("th", {}, t))),
+          oneLine.kept.map((r) => h("tr", {}, h("td", {}, r.login || r.id), h("td", {}, r.state), h("td", {}, r.state === "waiting" ? when(r.expires) : ""),
+            h("td", {}, open(r) ? [action("invitation-continue", {id: r.id}, "Continue"), action("invitation-cancel", {id: r.id}, "Cancel", {danger: true})] : null))))] : null,
       h("h2", {}, "Computers waiting"),
       h("p", {class: "muted small"}, "Re-read every 30 seconds while this screen is open; a computer that runs setup_store.py --join appears within a minute."),
       waiting.length ? h("table", {}, h("tr", {}, ["Login", "Computer", "Home", "Request", "Expires", ""].map((t) => h("th", {}, t))),

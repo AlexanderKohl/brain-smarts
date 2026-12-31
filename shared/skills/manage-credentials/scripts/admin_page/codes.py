@@ -65,7 +65,7 @@ LOAD = frozenset({
 })
 
 # The three typed events (1.1); the page renders each into fixed text.
-EVENT_KINDS = frozenset({"invitation", "signin-disclosure", "rotate-after-removal", "install-update"})
+EVENT_KINDS = frozenset({"invitation", "one-line", "signin-disclosure", "rotate-after-removal", "install-update"})
 
 # Class names of the exceptions today's commands raise, shown when the exception has no code.
 EXCEPTIONS = frozenset({
@@ -226,6 +226,20 @@ EVENTS: dict[str, dict[str, dict[str, Any]]] = {
         "join": _param(_JOIN_ID, optional=True, omit=True),
         "command": _param(_JOIN_COMMAND, optional=True, omit=True),
         "expect": _param(_EXPECT, optional=True, omit=True),  # 2.5.0: what first.py --expect takes
+    },
+    # What brain_secrets.py invitation gives the page (join_line.facts): the parts of the one line, each matched in full.
+    "one-line": {
+        "login": _param(_NAME),
+        "origin": _param(_REPOSITORY),
+        "origin_path": _param(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}"),
+        "commit": _param(r"[0-9a-f]{40}"),
+        "raw": _param(r"https://raw\.githubusercontent\.com/[A-Za-z0-9._/-]{1,300}"),
+        "expect": _param(_EXPECT),
+        "address": _param(_REPOSITORY),
+        "fingerprint": _param(r"[0-9a-f]{64}"),
+        "join": _param(_JOIN_ID),
+        "sha_mac": _param(r"[0-9a-f]{64}"),
+        "sha_windows": _param(r"[0-9a-f]{64}"),
     },
     # What relay_signin prints before its "Type yes" prompt: the fixed DISCLOSURE text of
     # team_relay/commands.py, for this credential. The page holds the text; only the name travels.

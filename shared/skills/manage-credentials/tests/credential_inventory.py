@@ -199,7 +199,7 @@ FORMS: dict[str, frozenset[tuple[str, str]]] = {
         ("secret_store/invite.py", "join_team"), ("setup_store.py", "Setup.__init__"), ("setup_store.py", "main"),
         ("skill_version.py", "main"),  # the skill's version, commit and branch
         # share and the relay commands: entry, credential, field, state, person and computer names, never a value
-        ("brain_secrets.py", "_share"), ("team_relay/commands.py", "main"), ("team_relay/commands.py", "relay_admit"),
+        ("brain_secrets_relay.py", "_share"), ("team_relay/commands.py", "main"), ("team_relay/commands.py", "relay_admit"),
         # the three typed events' terminal text (design credential-admin-page.md 1.1): names and fingerprints
         ("brain_secrets.py", "print_event"), ("team_relay/commands.py", "print_event"),
         # the credential admin page: the launcher's refusal with each path and repair; tracebacks and

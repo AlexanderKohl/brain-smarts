@@ -478,6 +478,8 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
     timers: dict[str, object] = {}
     try:
         root.title(title)
+        root.attributes("-topmost", True)  # seen above other windows but never given the focus: AllowGate wants a click, a
+        # pointer movement and a pause after it, so a click meant for another program allows nothing
         root.resizable(False, False)
         frame = tkinter.Frame(root, padx=16, pady=12)
         frame.pack(fill="both", expand=True)

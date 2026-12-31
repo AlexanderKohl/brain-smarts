@@ -37,7 +37,7 @@ import test_install_4b_unit as fixtures  # noqa: E402  (temporary folders)
 import test_r3_t_recovery as round3  # noqa: E402  (table_text, the round 3 row tests)
 import real_root  # noqa: E402  (the real installed root of round 6, Y3)
 import agent_update  # noqa: E402
-from install import first, layout, manifest, migrate, prune, recovery, rollback, source, start, switch, tools  # noqa: E402
+from install import first, layout, manifest, migrate, prune, recovery, rollback, source, start, switch, tools, tray_steps  # noqa: E402
 
 ENTRY = real_root.ENTRY
 URL = round3.URL
@@ -474,7 +474,7 @@ class RowTest(real_root.RealRootCase):
         said = []
         with mock.patch.object(switch, "AUTOSTART", side_effect=RuntimeError("PowerShell refused")), \
                 mock.patch.object(migrate, "stop_tray"), mock.patch.object(migrate, "start_tray", return_value="ok"):
-            self.assertEqual(first.repair_switch(self.root, self.second, check=lambda: [], ask=lambda p: "", say=said.append), 0)
+            self.assertEqual(tray_steps.repair_switch(self.root, self.second, check=lambda: [], ask=lambda p: "", say=said.append), 0)
         text = "\n".join(said)
         self.assertIn("Repaired", text)
         self.assertIn(f"{self.python / 'pythonw.exe'} -I -B {self.root / 'start.py'} tray", text)

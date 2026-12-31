@@ -252,7 +252,7 @@ def repair_switch(root: Path, name: str, *, check: Callable[[], list[str]], ask:
     start.verify passes on the result, before its journal goes: round 4, V2), a migration still pending is
     finished under the resync rule, else the tray is started and checked. When the autostart failed and the
     marker is pending (V9), the Repaired line names the command that starts the tray once. Moved here from
-    first.py in stage 3 (its 800-line limit); first.repair_switch calls it."""
+    first.py in stage 3 (its 800-line limit); first.py calls it."""
     from install import first, layout, migrate, start, switch
 
     Refused, rebuilt_row = first.Refused, first.rebuilt_row  # first.py's refusal and row

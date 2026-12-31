@@ -570,6 +570,7 @@ ALLOWED_CALL_SITES = {
     ("admin_page/server.py", "main"): ({"default"}, "opener=webbrowser.open: the person's browser"),
     ("team_relay/commands.py", "relay_connect"): ({"default"}, "opener=webbrowser.open: the person's browser"),
     ("team_relay/commands.py", "relay_signin"): ({"default"}, "opener=webbrowser.open: the person's browser"),
+    ("team_relay/commands.py", "signin_with"): ({"default"}, "opener=webbrowser.open: the person's browser"),
 }
 OPTIONAL = {("admin_page/launch.py", "install_update")}  # it may resolve child_process.run at call time and name none
 TYPE_ONLY = ("secret_store/repo.py", "secret_store/store.py", "secret_store/team.py", "team_relay/document.py",

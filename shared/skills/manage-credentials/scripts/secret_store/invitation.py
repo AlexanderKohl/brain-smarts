@@ -203,7 +203,7 @@ class Grants:
         if grant.existing:
             held = ", ".join(names.templates.get(t, t) for t in grant.templates) or "no template"
             keeps = [f"Keeps: {held}; {grant.direct} login(s) shared directly"]
-        return [f"Person: {grant.login}, {known}", f"New computer: {grant.computer}", f"Team store: {grant.team}", *keeps,
+        return [f"This window is on {self.store.config['computer']}.", f"Person: {grant.login}, {known}", f"New computer: {grant.computer}", f"Team store: {grant.team}", *keeps,
                 "This gives them:", *(f"  {line}" for line in adds(record, names))]
 
     def check(self, policy_doc: dict) -> None:

@@ -682,7 +682,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     if problems:
         raise Refused(problems)
     if repairing:
-        return repair_switch(root, offer.name, check=check, ask=ask, say=say)
+        return tray_steps.repair_switch(root, offer.name, check=check, ask=ask, say=say)
     if move is not None:  # never once the journal holds `launched` (round 7, Z1)
         try:
             migrate.move(move, agreed=bool(pins), check=check, ask=ask, say=say)
@@ -698,14 +698,6 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     except migrate.Refused as exc:
         raise Refused(exc.problems) from None
     return 0
-
-
-def repair_switch(root: Path, name: str, *, check: Callable[[], list[str]], ask: Callable[[str], str],
-                  say: Callable[[str], None]) -> int:
-    """The end of the repair install: tray_steps.repair_switch (moved there in stage 3, the 800-line limit)."""
-    from install import tray_steps
-
-    return tray_steps.repair_switch(root, name, check=check, ask=ask, say=say)
 
 
 def rebuilt_row(root: Path, name: str, problems: list[Any]) -> str:

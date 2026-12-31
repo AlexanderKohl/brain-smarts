@@ -6,9 +6,11 @@ of tables. Data only: no import, no value."""
 # The console check moved out of vault_credentials.py into console_check.py with its ctypes and msvcrt symbols.
 JOIN_EXTERNAL_MODULES = frozenset({"winreg"})  # brain_vault_check.py: the user's Path in HKCU\Environment
 JOIN_EXTERNAL_SYMBOLS = {
+    ("urllib.request", "join_line.py"): ("Request", "urlopen"),
     ("subprocess", "brain_vault.py"): ("run",),  # the installed start.py run in this console: an argument list
 }
 JOIN_NO_CREDENTIAL_EXTERNAL = {
+    ("urllib.request", "join_line.py"): "the two public starter scripts, read back and compared with this computer's own",
     ("ctypes", "console_check.py"): "GetConsoleMode on the standard input handle: whether it is a console; no data read",
     ("msvcrt", "console_check.py"): "get_osfhandle of standard input, for GetConsoleMode; nothing read from it",
 }
@@ -21,6 +23,10 @@ JOIN_FORMS = {
         ("own_computer.py", "main"),  # usage, the console refusal and the store's error sentence: no value
         # say=print by default: the join line (public fingerprints and the team URL), names and steps; no value
         ("own_computer.py", "add_computer"), ("secret_store/invite.py", "enrol_expected"),
+        # the one-line join: names, states, an address and the sign-in's one-time address when no browser opens; no value
+        ("brain_secrets_invite.py", "invitation"), ("join_finish.py", "finish"), ("secret_store/invitation.py", "cancel"),
+        ("secret_store/invitation.py", "run"), ("secret_store/invitation.py", "take_back"),
+        ("team_relay/commands.py", "signin_with"), ("team_relay/join.py", "waiting_key"),
     },
     "input": {("own_computer.py", "main")},  # the typed login and the computer's number: input is confirm's default
     "file-write": {
@@ -47,11 +53,18 @@ JOIN_CREDENTIAL = {
     "brain_vault_join.py": "brain-vault join: this computer enrolled in the personal and team stores and the relay "
                            "through setup_store.py's steps, its keys made in the keychain; prints step lines, never "
                            "a value",
+    "brain_secrets_invite.py": "the administrator's side of the one-line join: names, ids and addresses; it drives the "
+                               "enrolment that re-keys every object (the stricter class)",
+    "secret_store/invitation.py": "the kept invitation: names, ids, public keys and hashes in its record; its approval "
+                                  "re-keys every object through enrol.approve (the stricter class)",
     "own_computer.py": "brain-vault add-computer: the personal and team stores opened (keychain) to enrol the "
                        "person's new computer, its team request approved by key (with the words window too when "
                        "rerun without a record) and its relay key admitted; prints names and the public fingerprints, never a value",
 }
 JOIN_NO_CREDENTIAL = {
+    "install/fresh.py": "the install of a person with no vault: arguments, places that do not exist, a commit on main",
+    "join_finish.py": "whether each login of the person answers once through the relay: the answer itself is dropped",
+    "join_line.py": "the parts of the one line: names, public addresses, a commit and hashes of public files",
     "console_check.py": "whether standard input is a console, and the refusal sentence",
     "install/launcher.py": "brain-vault.cmd naming the current interpreter and start.py by absolute path: paths only",
 }

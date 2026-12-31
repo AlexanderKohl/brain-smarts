@@ -48,6 +48,9 @@ OPERATIONS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...], str | No
         "invite": (_POLICY_WRITE, _NONE, None, "needs gh and a second computer answering through the team repository; "
                    "its writes are enrol-approve's (the challenge sealed, every object re-keyed) and team-admit's, run "
                    "by the scenarios cli-enrol and cli-team, and tests/test_secret_store_invite.py runs both ends"),
+        "invitation": (_POLICY_WRITE + ("relay-keychain-read",), _NONE, None, "needs gh, the relay and a second computer; its "
+                       "writes are enrol-approve's in one commit and one relay.json; tests/test_invitation.py runs both ends"),
+        **{step: (_NONE, _NONE, None, "a step of invitation: see there") for step in ("new", "continue", "cancel")},
         "team-admit": (_POLICY_WRITE, _NONE, "cli-team", "objects whose readers change are re-keyed"),
         "team-remove": (_POLICY_WRITE, _NONE, "cli-team", "every object the removed computer could read is re-keyed"),
         "handover-release": (_STORE_WRITE, _NONE, "cli-handover", "the grant re-sealed to the new refresher"),

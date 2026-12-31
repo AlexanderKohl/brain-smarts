@@ -48,6 +48,7 @@
     "event_kinds": [
       "install-update",
       "invitation",
+      "one-line",
       "rotate-after-removal",
       "signin-disclosure"
     ],
@@ -294,6 +295,7 @@
         "object-retired",
         "object-shape",
         "object-tombstone",
+        "one-line",
         "operation-conflict",
         "other-copy-not-serving",
         "policy-checkpoint",
@@ -387,6 +389,9 @@
         },
         {
           "$ref": "#/$defs/event_invitation"
+        },
+        {
+          "$ref": "#/$defs/event_one-line"
         },
         {
           "$ref": "#/$defs/event_rotate-after-removal"
@@ -584,6 +589,82 @@
                   "type": "null"
                 }
               ]
+            }
+          }
+        }
+      }
+    },
+    "event_one-line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "params"
+      ],
+      "properties": {
+        "kind": {
+          "const": "one-line"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "login",
+            "origin",
+            "origin_path",
+            "commit",
+            "raw",
+            "expect",
+            "address",
+            "fingerprint",
+            "join",
+            "sha_mac",
+            "sha_windows"
+          ],
+          "properties": {
+            "login": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_][A-Za-z0-9_-]{0,127})$"
+            },
+            "origin": {
+              "type": "string",
+              "pattern": "^((https://github\\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?/?|git@github\\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?))$"
+            },
+            "origin_path": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})$"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40})$"
+            },
+            "raw": {
+              "type": "string",
+              "pattern": "^(https://raw\\.githubusercontent\\.com/[A-Za-z0-9._/-]{1,300})$"
+            },
+            "expect": {
+              "type": "string",
+              "pattern": "^([0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}:[0-9a-f]{64})$"
+            },
+            "address": {
+              "type": "string",
+              "pattern": "^((https://github\\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?/?|git@github\\.com:[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}?(\\.git)?))$"
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{64})$"
+            },
+            "join": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{16})$"
+            },
+            "sha_mac": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{64})$"
+            },
+            "sha_windows": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{64})$"
             }
           }
         }
