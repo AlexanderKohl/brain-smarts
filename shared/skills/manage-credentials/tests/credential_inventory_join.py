@@ -26,6 +26,7 @@ JOIN_FORMS = {
         # the one-line join: names, states, an address and the sign-in's one-time address when no browser opens; no value
         ("brain_secrets_invite.py", "invitation"), ("join_finish.py", "finish"), ("secret_store/invitation.py", "cancel"),
         ("secret_store/invitation.py", "run"), ("secret_store/invitation.py", "take_back"),
+        ("secret_store/invitation.py", "tidy"),
         ("team_relay/commands.py", "signin_with"), ("team_relay/join.py", "waiting_key"),
     },
     "input": {("own_computer.py", "main")},  # the typed login and the computer's number: input is confirm's default
@@ -69,8 +70,8 @@ JOIN_NO_CREDENTIAL = {
     "install/launcher.py": "brain-vault.cmd naming the current interpreter and start.py by absolute path: paths only",
 }
 JOIN_EXEMPT_IMPORTS = {  # the one-line join: what its no-credential modules may take from credential modules
-    ("install/fresh.py", "install/migrate.py"): (("JOURNAL", "VAULT_PATH_VARIABLE", "done", "journal"),
-                                                 "the move's journal (paths and step names) and a variable's name"),
+    ("install/fresh.py", "install/migrate.py"): (("JOURNAL", "VAULT_PATH_VARIABLE", "done", "journal", "restart_tray"),
+                                                 "the move's journal (paths and step names), a variable's name, the tray's start"),
     ("join_finish.py", "team_relay/client.py"): (("RelayRefused", "RelayUnreachable"), "the error classes"),
     ("join_finish.py", "team_relay/commands.py"): (("signin_with",), "the relay's own browser sign-in: a state comes back"),
     ("join_line.py", "install/start.py"): (("admit_tools",), "the proof of git, before the mirror is read"),

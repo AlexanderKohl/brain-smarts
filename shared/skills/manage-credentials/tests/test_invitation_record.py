@@ -47,6 +47,20 @@ class TheRecordTest(InvitationCase):
             self.assertEqual(invitation.kept(self.admin, record["expires"] + 1)[0]["state"], invitation.WAITING)
         self.assertEqual(invitation.kept(self.admin, record["expires"] + 1)[0]["state"], invitation.EXPIRED)
 
+    def test_an_approval_that_never_landed_runs_out_like_any_waiting_invitation(self):
+        record = self.new()
+        invitation.save(self.admin, record, state=invitation.APPROVING, approval={"computer": "mac"})
+        self.assertEqual(self.run_it(record, later=invitation.VALID + 60)["state"], invitation.EXPIRED)
+        self.assertEqual(self.windows, [])
+
+    def test_nothing_is_sent_for_an_invitation_cancelled_meanwhile(self):
+        github, record = GitHub(), self.new()
+        old = dict(record)
+        invitation.cancel(self.admin, record, self.relay, github, self.said.append)
+        with self.assertRaises(SecretStoreError):
+            invitation.open_doors(self.admin, old, github, [("org/team", "push")])
+        self.assertEqual((github.calls, invitation.kept(self.admin)[0]["state"]), ([], invitation.CANCELLED))
+
     def test_a_record_of_another_shape_is_named_and_never_run(self):
         record = self.new()
         path = invitation._path(self.admin, record["id"])

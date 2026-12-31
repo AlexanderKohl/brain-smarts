@@ -183,7 +183,7 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
         if followed["rid"] is None:
             return None
         return open_request(store, login, now, computer=followed["computer"], newer_than=followed["expires"],
-                            without_root=True)
+                            join_id=join_id if grants is not None else None, without_root=True)
 
     def replaced() -> bool:
         """For enrol.approve and the open words window: whether the request followed has been replaced.
@@ -270,6 +270,8 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                 except SecretStoreError as error:
                     say(f"Not enrolled: {error}.")
                     if grants is not None:
+                        if grants.landed():
+                            return request["computer"]
                         grants.check(store.policy.doc)  # what was offered can no longer be given: no new request mends that
                     if enrol._load_pending(store, rid) is None:  # the attempt has ended
                         say(f"Waiting for a new request from {login}.")

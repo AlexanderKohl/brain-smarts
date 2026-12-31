@@ -61,6 +61,25 @@ class ChangedMeanwhileTest(InvitationCase):
         self.assertEqual(invitation.load(self.admin, record["id"])["state"], invitation.CANCELLED)
         self.assertEqual(self.has("carol", "mac")[2:], (False, None, False))
 
+    def test_a_name_typed_in_another_case_ends_under_githubs_own_spelling(self):
+        record = self.new("Carol")
+        self.assertEqual(self.run_it(record, self.joiner("carol", "mac", record["id"]))["state"], invitation.FINISHED)
+        self.assertEqual(self.has("carol", "mac"), self.ALL)
+        self.assertEqual(invitation.kept(self.admin)[0]["login"], "carol")
+
+    def test_a_commit_that_landed_though_it_reported_a_failure_is_taken_as_landed(self):
+        record, real = self.new(), type(self.admin)._write
+
+        def write(store, build, *args, **kwargs):
+            real(store, build, *args, **kwargs)
+            if store.config["person"] == "alice" and ("carol", "mac") in store.policy.computers and not lost:
+                lost.append(True)
+                raise SecretStoreError("the acknowledgement was lost")
+        lost = []
+        with mock.patch.object(type(self.admin), "_write", write):
+            self.assertEqual(self.run_it(record, self.joiner("carol", "mac", record["id"]))["state"], invitation.FINISHED)
+        self.assertEqual((lost, len(self.windows)), ([True], 1))
+
     def test_a_relay_key_removed_after_the_end_is_never_given_again(self):
         record = self.new()
         self.relay.after = mock.Mock(side_effect=Stop)  # off right after the version landed

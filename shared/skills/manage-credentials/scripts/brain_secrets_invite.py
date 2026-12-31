@@ -89,7 +89,7 @@ def invitation(store: Any, args: Any, relay: Any, *, allow: Callable | None = No
             kept.cancel(opened, record, relay, github, say)
             raise SecretStoreError(str(error)) from None
     else:
-        record = kept.load(opened, args.id)
+        record = kept.look(opened, args.id, relay)
         params = line(opened, record) if record["state"] == kept.WAITING else None
     if params is not None:
         event("one-line", params)

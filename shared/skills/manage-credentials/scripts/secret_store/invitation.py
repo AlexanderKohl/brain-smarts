@@ -175,7 +175,7 @@ def new(store: Any, relay_doc: dict | None, login: str, *, templates: list[str] 
               "accounts": dict(sorted((accounts or {}).items())), "github": [], "approval": None}
     _require(record["templates"] or record["team"] or record["relay"], "choose at least one thing this person may use")
     check(record, store.policy.doc, relay_doc)
-    with _alone(store, {"id": "0" * 16}):  # one new invitation at a time, so that two never stand for one person
+    with _alone(store, None):  # one new invitation at a time, so that two never stand for one person
         return _first(store, record, login, now)
 
 
@@ -206,6 +206,7 @@ class Grants:
         self.store, self.record, self.relay_doc = store, record, relay_doc
 
     def lines(self, grant: enrol.Grant) -> list[str]:
+        self.record["login"] = grant.login  # GitHub's own spelling, which the request carries; the form's may differ in case
         record, names = self.record, Names.of(self.store, self.relay_doc)
         mark = "an administrator" if grant.administrator else "not an administrator"
         known = (f"already in the team ({mark}), with {', '.join(grant.computers) or 'no computer'}"
@@ -226,6 +227,11 @@ class Grants:
              approval={"request": grant.request, "computer": grant.computer, "keys": dict(grant.keys),
                        "relay": relay_hashes(self.record, self.relay_doc)})
 
+    def landed(self) -> bool:
+        """After a commit that reported a failure: whether it is in the store all the same."""
+        self.store.open()
+        return self.record["id"] in requests.team_applied(self.store)
+
     def edit(self, doc: dict) -> None:
         login = self.record["login"]
         for tid in self.record["templates"]:
@@ -240,6 +246,8 @@ class Grants:
 def open_doors(store: Any, record: dict, github: Any, repositories: list[tuple[str, str]]) -> None:
     """The GitHub invitations, each noted in the record before it is sent when this invitation is what gives the access."""
     with _alone(store, record):
+        record.update(load(store, record["id"]))
+        _require(record["state"] == WAITING, f"the invitation of {record['login']} is {record['state']} now; nothing was sent")
         for repository, permission in repositories:
             if repository not in record["github"] and not github.has_access(repository, record["login"]):
                 save(store, record, github=[*record["github"], repository])
@@ -296,6 +304,12 @@ def _done(store: Any, record: dict) -> None:
     relay_join.remove_waiting(store, record["login"], record["approval"]["computer"])
 
 
+def look(store: Any, join_id: str, relay: Any) -> dict:
+    """The record as it really stands now (settle), for a caller about to show or continue it."""
+    with _alone(store, {"id": join_id}):
+        return settle(store, load(store, join_id), relay)
+
+
 def cancel(store: Any, record: dict, relay: Any, github: Any, say: Callable[[str], None] = print) -> dict:
     with _alone(store, record):
         record.update(load(store, record["id"]))
@@ -308,8 +322,9 @@ def cancel(store: Any, record: dict, relay: Any, github: Any, say: Callable[[str
     return record
 
 
-def _alone(store: Any, record: dict, wait: float = 0.5) -> Any:
-    path = _path(store, record["id"]).with_suffix(".lock")
+def _alone(store: Any, record: dict | None, wait: float = 0.5) -> Any:
+    """The lock of one invitation, or, for None, of making a new one."""
+    path = folder(store) / "new.lock" if record is None else _path(store, record["id"]).with_suffix(".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
     return fileio.locked(path, wait, lambda: SecretStoreError(BUSY))
 
@@ -321,9 +336,9 @@ def run(store: Any, join_id: str, relay: Any, *, allow: Callable | None = None, 
     with _alone(store, {"id": join_id}):
         record = load(store, join_id)
         allow = allow or _noticed(store, record["login"])
+        settle(store, record, relay)  # first: an approval that never landed is waiting again, and may have run out
         if record["state"] == WAITING and waiting.get("clock", time.time)() > record["expires"]:
             save(store, record, state=EXPIRED)
-        settle(store, record, relay)
         if record["state"] == WAITING:
             grants = Grants(store, record, _verified(store, relay))
             grants.check(store.policy.doc)

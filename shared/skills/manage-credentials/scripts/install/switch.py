@@ -708,6 +708,7 @@ def recover(root: str | os.PathLike, *, lock_held: bool = False,
             shutil.rmtree(root / BACKUP, ignore_errors=True)  # a finished switch left its backup
             return None
         if journal["steps"] and journal["steps"][-1] == "current" and current_name(root) == journal.get("to"):
+            _write_launcher(root)  # the crash may have come before it
             try:
                 _finish(root)
             except OSError as exc:  # the switch stands; the clean-up is tried again at the next start

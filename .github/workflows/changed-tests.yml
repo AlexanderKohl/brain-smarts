@@ -24,6 +24,15 @@ jobs:
           cache: pip
           cache-dependency-path: .github/requirements-tests.txt
       - run: python -m pip install -q -r .github/requirements-tests.txt
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        # as on a person's own computer: a Python only they can change, and a temporary folder without a shortened name
+        run: |
+          $source = python -c "import sys; print(sys.base_prefix)"
+          Copy-Item -Recurse $source "$env:USERPROFILE\python313"
+          "$env:USERPROFILE\python313" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          New-Item -ItemType Directory "$env:USERPROFILE\scratch" | Out-Null
+          "TEMP=$env:USERPROFILE\scratch", "TMP=$env:USERPROFILE\scratch" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - shell: bash
         working-directory: shared/skills/manage-credentials
         run: |
@@ -32,4 +41,4 @@ jobs:
             # what only Windows can run, tests.yml (Linux) skips: here on every push
             [ "$RUNNER_OS" != Windows ] || grep -lE 'skipUnless\(.*("nt"|win32|WINDOWS)|Windows only' tests/test_*.py | sed 's#.*/##'
             printf '%s\n' test_credential_paths.py test_mac_ground.py test_skill_version.py; } | sort -u |
-            xargs -P 4 -I{} sh -c 'python -B tests/run_all.py --pattern "{}" --rerun-limit 0 > "{}.log" 2>&1; code=$?; cat "{}.log"; exit $code'
+            xargs -P 4 -I{} sh -c 'python -B tests/run_all.py --pattern "{}" --rerun-limit 0 > "$RUNNER_TEMP/{}.log" 2>&1; code=$?; cat "$RUNNER_TEMP/{}.log"; exit $code'

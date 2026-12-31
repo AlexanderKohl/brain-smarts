@@ -126,7 +126,7 @@ class Setup:
         outlives this terminal; what it prints goes to the tray log beside its state file."""
         if self.tray:
             command, folder = self.tray_command()
-            child_process.popen(command, cwd=str(folder))
+            child_process.popen_detached(command, cwd=str(folder))  # it outlives this window
             return
         from vault_agent_runtime import tray_log_path
         self.agent_log = tray_log_path()

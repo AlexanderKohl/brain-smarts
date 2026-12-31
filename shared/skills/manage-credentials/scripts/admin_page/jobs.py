@@ -324,6 +324,8 @@ class Runner:
                         standing = still_open()
                     finally:
                         self._lock.acquire()
+                    if job.cancel:
+                        raise JobCancelled()
                     if not standing:  # a newer request replaced this one: close its window (finally)
                         pending.forget()
                         return False
@@ -346,12 +348,14 @@ class Runner:
                         standing = still_open()
                     finally:
                         self._lock.acquire()
+                    if job.cancel:
+                        raise JobCancelled()
                     if not standing:
                         pending.close()
                         pending.forget()
                         return False
                 return True
-            except JobCancelled:
+            except BaseException:  # a cancel, or a check that failed: the window never stays behind
                 pending.close()
                 pending.forget()
                 raise
