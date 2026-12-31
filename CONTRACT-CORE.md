@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-15T08:02:28+10:00
+updated: 2026-12-31T16:43:51+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -218,7 +218,7 @@ Before modifying persistent files:
 3. assess whether the change affects knowledge, state, tasks, logs, metadata or dependencies
 4. avoid duplicate records
 5. preserve raw evidence
-6. update `updated`
+6. leave `updated` to the commit, and write `{{now}}` for any other present time (section 8.2)
 7. append relevant log entries
 8. validate links and metadata
 
