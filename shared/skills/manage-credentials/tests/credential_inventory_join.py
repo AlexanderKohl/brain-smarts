@@ -68,3 +68,10 @@ JOIN_NO_CREDENTIAL = {
     "console_check.py": "whether standard input is a console, and the refusal sentence",
     "install/launcher.py": "brain-vault.cmd naming the current interpreter and start.py by absolute path: paths only",
 }
+JOIN_EXEMPT_IMPORTS = {  # the one-line join: what its no-credential modules may take from credential modules
+    ("install/fresh.py", "install/migrate.py"): (("JOURNAL", "VAULT_PATH_VARIABLE", "done", "journal"),
+                                                 "the move's journal (paths and step names) and a variable's name"),
+    ("join_finish.py", "team_relay/client.py"): (("RelayRefused", "RelayUnreachable"), "the error classes"),
+    ("join_finish.py", "team_relay/commands.py"): (("signin_with",), "the relay's own browser sign-in: a state comes back"),
+    ("join_line.py", "install/start.py"): (("admit_tools",), "the proof of git, before the mirror is read"),
+}

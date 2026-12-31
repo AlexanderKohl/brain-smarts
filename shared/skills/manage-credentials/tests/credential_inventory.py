@@ -760,6 +760,7 @@ for _endpoint, _callers in _join.JOIN_DIRECT_CALLERS.items():
     DIRECT_CALLERS[_endpoint].update(_callers)
 CREDENTIAL.update(_join.JOIN_CREDENTIAL)
 NO_CREDENTIAL.update(_join.JOIN_NO_CREDENTIAL)
+EXEMPT_IMPORTS.update(_join.JOIN_EXEMPT_IMPORTS)
 
 # Stage 2a of the one-command join (card CARD-20261212-090217): the colleague's join record, the granted-so-far report
 # and the narrow --forget of an own computer that waits for the team store.

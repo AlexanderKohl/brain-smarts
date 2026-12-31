@@ -43,6 +43,6 @@ class Stops(InvitationCase):
         if stopped:
             enrolled = (person, "mac") in self.member("ta", "alice", "laptop").open().policy.computers
             again = step if enrolled else self.joiner(person, "mac", record["id"])
-            self.assertEqual(self.run_it(record, again)["state"], invitation.FINISHED, f"moment {n}")
+            self.assertEqual(self.run_it(record, again, later=60)["state"], invitation.FINISHED, f"moment {n}")
         self.assertEqual(self.has(person, "mac"), (["t-ops"], False, True, f"p{n}@example.com", True), f"moment {n}")
         return stopped

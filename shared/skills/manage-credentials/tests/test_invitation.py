@@ -132,8 +132,9 @@ class InvitationCase(TeamCase):
         self.joining = store
         return step
 
-    def run_it(self, record, step=None, **more):
+    def run_it(self, record, step=None, later=0, **more):
         clock = Clock(step)
+        clock.now += later  # a run started again later: a request made in it is newer than one left by the first
         return invitation.run(self.member("ta", "alice", "laptop"), record["id"], self.relay, allow=self.allow,
                               say=self.said.append, clock=clock, sleep=clock.sleep, **more)
 
