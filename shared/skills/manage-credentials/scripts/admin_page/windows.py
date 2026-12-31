@@ -31,7 +31,7 @@ import threading
 import time
 from typing import Any
 
-ASK, WORDS, ALLOW = "ask", "words", "allow"
+ASK, WORDS, ALLOW, NOTICE = "ask", "words", "allow", "notice"
 WORDS_INTRO = ("Compare these words with the words on the other computer's screen, then press Approve or "
                "Reject on the admin page. They are shown only here, never on the page or in the chat.")
 
@@ -110,7 +110,7 @@ class Host:
         self.available = True
 
     def request(self, kind: str, title: str, items: list[str]) -> Pending:
-        if kind not in (ASK, WORDS, ALLOW):
+        if kind not in (ASK, WORDS, ALLOW, NOTICE):
             raise ValueError("unknown window kind")
         if not self.available or self._stop.is_set():
             raise NoWindow()
@@ -241,7 +241,7 @@ class TkBackend:
         if self.root is None:
             raise NoWindow()
         try:
-            {ASK: self._ask, ALLOW: self._allow}.get(pending.kind, self._words)(pending)
+            {ASK: self._ask, ALLOW: self._allow, NOTICE: self._notice}.get(pending.kind, self._words)(pending)
         except self.tk.TclError as error:
             raise NoWindow() from error
 
@@ -321,6 +321,18 @@ class TkBackend:
         window.protocol("WM_DELETE_WINDOW", closed)
         window.lift()
         window.update()  # drawn before open() returns, so the host reports it shown only once it is
+
+    def _notice(self, pending: Pending) -> None:
+        """secret_window.show_notice in a Toplevel of the host: above other windows, no focus taken, nothing granted.
+        Resolves True once it is opened or closed; the Allow window follows."""
+        from secret_window import OPEN
+        window = self._window(pending)
+        frame = self.tk.Frame(window, padx=16, pady=12)
+        frame.pack(fill="both", expand=True)
+        self.tk.Label(frame, text="\n".join(pending.items), justify="left", wraplength=360).pack(anchor="w", pady=(0, 10))
+        self.tk.Button(frame, text=OPEN, width=12, command=lambda: pending.resolve(True)).pack(anchor="e")
+        window.protocol("WM_DELETE_WINDOW", lambda: pending.resolve(True))
+        window.update()
 
     def _allow(self, pending: Pending) -> None:
         """The Allow window of secret_window.show_allow in a Toplevel of the host (card stage 2a, C2 and C9): the

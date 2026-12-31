@@ -42,7 +42,7 @@ from typing import Any, Callable
 
 from . import codes
 from .codes import Refused
-from .windows import ALLOW, ASK, WORDS, NoWindow
+from .windows import ALLOW, ASK, NOTICE, WORDS, NoWindow
 
 RUNNING, NEEDS_INPUT, DONE, FAILED, CANCELLED = "running", "needs-input", "done", "failed", "cancelled"
 ACTIVE = (RUNNING, NEEDS_INPUT)
@@ -290,7 +290,13 @@ class Runner:
         computer only. The page shows ALLOW_PAGE and cannot answer; True only for the window's Allow. still_open,
         when given, is asked outside the lock (it may pull the team store); once False the window closes and the
         answer is False, whatever the window says (review L6)."""
-        from secret_window import ALLOW_TITLE, STILL_OPEN_POLL_MS
+        from secret_window import ALLOW_TITLE, NOTICE_TITLE, STILL_OPEN_POLL_MS
+        if job.command == "invitation":  # it may have waited for hours: a notice above other windows first
+            import platform
+
+            from secret_store import invitation
+            self._window_done(job, self._window(job, NOTICE, NOTICE_TITLE, [invitation.notice(
+                job.fields.get("login") or "The invited person", platform.node() or "this computer")]))
         every = self.still_open_every if self.still_open_every is not None else STILL_OPEN_POLL_MS / 1000
         items = [*(body or []), *(["", *words] if words else [note or ""])]
         pending = self._window(job, ALLOW, ALLOW_TITLE, items)
@@ -323,6 +329,19 @@ class Runner:
             finally:
                 self._leave_page(job)
                 pending.close()
+
+    def _window_done(self, job: _Job, pending: Any) -> None:
+        """Wait until a window that asks nothing is opened or closed; one that cannot be shown stops nothing."""
+        with self._lock:
+            job.waiting = "window"
+            try:
+                self._wait(job, lambda: pending.done)
+            except JobCancelled:
+                pending.close()
+                pending.forget()
+                raise
+            finally:
+                job.waiting = None
 
     def _ask_page(self, job: _Job, kind: str, text: str) -> None:
         job.answer = None

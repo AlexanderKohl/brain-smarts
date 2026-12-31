@@ -432,6 +432,7 @@
     const waiting = data.waiting || [];
     const targets = people.flatMap((p) => (p.computers || []).map((c) => p.login + "/" + c.name));
     switch (field.name) {
+      case "id": return (data.invitations || {kept: []}).kept.map((r) => ({value: r.id, label: r.login + " (" + r.state + ")"}));
       case "entry": return opt(creds.filter((c) => c.home === home && (!prefill.group || !c.group || c.group === prefill.group)).map((c) => c.name));
       case "field": return opt(creds.filter((c) => c.home === home && (!prefill.entry || c.name === prefill.entry)).flatMap((c) => c.fields || []));
       case "credential": return opt(creds.filter((c) => c.home === "relay" || (id === "invitation-new" && c.home === "team")).map((c) => c.name));
@@ -463,7 +464,7 @@
     for (const field of f.fields) {
       let input;
       const given = prefill[field.name];
-      if (["group", "template"].includes(field.name) && TEMPLATE_FORMS.includes(id) && schema2()) {
+      if (field.name === "group" && TEMPLATE_FORMS.includes(id) && schema2()) {
         const picker = templateField(given);
         box.append(h("label", {}, "Template" + (field.flag ? " (" + field.flag + ")" : "")), picker.node);
         inputs[field.name] = {field, read: picker.read, newName: picker.newName, made: null};

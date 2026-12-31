@@ -444,6 +444,45 @@ class AllowGate:
                 and self._clock() - self._focus_at >= ALLOW_ARM_S)
 
 
+NOTICE_TITLE = "Someone is ready to join"
+OPEN = "Open"
+
+
+def show_notice(text: str, still_open: Callable[[], bool] | None = None) -> None:
+    """A small window before an Allow window that has waited for another person's computer: seen above other windows, never
+    given the focus, and granting nothing. It returns once it is opened or closed; the Allow window, which is never on top,
+    follows. still_open, once False, closes it."""
+    tkinter, root = _tk()
+    closed: list[bool] = []
+    try:
+        root.title(NOTICE_TITLE)
+        root.resizable(False, False)
+        frame = tkinter.Frame(root, padx=16, pady=12)
+        frame.pack(fill="both", expand=True)
+        tkinter.Label(frame, text=text, justify="left", wraplength=360).pack(anchor="w", pady=(0, 10))
+
+        def close(_event=None) -> None:
+            if not closed:
+                closed.append(True)
+                _close(root)
+
+        def check() -> None:
+            if closed:
+                return
+            if still_open():
+                root.after(STILL_OPEN_POLL_MS, check)
+            else:
+                close()
+        tkinter.Button(frame, text=OPEN, width=12, command=close).pack(anchor="e")
+        if still_open is not None:
+            root.after(STILL_OPEN_POLL_MS, check)
+        root.protocol("WM_DELETE_WINDOW", close)
+        root.attributes("-topmost", True)
+        _run(root)
+    except tkinter.TclError as exc:
+        raise CredentialError(NO_WINDOW) from exc
+
+
 CONNECT_TITLE = "Connect your own account?"
 CONNECT_HINT = ("Connect becomes available once this window has the focus and you move the pointer over it, after a "
                 "moment. Your browser then opens for the sign-in.")
@@ -478,8 +517,6 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
     timers: dict[str, object] = {}
     try:
         root.title(title)
-        root.attributes("-topmost", True)  # seen above other windows but never given the focus: AllowGate wants a click, a
-        # pointer movement and a pause after it, so a click meant for another program allows nothing
         root.resizable(False, False)
         frame = tkinter.Frame(root, padx=16, pady=12)
         frame.pack(fill="both", expand=True)

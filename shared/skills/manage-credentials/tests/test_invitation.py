@@ -329,6 +329,18 @@ class GitHubAccessTest(InvitationCase):
         self.assertEqual(github.members, {("org/team", "bob")})
 
 
+class NoticeTest(InvitationCase):
+    def test_without_a_page_the_notice_comes_before_the_window_and_decides_nothing(self):
+        import secret_window
+        order = []
+        with mock.patch.object(secret_window, "show_notice", lambda text, _open: order.append(text)), \
+                mock.patch.object(secret_window, "show_allow", lambda body, *_rest: order.append("allow") or False):
+            self.assertFalse(invitation._noticed(self.admin, "carol")(["body"], ["one"], None))
+        self.assertEqual(order[1:], ["allow"])
+        self.assertIn("carol's computer is ready to join", order[0])
+        self.assertIn("on laptop", order[0])
+
+
 class SwitchTest(unittest.TestCase):
     def test_it_is_off_until_the_trial_has_passed(self):
         self.assertFalse(invitation.offered({}))

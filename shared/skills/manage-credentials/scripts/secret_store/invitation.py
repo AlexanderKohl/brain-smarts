@@ -203,7 +203,7 @@ class Grants:
         if grant.existing:
             held = ", ".join(names.templates.get(t, t) for t in grant.templates) or "no template"
             keeps = [f"Keeps: {held}; {grant.direct} login(s) shared directly"]
-        return [f"This window is on {self.store.config['computer']}.", f"Person: {grant.login}, {known}", f"New computer: {grant.computer}", f"Team store: {grant.team}", *keeps,
+        return [f"Person: {grant.login}, {known}", f"New computer: {grant.computer}", f"Team store: {grant.team}", *keeps,
                 "This gives them:", *(f"  {line}" for line in adds(record, names))]
 
     def check(self, policy_doc: dict) -> None:
@@ -297,6 +297,7 @@ def run(store: Any, join_id: str, relay: Any, *, allow: Callable | None = None, 
     store.open()
     with _alone(store, {"id": join_id}):
         record = load(store, join_id)
+        allow = allow or _noticed(store, record["login"])
         if record["state"] == WAITING and waiting.get("clock", time.time)() > record["expires"]:
             save(store, record, state=EXPIRED)
         settle(store, record, relay)
@@ -314,6 +315,19 @@ def run(store: Any, join_id: str, relay: Any, *, allow: Callable | None = None, 
         if github is not None:
             take_back(store, record, github, say)
         return record
+
+
+def notice(login: str, computer: str) -> str:
+    return f"{login}'s computer is ready to join. Open the window here, on {computer}, to see what they get and compare the words."
+
+
+def _noticed(store: Any, login: str) -> Callable:
+    """The window of a run without a page: the notice, seen above other windows, then the Allow window."""
+    def allow(body: list[str], words: list[str] | None, note: str | None, still_open: Callable | None = None) -> bool:
+        from secret_window import show_allow, show_notice  # the scripts folder is on sys.path for the CLI
+        show_notice(notice(login, store.config["computer"]), still_open)
+        return show_allow(body, words, note, still_open)
+    return allow
 
 
 def _verified(store: Any, relay: Any) -> dict | None:
@@ -353,7 +367,7 @@ def _relay(store: Any, record: dict, relay: Any, allow: Callable | None, say: Ca
         if shown != approval["relay"]:
             body = [f"Person: {login}", f"Computer: {computer}", "Someone changed who may use these since you approved it.",
                     "Give them now:", *(f"  {line}" for line in adds({**record, "templates": [], "team": []}, Names.of(store, doc)))]
-            if enrol._call_allow(allow or enrol._default_allow(None), body, None, "No words this time: the computer is already "
+            if enrol._call_allow(allow, body, None, "No words this time: the computer is already "
                                  "in the team.", None) is not True:
                 save(store, record, state=CANCELLED)
                 say(f"Nothing at the relay was given to {login}.")

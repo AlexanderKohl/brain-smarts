@@ -23,14 +23,16 @@ $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bin
 Start-Sleep 3
 $env:BRAIN_JOIN_TEST_ORIGIN = 'file:///.*'; $env:BRAIN_JOIN_TEST_STOP = '1'
 $ledger = Get-Content -Raw "$skill/VERSION-LEDGER.json" | ConvertFrom-Json
+# the line reaches PowerShell as text someone pasted: encoded, since quotes do not survive a command line argument
+$pasted = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($line))
 foreach ($turn in 'first', 'second') {
-  $said = powershell -NoProfile -Command $line | Out-String
+  $said = powershell -NoProfile -EncodedCommand $pasted | Out-String
   Write-Host $said
   if ($said -notmatch 'ready to join as rehearsal-person') { throw "FAILED: the $turn paste did not get to the join" }
 }
 if ($said -match 'Installing the vault') { throw 'FAILED: the second paste installed again' }
 Add-Content (Join-Path $served 'join.ps1') '# changed'
-$said = powershell -NoProfile -Command $line | Out-String
+$said = powershell -NoProfile -EncodedCommand $pasted | Out-String
 if ($said -match 'ready to join') { throw 'FAILED: a changed starter script ran' }
 Stop-Process -Id $server.Id
 if (Test-Path $private) { Remove-Item -Recurse -Force $private }

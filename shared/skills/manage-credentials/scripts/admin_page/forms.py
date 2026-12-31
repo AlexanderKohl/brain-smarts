@@ -290,9 +290,9 @@ def _forms() -> list[Form]:
              hooks=("display", "allow", "event")),
         # the one-line join (brain_secrets_invite.py): the People screen shows these once it is switched on
         Form("invitation-new", "invitation", "Invite a person", team, admin,
-             (LOGIN, _f("template", "--template", many=True, required=False),
+             (LOGIN, _f("group", "--template", many=True, required=False),
               _f("credential", "--credential", many=True, required=False), _f("google", "--google", "account", required=False)),
-             fixed=("new",), hooks=("allow", "event"), one_of=("template", "credential")),
+             fixed=("new",), hooks=("allow", "event"), one_of=("group", "credential")),
         Form("invitation-continue", "invitation", "Continue an invitation", team, admin, (_f("id", "--id", "id"),),
              fixed=("continue",), hooks=("allow", "event")),
         Form("invitation-cancel", "invitation", "Cancel an invitation", team, admin, (_f("id", "--id", "id"),),
