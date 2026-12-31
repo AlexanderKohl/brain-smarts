@@ -340,5 +340,18 @@ class PlainNamesTest(unittest.TestCase):
                 self.assertNotIn(old, text, f"{path.name}: {old}")
 
 
+
+class LockOfThisComputer(unittest.TestCase):
+    def test_a_mac_is_compared_with_its_own_chips_packages(self):  # 2.5.5, found by the Mac rehearsal
+        for chip in deps.MAC_MACHINES:
+            with mock.patch.object(check, "sys", mock.Mock(platform="darwin")), \
+                    mock.patch.object(check.platform, "machine", return_value=chip):
+                lock = check._lock()
+            self.assertEqual(lock.name, f"requirements-darwin-{chip}.lock")
+            self.assertNotIn("pywin32-ctypes", deps.locked_names(lock))
+        with mock.patch.object(check, "sys", mock.Mock(platform="win32")):
+            self.assertEqual(check._lock(), deps.LOCK)
+
+
 if __name__ == "__main__":
     unittest.main()

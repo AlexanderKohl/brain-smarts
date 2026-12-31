@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shlex
 import sys
 import tempfile
@@ -135,9 +136,12 @@ def _set_user_path(value: str, kind: int) -> None:
 # ---------------------------------------------------------------- the items
 
 def _lock() -> Path:
+    """This computer's lock: a Mac's own by its chip (2.5.5; it read Windows' before, and could never say yes)."""
     from install import deps
 
-    return deps.LOCK
+    if sys.platform != "darwin":
+        return deps.LOCK
+    return deps.SKILL / deps.lock_name(sys.platform, platform.machine())
 
 
 def _version(command: list[str]) -> str | None:

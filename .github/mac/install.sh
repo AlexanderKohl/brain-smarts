@@ -36,7 +36,9 @@ step "the installed command"
 "$ROOT/brain-vault" version | tee "$OUT/version.txt"
 grep -q "$VERSION" "$OUT/version.txt"
 "$ROOT/brain-vault" vaultctl.py status || true
-"$ROOT/brain-vault" check || true
+"$ROOT/brain-vault" check --fix > "$OUT/check.txt" 2>&1 || true  # its last items need a store and a team
+cat "$OUT/check.txt"; "$ROOT/brain-vault" check > "$OUT/check.txt" 2>&1 || true
+grep -E "^Packages the connectors need: yes" "$OUT/check.txt"
 
 step "the lock of this chip"
 cp "$ROOT"/versions/"$VERSION"-*/requirements-darwin-*.lock "$OUT/" 2>/dev/null || cp $SKILL/requirements-darwin-*.lock "$OUT/"

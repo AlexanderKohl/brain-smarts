@@ -992,13 +992,13 @@ never type them into the chat.
 **A passphrase vault from an earlier version** (`credentials.vault`): `setup_store.py` asks for its passphrase once
 and moves what it holds. A person who joins a team leaves it as it is; nothing in it is moved or deleted.
 
-**Agent verifies:**
+**Agent verifies** with `check --fix`, which also installs what the connectors lack:
 
 ```powershell
-& "$env:USERPROFILE\.portable-ai-brain\vault\brain-vault.cmd" check
+& "$env:USERPROFILE\.portable-ai-brain\vault\brain-vault.cmd" check --fix
 ```
 
-`done` when every item says yes. Linux has no installed copy; the skill's *On Linux* section says how it runs there.
+`done` when every item says yes (*Launcher on PATH* may stay no: the full path always works). Linux has no installed copy; the skill's *On Linux* section says how it runs there.
 
 **Commands from here on.** Once the vault is installed, a vault script runs only from the installed copy. Where a
 step below says `python shared/skills/manage-credentials/scripts/<script>.py ...`, run `brain-vault <script>.py ...`
