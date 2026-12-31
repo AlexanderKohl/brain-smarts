@@ -9,6 +9,8 @@ scope: shared
 script_paths:
   - /shared/skills/repository-preflight/scripts/preflight.py
   - /shared/skills/repository-preflight/tests/test_preflight.py
+  - /shared/skills/repository-preflight/scripts/conflict_markers.py
+  - /shared/skills/repository-preflight/tests/test_conflict_markers.py
   - /shared/skills/repository-preflight/scripts/file_sizes.py
   - /shared/skills/repository-preflight/tests/test_file_sizes.py
   - /shared/skills/repository-preflight/scripts/session.py
@@ -25,7 +27,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-12-31T14:19:34+10:00
+updated: 2026-12-31T15:52:36+10:00
 owner: brain-owner
 ---
 
@@ -79,7 +81,8 @@ The tests build fictional two-repository brains in temporary folders and need `g
 The script uses only the Python standard library. `preflight.py` runs the checks; the basics they
 share (`preflight_base.py`), the reference checks (`preflight_references.py`), protected governance
 (`preflight_governance.py`), the manifests and the personal-data check (`preflight_manifest.py`),
-the task stores and raw stores (`preflight_tasks.py`), and the file-size check (`file_sizes.py`)
+the task stores and raw stores (`preflight_tasks.py`), the file-size check (`file_sizes.py`)
+and the conflict-marker check (`conflict_markers.py`)
 are modules of their own.
 
 **Task stores.** `preflight_tasks.py` runs the tasks skill's own record and store checks
