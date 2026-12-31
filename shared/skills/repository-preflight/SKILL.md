@@ -9,6 +9,8 @@ scope: shared
 script_paths:
   - /shared/skills/repository-preflight/scripts/preflight.py
   - /shared/skills/repository-preflight/tests/test_preflight.py
+  - /shared/skills/repository-preflight/scripts/conflict_markers.py
+  - /shared/skills/repository-preflight/tests/test_conflict_markers.py
   - /shared/skills/repository-preflight/scripts/file_sizes.py
   - /shared/skills/repository-preflight/tests/test_file_sizes.py
   - /shared/skills/repository-preflight/scripts/session.py
@@ -17,6 +19,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/preflight_tasks.py
   - /shared/skills/repository-preflight/tests/test_task_stores.py
   - /shared/skills/repository-preflight/scripts/hooks.py
+  - /shared/skills/repository-preflight/scripts/stamp.py
   - /shared/skills/repository-preflight/tests/test_project_hook.py
   - /shared/skills/repository-preflight/scripts/ci_status.py
   - /shared/skills/repository-preflight/tests/test_ci_status.py
@@ -25,7 +28,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-12-31T14:19:34+10:00
+updated: 2026-12-31T17:28:50+10:00
 owner: brain-owner
 ---
 
@@ -79,7 +82,8 @@ The tests build fictional two-repository brains in temporary folders and need `g
 The script uses only the Python standard library. `preflight.py` runs the checks; the basics they
 share (`preflight_base.py`), the reference checks (`preflight_references.py`), protected governance
 (`preflight_governance.py`), the manifests and the personal-data check (`preflight_manifest.py`),
-the task stores and raw stores (`preflight_tasks.py`), and the file-size check (`file_sizes.py`)
+the task stores and raw stores (`preflight_tasks.py`), the file-size check (`file_sizes.py`)
+and the conflict-marker check (`conflict_markers.py`)
 are modules of their own.
 
 **Task stores.** `preflight_tasks.py` runs the tasks skill's own record and store checks
@@ -98,12 +102,14 @@ of the Markdown in `brain/` (skipping `brain/raw/` and what the repository's Git
 task store, and nothing of the brain itself. `--write-manifest` does not go with it. Without
 `--root` and with no brain above the current folder, `$BRAIN_ROOT` names the brain.
 
-**`hooks.py project-hook <checkout>`.** Adds one block, once, to the `pre-commit` hook in the
-folder Git uses for the repository's hooks (`core.hooksPath` when set), first after the shebang,
+**`hooks.py project-hook <checkout>`.** Adds one block, once, to the `pre-commit` hook, and one to the
+`post-commit` hook, in the folder Git uses for the repository's hooks (`core.hooksPath` when set), first after the shebang,
 keeping any lines already there. At each commit the block finds the brain (`$BRAIN_ROOT`, else a
-`brain/` folder beside the repository) and runs `preflight.py --project` on the repository, refusing
+`brain/` folder beside the repository), writes the times in its `brain/` folder (`scripts/project_hook.py`,
+`stamp.py staged`) and runs `preflight.py --project` on the repository, refusing
 the commit when it fails; without a brain or a Python 3.9 or later it says it skipped, so a
-collaborator without a brain commits as before.
+collaborator without a brain commits as before. `--times-only` installs a block that writes the times
+and checks nothing, for a repository whose own rules decide its checks: it never refuses a commit.
 
 ## Starting from the latest
 
@@ -209,6 +215,18 @@ python shared/skills/repository-preflight/scripts/background.py list
 - The commit-message hook (`hooks.py commit-msg`, in all three repositories) refuses a commit, other
   than a merge, whose message lacks a `Tool:` or a `Co-Authored-By:` trailer (`SMART-RULE-0009`);
   in the mechanics and the library it also refuses personal data (`SMART-RULE-0008`).
+- **The commit writes the time** (CONTRACT §8.2, `scripts/stamp.py`). The pre-commit hook sets
+  `updated` in each changed Markdown file and replaces `{{now}}` where a timestamp stands, before the
+  checks run; the post-commit hook then brings Git's index up to date after a commit of named files.
+  A changed `updated` no more than an hour old is kept, so a script's own time and a commit tried again
+  stand. Left alone: a commit that finishes a merge, a cherry-pick, a revert or a step of a rebase; a file only moved; a
+  generated file, a template and raw evidence; and a file in a folder with a `VERSION-LEDGER.json`,
+  whose fingerprint a new time would break: there the agent takes the time from `stamp.py now`. A task
+  record's `updated` is the time of its newest History entry, as the tasks skill requires. When a merge
+  conflicts only in an `updated` line, `session.py` keeps the later time.
+  `python shared/skills/repository-preflight/scripts/stamp.py now` prints the time for use before a commit.
+- After a change to `/CONTRACT.md` or `/RULES.md` the first commit is refused, because the hook gives
+  the source a new time and the generated core then differs: run `core.py build` and commit again.
 - The pre-commit hook (`hooks.py pre-commit`) refuses a commit on `main` in a repository's own
   working tree – the shared checkout – and names `session.py start`. A linked worktree (a session
   copy) or any other branch passes. `BRAIN_SHARED_CHECKOUT=1` lets a host that cannot work in a
@@ -427,11 +445,17 @@ working in are never removed without the owner's word.
 - **knowledge by subject (CONTRACT §4):** the checks on a `KNOWLEDGE.md` – a claim past its review date, new knowledge that cites a source without an evidence status – cover every Markdown file in a `knowledge/` folder beside one; fail when a `KNOWLEDGE.md` in the mechanics or the memory is longer than 28,000 characters. A project repository's `brain/KNOWLEDGE.md` is not checked here; `scripts/state.py check --knowledge` names it
 - **the learning views are current (`SMART-RULE-0028`):** fail when a learning index or board differs from what `/shared/skills/learning-maintenance/scripts/learning_views.py build` would write from the learning records, apart from its derivation stamp.
 - **timestamps ahead of the clock (CONTRACT §8.2):** fail when a `created` or `updated` value, or a log-entry heading in a `LOG.md`, is more than five minutes ahead of the time the validator runs (the tolerance allows for slightly different clocks on synced machines); the error says how far ahead. Templates and raw evidence are not checked
+- **typed times that are off (CONTRACT §8.2):** fail when a `created` value of a new file, or a new log-entry heading in a `LOG.md`, is more than an hour behind the time the validator runs, unless the file has `created_from` or the heading has ` (event)` after its timestamp; the error says to write `{{now}}`. New means against the last commit; a file Git sees as moved is not new. Fail when a commit already holds an unreplaced `{{now}}` where a timestamp stands: the hook did not run. Before the commit, `{{now}}` counts as a valid timestamp. Generated files, templates and raw evidence are not checked
 - **control characters (`SMART-RULE-0028`, learning on Windows paths):** fail when a Markdown file
   checked by the validator holds a control character other than tab, line feed and carriage return
   (U+0000 to U+001F, and U+007F); the error names the file, the line and the character's code, so a
   path such as `C:\dev\brain` written through an escape-reading layer (where `\b` became a
   backspace) is caught at the commit. Raw evidence and `/temp/` are not checked, as above
+- **conflict markers (`SMART-RULE-0009`):** fail when a text file Git tracks or would track in the
+  mechanics, the skill library or the memory has a line that begins with an unresolved Git conflict
+  marker (seven `<` or seven `>`, then a space); the error names the file, the first such line and how
+  many there are. A line of equals signs alone is not one, since it underlines a Markdown heading.
+  Raw evidence is not checked
 - **task stores (CONTRACT §9):** check `/memory/tasks/`, the `tasks/` folder of every node under `/memory/projects/`, and the `brain/tasks/` of every pointer node's repository that is checked out – with `--project <repository>`, that repository's store alone. Fail on a record with missing required metadata or no `author`, an invalid status or one its folder does not hold, an identifier used twice across the stores checked, a record whose first project reference does not name the node that holds it (or, in `/memory/tasks/`, any project reference), a record outside a `completed/` folder whose project references name more than one node (work for several projects is split, CONTRACT §9), a `/memory/` path anywhere in a repository's `brain/tasks/`, a Git conflict marker (a line beginning `<<<<<<< ` or `>>>>>>> `) in a store or a path in one that Git reports as unmerged, a record whose `updated` is later than its newest History entry of the form `- <timestamp> – <author>: <what changed>` (an edit nobody is named for), or a store's `STATE.md` that differs from the one the tasks skill generates. Run from the brain root, a failure in a repository's store is reported as a warning, because that repository runs its own check, except an identifier also used in another store, which fails from the brain root as well; with `--project`, the repository's identifiers are compared with those of every other store the brain can reach
 - treat a file under a `templates/` folder, or named `_TEMPLATE.md` (a CRM node's contact and persona templates), as a template: its `YYYY-...` timestamps and placeholder references are not errors
 - never repair content silently

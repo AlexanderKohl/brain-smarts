@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-15T08:02:28+10:00
+updated: 2026-12-31T16:43:51+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -167,9 +167,9 @@ Valid forms include:
 Do not use a date without a time for these fields or entries.
 
 - Keep `created` unchanged after the item is created.
-- Set `updated` to the time of the latest substantive content or metadata change.
-- Take a new timestamp from the system clock at the moment of writing – the command's or the script's own clock, never a remembered or rounded time. A timestamp is never later than the moment it was written; the repository preflight validator fails on one more than five minutes ahead of the time it runs.
-- Use the timezone of the event when known; otherwise use UTC.
+- `updated` is the time of the latest change, and the commit writes it: the pre-commit hook of every brain repository, and of a project repository that has the brain's hook, sets it in each changed Markdown file from the system clock, in the owner's home zone (`timezone` in `/memory/OWNER.md`). An agent does not type it. A script that writes a record may set it from its own clock; the hook keeps a changed `updated` that is no more than an hour old and not ahead of the clock.
+- Wherever else the present time belongs – `created`, an acceptance time, a log entry heading, a History entry – an agent writes `{{now}}`, and the hook replaces it with the time of the commit. It is replaced only where a timestamp stands: as a whole front matter value, in a heading, or at the start of a list item; never in code. Where no hook runs, or the time is needed before the commit, it comes from `stamp.py now` (`/shared/skills/repository-preflight/`), never from memory or from a shell's `date`.
+- A timestamp typed by hand is only for something that happened earlier, in the timezone of the event when known; otherwise in UTC. A log entry heading for such an event has ` (event)` directly after the timestamp, and a new file whose `created` comes from elsewhere says from where in `created_from`. The repository preflight validator fails on a timestamp more than five minutes ahead of the time it runs, and on a new `created` or log entry heading more than an hour behind it without that mark.
 - Do not invent precision for migrated legacy records. Use the most reliable available filesystem, source-system or provenance timestamp and record the migration decision in the relevant log.
 
 ### 8.3 Type-specific fields
@@ -227,7 +227,7 @@ When a repeated need appears, add the field to the relevant schema and increment
 
 Prefer additive changes. Do not remove or rename a field without a migration plan.
 
-Update the `updated` timestamp whenever substantive content or metadata changes.
+The commit sets `updated` whenever a file changes (section 8.2).
 
 ## 15. Repository integrity checks
 

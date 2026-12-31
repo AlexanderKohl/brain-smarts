@@ -47,10 +47,10 @@ Markdown conventions for every .md file you create (CONTRACT §8, §4; MEMORY-RU
    updated: <timestamp>
    ---
    The README of a project node also carries "node_type: project" and "parent: /memory/projects".
-2. Timestamps (CONTRACT §8.2): ISO 8601 with seconds and the explicit offset, taken from the
-   system clock at the moment of writing, never remembered, rounded or invented. created never
-   changes after creation; updated is the time of the latest change; a log entry heading is such a
-   timestamp. Never a bare date, never a round time such as 12:00:00.
+2. Timestamps (CONTRACT §8.2): write {{now}} for created, for a log entry heading and wherever
+   else the present time belongs; the conductor's commit replaces it with the clock's time. Leave
+   updated as it is; in a new file write {{now}} there too. created never changes after creation.
+   Type a time only for a past event, marked as §8.2 says. Never a bare date.
 3. Dashes (MEMORY-RULE-0001): the en dash with a space each side; never an em dash.
 4. Lists (SMART-RULE-0027): every list has a deliberate order, stated where it is not obvious.
 5. References (CONTRACT §8, §12): repository-root paths such as /CONTRACT.md, never absolute

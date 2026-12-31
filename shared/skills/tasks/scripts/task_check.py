@@ -17,7 +17,9 @@ Errors and warnings are listed by store in `stores()` order, then by file path.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+import sys
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 import task_claims
@@ -26,7 +28,7 @@ import task_stores
 from task_history import AUTHOR_RE, STAMP, newest_attributed, parse_stamp
 from task_new import SCHEDULE_RE
 from task_private import MEMORY_PATH
-from task_records import FOLDER_STATUSES, ID_RE, Task, load_tasks
+from task_records import FOLDER_STATUSES, ID_RE, Task, load_tasks, parse_front_matter
 from task_reminders import is_reminder, repeat_days
 
 REQUIRED = ("id", "title", "type", "contract", "status", "owner", "author", "created", "updated")
@@ -61,6 +63,20 @@ def _check_reminder(task: Task, where: str, report: Report) -> None:
         report.warnings.append(f"{where}: in recurring/ without repeat_days")
 
 
+def _as_committed(task: Task) -> tuple[Task, str]:
+    """The record and its text as the commit will write them: `{{now}}` counts as the time until then
+    (CONTRACT §8.2; `stamp.py` of the preflight skill does the writing)."""
+    text = task.path.read_text(encoding="utf-8")
+    if "{{now}}" not in text:
+        return task, text
+    folder = str(Path(__file__).resolve().parents[2] / "repository-preflight" / "scripts")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import stamp
+    text = stamp.stamped(text, datetime.now().astimezone().isoformat(timespec="seconds"))
+    return replace(task, meta=parse_front_matter(text) or {}), text
+
+
 def _check_record(root: Path, store, task: Task, where: str, report: Report) -> None:
     if task.problem:
         report.errors.append(f"{where}: {task.problem}")
@@ -69,6 +85,7 @@ def _check_record(root: Path, store, task: Task, where: str, report: Report) -> 
     if not task.meta:
         report.errors.append(f"{where}: missing front matter")
         return
+    task, text = _as_committed(task)
     missing = [key for key in REQUIRED if not task.get(key)]
     if missing:
         report.errors.append(f"{where}: missing {', '.join(missing)}")
@@ -95,7 +112,6 @@ def _check_record(root: Path, store, task: Task, where: str, report: Report) -> 
     if task.get("schedule") and not SCHEDULE_RE.match(task.get("schedule")):
         report.errors.append(f"{where}: schedule is not \"<app> | <job> | <cadence>\"")
     _check_reminder(task, where, report)
-    text = task.path.read_text(encoding="utf-8")
     newest = newest_attributed(text)
     updated = parse_stamp(task.get("updated") or "")
     if newest is None:

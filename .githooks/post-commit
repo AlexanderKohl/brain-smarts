@@ -1,0 +1,20 @@
+#!/bin/sh
+# Post-commit for this repository, the second half of the time a commit writes (stamp.py): after a
+# commit of named files, Git's index gets the versions the pre-commit hook stamped. Never fails.
+
+dir=$(git rev-parse --show-toplevel)
+while [ ! -f "$dir/CONTRACT.md" ] || [ ! -d "$dir/shared" ]; do
+  parent=$(dirname "$dir")
+  [ "$parent" = "$dir" ] && exit 0
+  dir="$parent"
+done
+py=""
+for candidate in python python3 py; do
+  if "$candidate" -c "" >/dev/null 2>&1; then py="$candidate"; break; fi
+done
+if [ -z "$py" ]; then
+  echo "post-commit: Python not found; after a commit of named files, git status may show them as changed" >&2
+  exit 0
+fi
+"$py" "$dir/shared/skills/repository-preflight/scripts/hooks.py" post-commit
+exit 0
