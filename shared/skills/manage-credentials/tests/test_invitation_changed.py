@@ -80,6 +80,22 @@ class ChangedMeanwhileTest(InvitationCase):
             self.assertEqual(self.run_it(record, self.joiner("carol", "mac", record["id"]))["state"], invitation.FINISHED)
         self.assertEqual((lost, len(self.windows)), ([True], 1))
 
+    def test_a_commit_that_never_landed_leaves_the_invitation_waiting(self):
+        record, real, states = self.new(), type(self.admin)._write, []
+
+        def write(store, build, *args, **kwargs):
+            if store.config["person"] == "alice" and self.windows and not states:
+                build()  # everything is checked and the approval saved; then the network goes
+                states.append(invitation.load(self.admin, record["id"])["state"])
+                raise SecretStoreError("no network")
+            return real(store, build, *args, **kwargs)
+        with mock.patch.object(type(self.admin), "_write", write), mock.patch.object(
+                invitation.Grants, "landed", lambda grants, real=invitation.Grants.landed: (real(grants), states.append(
+                    invitation.load(self.admin, record["id"])["state"]))[0]):
+            self.assertEqual(self.run_it(record, self.joiner("carol", "mac", record["id"]))["state"], invitation.FINISHED)
+        self.assertEqual(states[:2], [invitation.APPROVING, invitation.WAITING])
+        self.assertEqual(self.has("carol", "mac"), self.ALL)
+
     def test_a_relay_key_removed_after_the_end_is_never_given_again(self):
         record = self.new()
         self.relay.after = mock.Mock(side_effect=Stop)  # off right after the version landed

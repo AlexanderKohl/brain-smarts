@@ -53,6 +53,11 @@ class TheRecordTest(InvitationCase):
         self.assertEqual(self.run_it(record, later=invitation.VALID + 60)["state"], invitation.EXPIRED)
         self.assertEqual(self.windows, [])
 
+    def test_an_expired_invitation_is_seen_as_expired_before_its_line_is_shown_again(self):
+        record = self.new()
+        self.assertEqual(invitation.look(self.admin, record["id"], self.relay)["state"], invitation.WAITING)
+        self.assertEqual(invitation.look(self.admin, record["id"], self.relay, record["expires"] + 1)["state"], invitation.EXPIRED)
+
     def test_nothing_is_sent_for_an_invitation_cancelled_meanwhile(self):
         github, record = GitHub(), self.new()
         old = dict(record)

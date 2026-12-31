@@ -228,9 +228,14 @@ class Grants:
                        "relay": relay_hashes(self.record, self.relay_doc)})
 
     def landed(self) -> bool:
-        """After a commit that reported a failure: whether it is in the store all the same."""
+        """After a commit that reported a failure: whether it is in the store all the same. When it is not, the invitation is
+        waiting again, so that it can run out like any other."""
         self.store.open()
-        return self.record["id"] in requests.team_applied(self.store)
+        if self.record["id"] in requests.team_applied(self.store):
+            return True
+        if self.record["state"] == APPROVING:
+            save(self.store, self.record, state=WAITING, approval=None)
+        return False
 
     def edit(self, doc: dict) -> None:
         login = self.record["login"]
@@ -304,10 +309,13 @@ def _done(store: Any, record: dict) -> None:
     relay_join.remove_waiting(store, record["login"], record["approval"]["computer"])
 
 
-def look(store: Any, join_id: str, relay: Any) -> dict:
-    """The record as it really stands now (settle), for a caller about to show or continue it."""
+def look(store: Any, join_id: str, relay: Any, now: float | None = None) -> dict:
+    """The record as it really stands now (settle, then the expiry), for a caller about to show or continue it."""
     with _alone(store, {"id": join_id}):
-        return settle(store, load(store, join_id), relay)
+        record = settle(store, load(store, join_id), relay)
+        if record["state"] == WAITING and (time.time() if now is None else now) > record["expires"]:
+            save(store, record, state=EXPIRED)
+        return record
 
 
 def cancel(store: Any, record: dict, relay: Any, github: Any, say: Callable[[str], None] = print) -> dict:
