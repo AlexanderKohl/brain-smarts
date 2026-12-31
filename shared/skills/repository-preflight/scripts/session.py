@@ -30,7 +30,8 @@ as above, so the merge happens in the copy and the shared checkout only fast-for
 
 `list` shows every session copy, its age and the commits not yet in `main`, so work left by a
 session that ended is found and finished rather than lost. `start` names, in one line each, every
-other session copy whose commits have waited more than twelve hours to reach `main` (`waiting`).
+other session copy whose commits have waited more than twelve hours to reach `main` (`waiting`),
+and, once the weekly cleanup is more than two days overdue, the long state and knowledge files.
 
 It never force-pushes, never rebases, never removes a worktree with unmerged commits or uncommitted
 changes, and never merges inside the shared checkout. Exit code 0 on success, 1 when something needs attention.
@@ -172,7 +173,19 @@ def reopen(root: Path, name: str, copy: Path) -> int:
         if not ok:
             return 1
     print(f"session copy: {copy} (reopened)")
+    print_long_files(copy)
     return 0
+
+
+def print_long_files(copy: Path) -> None:
+    """While the weekly cleanup is overdue, name the state and knowledge files it would have listed. Read from
+    the copy, whose task records are origin's latest. A check that fails says so and never stops a start."""
+    try:
+        import cleanup
+        for line in cleanup.overdue_long_files(copy):
+            print(line)
+    except Exception as error:
+        print(f"long files: could not be checked ({type(error).__name__}: {error})")
 
 
 def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | None = None) -> int:
@@ -221,6 +234,7 @@ def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | No
             print(line)
     except Exception:                                      # a host this script cannot read says nothing
         pass
+    print_long_files(copy)
     # CONTRACT §1: the escalation from a scoped to a full bootstrap happens here, before the first write.
     print("before the first write, do the full bootstrap (CONTRACT §1): read /CONTRACT-CORE.md, /RULES-CORE.md, /memory/OWNER.md, "
           "/memory/RULES.md and node RULES.md files down to the active node, then its README.md and STATE.md")

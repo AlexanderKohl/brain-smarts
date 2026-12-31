@@ -39,6 +39,7 @@ import re
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,6 +52,8 @@ NEAR = state.LIMIT * 9 // 10      # a file this long is listed before it is over
 STALE_DAYS = 14                    # a handover entry this much older than the latest commit is stale
 IDLE_DAYS = 2                      # a session copy untouched this long is listed in the report
 WORKTREE_HOURS = 6                 # a merged, clean working copy whose HEAD rested this long is done; as a task claim lasts
+OVERDUE_DAYS = 2                   # the weekly cleanup this many days late: `session.py start` lists the long files itself
+FETCH_SECONDS = 15                 # the longest one repository's fetch may hold up that start
 ARCHIVE_DAYS = 7                   # a thread idle this long is put to the owner to archive
 REASON_CHARACTERS = 40             # a body shorter than this says no more than its subject
 PROTECTED = frozenset({"main", "master", "testing", "staging", "production", "develop", "dev"})
@@ -126,6 +129,36 @@ def long_files(root: Path, repos: list) -> list[str]:
         lines.append(f"clear with: {TOOL}state.py list <STATE.md>, then history --keep or --section; "
                      f"{TOOL}state.py subjects <KNOWLEDGE.md> --plan <plan.json>")
     return lines
+
+
+def days_overdue(root: Path, today: datetime.date) -> int:
+    """How many days late the weekly cleanup is: the repeating reminder that names this script; 0 when none is late."""
+    late = 0
+    stores = [root / "memory" / "tasks", *(root / "memory" / "projects").glob("**/tasks")]
+    for record in (path for store in stores for path in (store / "recurring").glob("*.md")):
+        try:
+            text = state.read(record)[0]
+        except (OSError, UnicodeDecodeError):
+            continue
+        fields = state.front(text)
+        due = ISO_DATE.search(fields.get("next_review", ""))
+        if fields.get("reminder") == "true" and due and "repository-preflight/scripts/cleanup.py" in text:
+            late = max(late, (today - datetime.date(*map(int, due.groups()))).days)
+    return late
+
+
+def overdue_long_files(root: Path, today: datetime.date | None = None) -> list[str]:
+    """The long-file section of the report, for `session.py start`, once the weekly cleanup is more than
+    OVERDUE_DAYS late: nothing else looks at a project repository's files, so a missed week let one grow
+    unseen. Read-only apart from the fetches, which run side by side; nothing while the cleanup is on time."""
+    late = days_overdue(root, today or datetime.date.today())
+    if late <= OVERDUE_DAYS:
+        return []
+    repos = projects(root)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda repo: run(repo.checkout, "fetch", "--quiet", "origin", timeout=FETCH_SECONDS), repos))
+    lines = long_files(root, repos)
+    return [f"long files (the weekly cleanup is {late} days overdue; the limit is {state.LIMIT:,} characters):", *lines] if lines else []
 
 
 def handover_date(text: str, today: datetime.date) -> datetime.date | None:

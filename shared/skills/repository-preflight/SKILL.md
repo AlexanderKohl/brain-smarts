@@ -25,7 +25,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-12-07T19:15:42+10:00
+updated: 2026-12-31T14:19:34+10:00
 owner: brain-owner
 ---
 
@@ -165,6 +165,12 @@ python shared/skills/repository-preflight/scripts/background.py list
   have waited more than twelve hours to reach `main`, with the command that merges and pushes
   them: the work a closed or archived thread left behind is found by the next one that starts,
   which runs that command without asking the owner (`SMART-RULE-0009`).
+
+- `start`, also when it reopens a copy, lists the long state and knowledge files, those of project
+  repositories included, once the weekly cleanup (below) is more than two days overdue. Nothing else
+  looks at a project repository's files, so a missed week would let one grow unseen. The agent
+  shortens a file listed as `over` with `state.py`, or tells the owner why it cannot. It stops
+  nothing, and prints nothing while the cleanup is on time.
 
 - `start` makes `<sessions folder>/<name>/`: a worktree of the mechanics on branch
   `session/<name>` from the latest `origin`, with `library/` and `memory/` inside it as worktrees
