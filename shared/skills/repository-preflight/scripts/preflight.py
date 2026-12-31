@@ -40,6 +40,8 @@ from preflight_manifest import (
     MANIFEST_NAME, VALIDATOR_PATH, manifest_paths, validate_manifest, write_manifests,
     shareable_repositories, validate_personal_data,
 )
+from preflight_times import validate_typed_times, validate_unfilled
+from stamp import NOW, fill
 from preflight_tasks import (
     project_raw, project_store, raw_store_skipper, validate_project_store, validate_task_stores,
 )
@@ -105,6 +107,10 @@ def read_front_matter(path: Path) -> tuple[dict[str, Any], str]:
     except ValueError as exc:
         raise ValueError("missing closing YAML delimiter") from exc
 
+    # Until the commit writes the time, `{{now}}` counts as it (CONTRACT §8.2).
+    if NOW in text:
+        now = clock().isoformat(timespec="seconds")
+        lines[1:closing] = [fill(line, now, True) for line in lines[1:closing]]
     metadata: dict[str, Any] = {}
     active_list: str | None = None
     nested_metadata = False
@@ -334,6 +340,18 @@ def validate_markdown(
     return records
 
 
+def typed_times(repo: Path, records: dict[Path, dict[str, Any]], label: Any, result: Result, top: Path) -> None:
+    """CONTRACT §8.2: a typed time that is off, and a `{{now}}` no hook replaced (preflight_times.py)."""
+    validate_typed_times(repo, records, label, clock(), result.errors, top)
+    validate_unfilled(repo, records, label, result.errors, top)
+
+
+def validate_brain_times(root: Path, records: dict[Path, dict[str, Any]], result: Result) -> None:
+    for repo in (root, library_root(root), memory_root(root)):
+        if repo is not None and (repo == root or is_own_repository(repo)):
+            typed_times(repo, records, lambda path: root_path(path, root), result, root)
+
+
 def validate_contract(
     root: Path, records: dict[Path, dict[str, Any]], result: Result
 ) -> None:
@@ -384,6 +402,7 @@ def run(root: Path, writing: bool) -> Result:
     paths = markdown_paths(root)
     result.markdown_files = len(paths)
     records = validate_markdown(root, paths, result)
+    validate_brain_times(root, records, result)
     validate_contract(root, records, result)
     validate_declared_references(root, records, result)
     validate_mechanics_memory_references(root, records, result)
@@ -435,7 +454,8 @@ def run_project(root: Path, target: str) -> Result:
     def label(path: Path) -> str:
         return f"{name}:{path.relative_to(checkout).as_posix()}"
 
-    validate_markdown(checkout, paths, result, label=label)
+    records = validate_markdown(checkout, paths, result, label=label)
+    typed_times(checkout, records, label, result, checkout)
     try:
         version = read_front_matter(root / "CONTRACT.md")[0].get("contract_version")
         result.contract_version = str(version) if version else None
@@ -445,7 +465,14 @@ def run_project(root: Path, target: str) -> Result:
     return result
 
 
+# What Git tells its hooks about the repository being committed. The validator asks several
+# repositories, each by its folder; with these set, Git would answer every question for that one.
+HOOK_SETTINGS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY")
+
+
 def main() -> int:
+    for name in HOOK_SETTINGS:
+        os.environ.pop(name, None)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--write-manifest", action="store_true")

@@ -4,13 +4,13 @@ title: The commit writes the time, and agents no longer type one
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: draft
+status: accepted
 owner: brain-owner
 created: 2026-12-31T15:52:39+10:00
-updated: 2026-12-31T15:52:39+10:00
+updated: 2026-12-31T16:43:51+10:00
 rule_id: null
-accepted_by: null
-accepted_at: null
+accepted_by: brain-owner
+accepted_at: 2026-12-31T16:12:30+10:00
 implemented_at: null
 previous_contract_version: 3.10.0
 new_contract_version: 3.11.0
@@ -175,8 +175,15 @@ Revert the commits. Files stamped in the meantime hold ordinary timestamps and n
 
 ## Acceptance
 
-Not yet requested in chat. The question: "Do you accept `PROPOSAL-the-commit-writes-the-time`?"
+The owner accepted on 31 December 2026: "Accept and build it", answering the question that named this
+proposal, asked under its full wording.
 
 ## Implementation record
 
-None.
+Built as described, on the branch `session/commit-time`, with three points found while building:
+
+- **A task record's `updated` is the time of its newest History entry**, not the clock's: the tasks
+  skill refuses a later one, as an edit nobody is named for. An entry written with `{{now}}` gives both.
+- **A file in a folder that keeps a fingerprint of its files** (`VERSION-LEDGER.json`) is left alone: a
+  time written at the commit would break the fingerprint recorded before it.
+- **What a merge brings in is not new** to the preflight's check, though it is not in the last commit.

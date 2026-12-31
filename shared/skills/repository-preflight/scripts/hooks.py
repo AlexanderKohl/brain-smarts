@@ -6,6 +6,7 @@
                                     sync origin (no merge), hear upstream on its cadence and
                                     name a failed latest CI run (ci_status.py)
   python shared/skills/repository-preflight/scripts/hooks.py pre-commit     run by Git before each commit
+  python shared/skills/repository-preflight/scripts/hooks.py post-commit    run by Git after each commit
   python shared/skills/repository-preflight/scripts/hooks.py pre-compact    the handover reminder; marks the compaction
   python shared/skills/repository-preflight/scripts/hooks.py post-compact   after a compaction: tell the owner, give
                                     the handover prompt, reload the rules
@@ -32,6 +33,10 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from project_hook import PROJECT_MARK, project_hook  # noqa: E402,F401  (used from here since P25)
+
 EVENTS = HERE.parent / "hooks" / "events.json"
 MARK = "brain-hooks"
 UNTRACKED = "brain-session-untracked.txt"
@@ -273,6 +278,7 @@ def pre_commit(repo: Path) -> int:
     if busy:
         print(busy, file=sys.stderr)
         return 1
+    stamp_commit(repo, root)
     layer = layer_of(repo, root)
     check = subprocess.run([sys.executable, str(root / "shared/skills/repository-preflight/scripts/preflight.py"),
                             "--root", str(root), "--layer", layer], cwd=root, capture_output=True, text=True,
@@ -281,6 +287,29 @@ def pre_commit(repo: Path) -> int:
         print(f"pre-commit: the repository preflight fails for {layer}; fix it before committing:\n"
               + check.stdout[-3000:], file=sys.stderr)
         return 1
+    return 0
+
+
+def stamp_commit(repo: Path, root: Path) -> None:
+    """The commit writes the time (CONTRACT §8.2, stamp.py), before the checks read the files. A fault
+    here never stops a commit: it is said, and the preflight judges the times as they are."""
+    try:
+        import stamp
+        now, note = stamp.owner_time(root)
+        if note:
+            print(f"pre-commit: {note}", file=sys.stderr)
+        stamp.stamp_staged(repo, now)
+    except Exception as error:
+        print(f"pre-commit: the times were not written ({type(error).__name__}: {error})", file=sys.stderr)
+
+
+def post_commit(repo: Path) -> int:
+    """After a commit of named files, Git's index gets the stamped versions too (stamp.settle)."""
+    try:
+        import stamp
+        stamp.settle(repo)
+    except Exception as error:
+        print(f"post-commit: the index was not brought up to date ({type(error).__name__}: {error})", file=sys.stderr)
     return 0
 
 
@@ -359,59 +388,6 @@ def commit_msg(repo: Path, message_file: Path) -> int:
               f"names, addresses and identifiers out of shareable repositories (SMART-RULE-0008)", file=sys.stderr)
         return 1
     return 0
-
-
-# A project repository's pre-commit block (P25): the brain checks the repository's brain/ and task
-# store with `preflight.py --project` when it can find the brain, and says it skipped otherwise, so
-# a collaborator without a brain commits as before. Sh, because Git runs hooks with sh everywhere.
-PROJECT_MARK = "brain-project-preflight"
-PROJECT_BLOCK = f"""# {PROJECT_MARK}: installed by the brain's hooks.py project-hook
-brain="${{BRAIN_ROOT:-}}"
-top="$(git rev-parse --show-toplevel)"
-if [ -z "$brain" ]; then brain="$(dirname "$top")/brain"; fi
-check="$brain/shared/skills/repository-preflight/scripts/preflight.py"
-py=""
-for candidate in python python3; do
-  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then
-    py="$candidate"; break
-  fi
-done
-if [ -f "$brain/CONTRACT.md" ] && [ -f "$check" ] && [ -n "$py" ]; then
-  "$py" "$check" --root "$brain" --project "$top" || {{
-    echo "pre-commit: the brain's preflight fails for this repository's brain/; fix it before committing" >&2
-    exit 1
-  }}
-else
-  echo "pre-commit: no brain found (BRAIN_ROOT, else a sibling brain/ folder) or no Python; brain checks skipped" >&2
-fi
-# end {PROJECT_MARK}
-"""
-
-
-def project_hook(checkout: Path) -> str:
-    """Install the pre-commit block in a project repository, once: in the hooks folder Git uses
-    there (`core.hooksPath` when set, else the repository's own hooks folder). An existing
-    pre-commit keeps its lines; the block goes first, after the shebang, so an `exit` later in the
-    file cannot skip it. Returns what was done."""
-    if not (checkout / "brain").is_dir():
-        raise SystemExit(f"project-hook: {checkout} has no brain/ folder")
-    folder = git(checkout, "rev-parse", "--git-path", "hooks").strip()
-    if not folder:
-        raise SystemExit(f"project-hook: {checkout} is not a Git repository")
-    hooks_dir = Path(folder) if Path(folder).is_absolute() else checkout / folder
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-    target = hooks_dir / "pre-commit"
-    text = target.read_text(encoding="utf-8") if target.is_file() else ""
-    if PROJECT_MARK in text:
-        return f"already installed: {target}"
-    if text.startswith("#!"):
-        shebang, _sep, rest = text.partition("\n")
-        updated = f"{shebang}\n{PROJECT_BLOCK}{rest}"
-    else:
-        updated = "#!/bin/sh\n" + PROJECT_BLOCK + text
-    target.write_text(updated, encoding="utf-8", newline="\n")
-    target.chmod(target.stat().st_mode | 0o111)
-    return f"installed: {target}"
 
 
 # The per-prompt context check (run B3 of 22 November 2026). It belongs in hooks/events.json, which
@@ -764,6 +740,8 @@ def main(argv: list[str]) -> int:
         return commit_msg(Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip() or "."), Path(argv[1]))
     elif command == "pre-commit":
         return pre_commit(Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip() or "."))
+    elif command == "post-commit":
+        return post_commit(Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip() or "."))
     elif command == "project-hook" and len(argv) == 2:
         print(project_hook(Path(argv[1]).resolve()))
     elif command == "host-settings":

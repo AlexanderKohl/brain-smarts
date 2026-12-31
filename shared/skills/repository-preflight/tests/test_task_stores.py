@@ -179,6 +179,9 @@ class P25FailureTests(StoreTestCase):
         subprocess.run(["git", "init", "-q", str(copy)], check=True)
         subprocess.run(["git", "-C", str(copy), "remote", "add", "origin", f"https://example.com/sam/{REPO}.git"],
                        check=True)
+        subprocess.run(["git", "-C", str(copy), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(copy), "-c", "user.name=Sam Example", "-c", "user.email=sam@example.com",
+                        "-c", "commit.gpgsign=false", "commit", "-q", "-m", "start"], check=True)
         self.assertEqual(brain.project(str(copy)).errors, [])
 
     def test_a_record_whose_first_reference_names_another_node_fails(self) -> None:
