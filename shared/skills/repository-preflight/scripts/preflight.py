@@ -409,6 +409,8 @@ def run(root: Path, writing: bool) -> Result:
     validate_task_stores(root, records, result)
     validate_governance(root, records, result, clock())
     validate_personal_data(root, result)
+    from conflict_markers import validate_conflict_markers
+    validate_conflict_markers(root, result)
     from checks_b import validate_knowledge_provenance, validate_knowledge_review_dates, validate_pointer_files
     from checks_b import validate_learning_views
     validate_pointer_files(root, result.errors)

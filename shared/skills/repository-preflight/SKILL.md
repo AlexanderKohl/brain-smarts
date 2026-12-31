@@ -9,6 +9,8 @@ scope: shared
 script_paths:
   - /shared/skills/repository-preflight/scripts/preflight.py
   - /shared/skills/repository-preflight/tests/test_preflight.py
+  - /shared/skills/repository-preflight/scripts/conflict_markers.py
+  - /shared/skills/repository-preflight/tests/test_conflict_markers.py
   - /shared/skills/repository-preflight/scripts/file_sizes.py
   - /shared/skills/repository-preflight/tests/test_file_sizes.py
   - /shared/skills/repository-preflight/scripts/session.py
@@ -80,7 +82,8 @@ The tests build fictional two-repository brains in temporary folders and need `g
 The script uses only the Python standard library. `preflight.py` runs the checks; the basics they
 share (`preflight_base.py`), the reference checks (`preflight_references.py`), protected governance
 (`preflight_governance.py`), the manifests and the personal-data check (`preflight_manifest.py`),
-the task stores and raw stores (`preflight_tasks.py`), and the file-size check (`file_sizes.py`)
+the task stores and raw stores (`preflight_tasks.py`), the file-size check (`file_sizes.py`)
+and the conflict-marker check (`conflict_markers.py`)
 are modules of their own.
 
 **Task stores.** `preflight_tasks.py` runs the tasks skill's own record and store checks
@@ -447,6 +450,11 @@ working in are never removed without the owner's word.
   (U+0000 to U+001F, and U+007F); the error names the file, the line and the character's code, so a
   path such as `C:\dev\brain` written through an escape-reading layer (where `\b` became a
   backspace) is caught at the commit. Raw evidence and `/temp/` are not checked, as above
+- **conflict markers (`SMART-RULE-0009`):** fail when a text file Git tracks or would track in the
+  mechanics, the skill library or the memory has a line that begins with an unresolved Git conflict
+  marker (seven `<` or seven `>`, then a space); the error names the file, the first such line and how
+  many there are. A line of equals signs alone is not one, since it underlines a Markdown heading.
+  Raw evidence is not checked
 - **task stores (CONTRACT §9):** check `/memory/tasks/`, the `tasks/` folder of every node under `/memory/projects/`, and the `brain/tasks/` of every pointer node's repository that is checked out – with `--project <repository>`, that repository's store alone. Fail on a record with missing required metadata or no `author`, an invalid status or one its folder does not hold, an identifier used twice across the stores checked, a record whose first project reference does not name the node that holds it (or, in `/memory/tasks/`, any project reference), a record outside a `completed/` folder whose project references name more than one node (work for several projects is split, CONTRACT §9), a `/memory/` path anywhere in a repository's `brain/tasks/`, a Git conflict marker (a line beginning `<<<<<<< ` or `>>>>>>> `) in a store or a path in one that Git reports as unmerged, a record whose `updated` is later than its newest History entry of the form `- <timestamp> – <author>: <what changed>` (an edit nobody is named for), or a store's `STATE.md` that differs from the one the tasks skill generates. Run from the brain root, a failure in a repository's store is reported as a warning, because that repository runs its own check, except an identifier also used in another store, which fails from the brain root as well; with `--project`, the repository's identifiers are compared with those of every other store the brain can reach
 - treat a file under a `templates/` folder, or named `_TEMPLATE.md` (a CRM node's contact and persona templates), as a template: its `YYYY-...` timestamps and placeholder references are not errors
 - never repair content silently
