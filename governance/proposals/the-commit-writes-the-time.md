@@ -4,14 +4,14 @@ title: The commit writes the time, and agents no longer type one
 type: governance_proposal
 schema_version: 0.2
 contract: /CONTRACT.md
-status: accepted
+status: implemented
 owner: brain-owner
 created: 2026-12-31T15:52:39+10:00
-updated: 2026-12-31T16:43:51+10:00
+updated: 2026-12-31T16:52:39+10:00
 rule_id: null
 accepted_by: brain-owner
 accepted_at: 2026-12-31T16:12:30+10:00
-implemented_at: null
+implemented_at: 2026-12-31T16:52:39+10:00
 previous_contract_version: 3.10.0
 new_contract_version: 3.11.0
 target_files:
