@@ -2,7 +2,7 @@ name: mac
 # The credential skill on a real Mac: a new person's install and every window (.github/mac/README.md).
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci-check/**']
     paths:
       - 'shared/skills/manage-credentials/**'
       - '.github/mac/**'
@@ -15,6 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        mode: [brain, fresh]  # from a person's own brain, and from nothing (first.py --fresh)
         computer: [macos-15, macos-15-intel]  # Apple's chip and Intel's: each has its own lock and its own Python
     runs-on: ${{ matrix.computer }}
     timeout-minutes: 20
@@ -23,11 +24,11 @@ jobs:
         with:
           fetch-depth: 0  # the install fetches from this copy, and Git fetches nothing from a shallow one
       - run: brew list python@3.13 >/dev/null 2>&1 || brew install --quiet python@3.13
-      - run: OUT="$PWD/mac-out" bash .github/mac/install.sh
+      - run: OUT="$PWD/mac-out" MODE=${{ matrix.mode }} bash .github/mac/install.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: install-${{ matrix.computer }}
+          name: install-${{ matrix.mode }}-${{ matrix.computer }}
           path: mac-out
   windows:
     runs-on: macos-15

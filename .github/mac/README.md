@@ -13,10 +13,14 @@ owner: brain-owner
 # The Mac rehearsal
 
 Read `/CONTRACT.md` first. `.github/workflows/mac.yml` runs this on a real macOS computer at GitHub, on every push
-to `main` that touches the credential skill and on request. It holds no secret and joins no team.
+to `main`, or to a branch `ci-check/...`, that touches the credential skill, and on request. It holds no secret and joins
+no team. `.github/workflows/windows.yml` does the install from nothing on a real Windows computer the same way
+(`.github/windows/install.ps1`).
 
 - `install.sh` does what a new person does: it makes a throwaway brain, runs `first.py`, starts the vault, and
-  checks what stands on the screen, the installed command, the lock file and the login item.
+  checks what stands on the screen, the installed command, the lock file and the login item. It runs twice: from a person's
+  own brain, and from nothing (`MODE=fresh`: `first.py --fresh` from a temporary checkout of an older commit, which is
+  deleted afterwards, beside an earlier vault's folder that must stay as it was).
 - `windows.py` opens every window of the vault, alone and as the second window of one program, and measures that its
   words are drawn and that it leaves the screen when it is closed. `window_child.py` is the program it watches.
 
