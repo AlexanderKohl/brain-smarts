@@ -1,12 +1,14 @@
 """The persistent migration marker beside the old vault: the sign-ins migrate_to_store.py moved to the secrets
 store, whose old-vault copies are refused (round-8 review). Moved whole out of portable_vault.py, which
 re-exports every name here (SMART-RULE-0041, the 800-line limit); behaviour unchanged. Names only: entries
-and fields, never a value."""
+and fields, never a value. The age of the newest migration backup beside the vault is read here too, for
+the Vault Agent's status (moved whole out of vault_agent.py for the same limit)."""
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 MIGRATED_MESSAGE = ("{entry}#{field} was moved to the secrets store and the old vault's copy is retired; switch "
@@ -56,3 +58,16 @@ def refuse_migrated(vault_path: Path | str, entry: str, field: str) -> None:
     whether or not the store is switched on."""
     if field in migrated_signins(vault_path).get(entry, []):
         raise _refused(MIGRATED_MESSAGE.format(entry=entry, field=field))
+
+
+def migration_backup_age(vault_path: Path | str) -> str | None:
+    """The age of the newest backup in migration-backups beside the vault, or None (row M8)."""
+    path = Path(vault_path)
+    try:
+        times = [p.stat().st_mtime for p in (path.parent / "migration-backups").glob("*" + (path.suffix or ".vault"))
+                 if p.is_file()]
+    except OSError:
+        return None
+    if not times:
+        return None
+    return f"{max(0.0, time.time() - max(times)) / 86400:.1f} days"

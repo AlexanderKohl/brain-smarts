@@ -9,10 +9,10 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.5.6
+  version: 2.8.0
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
-  updated: 2026-12-16T19:30:00+10:00
+  updated: 2026-12-31T17:01:46+10:00
 ---
 
 # Credential Management
@@ -531,6 +531,15 @@ With the store on the old vault is closed: no path reads or writes a credential 
   the policy. If a check fails, `vaultctl.py status` shows "Package timer: ..." and the failure is
   written to a `.upkeep-error` file beside the checkpoint on this computer. The daily due check reads
   that file and reports it; the next timer run retries, and a success clears the file.
+
+### How fresh a read is
+
+A read of plain (static) fields is answered from this computer's last verified copy when that copy is at
+most ten minutes old, so it waits for no fetch. The agent pulls the stores every five minutes for it. A
+field changed on another computer is therefore seen here within about five minutes; one changed on this
+computer is seen at once. When the copy is older, or lacks the entry or a field, the read pulls first. A
+sign-in and its grant fields (`client_secret` among them) keep the strict limit of 30 seconds. `vaultctl.py status` still asks the
+secrets repository; the state checks before a request ask for the brief status, which never does.
 
 ### One command per person: setup and invitation
 

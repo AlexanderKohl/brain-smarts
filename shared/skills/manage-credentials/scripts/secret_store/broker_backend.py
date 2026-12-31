@@ -29,6 +29,10 @@ from .store import SecretStore
 from .store_ops import load_config
 
 SYNC_SECONDS = 30.0
+# A plain (static) field is served from the last verified copy while that is younger than this, so a read
+# waits for no fetch; the agent's timer pulls every KEEP_CURRENT_SECONDS. Sign-ins keep SYNC_SECONDS.
+STATIC_SYNC_SECONDS = 600.0
+KEEP_CURRENT_SECONDS = 300.0
 REFRESH_TIMEOUT = 600.0  # a begun refresh without its save by then stays uncertain
 VAULT_OPS = frozenset({"vault_clear_migration_marker", "vault_get_fields", "vault_get_json", "vault_list_entries",
                        "vault_restore_marked_static", "vault_restore_static", "vault_scrub_signin",
@@ -134,9 +138,12 @@ class StoreBackend:
                 self._sync_errors[number] = str(error)
         self._synced = time.monotonic()
 
-    def _ready(self) -> Any:
-        if (any(st.policy is None for st in self._stores()) or self._synced is None
-                or time.monotonic() - self._synced >= self.sync_seconds):
+    def _older_than(self, seconds: float) -> bool:
+        return (any(st.policy is None for st in self._stores()) or self._synced is None
+                or time.monotonic() - self._synced >= seconds)
+
+    def _ready(self, seconds: float | None = None) -> Any:
+        if self._older_than(self.sync_seconds if seconds is None else seconds):
             self._pull_all(tolerate=True)
         if self._journal is None:
             self._journal = Journal(self.store.config["checkpoint_dir"], self.store._identity().x25519)
@@ -166,7 +173,16 @@ class StoreBackend:
                                  "agent opens it at its next operation, without a restart")
         if self.sync_error:
             out["store_sync"] = f"the last pull failed, so reads use this computer's copy: {self.sync_error}"
+        elif getattr(self, "keep_error", None):
+            out["store_sync"] = f"the background pull failed, so reads may wait for one: {self.keep_error}"
         return out
+
+    def keep_current(self) -> None:
+        """The agent's timer: pull when the copy is older than KEEP_CURRENT_SECONDS, so a read of a plain
+        field finds a current copy. A failed pull is kept for status, as on a read."""
+        with self._lock:
+            if self._older_than(KEEP_CURRENT_SECONDS):
+                self._pull_all(tolerate=True)
 
     def package_tick(self) -> None:
         """The agent's timer (PackageTimer): pull every store, then rebuild a recovery package that is
@@ -221,8 +237,22 @@ class StoreBackend:
         return st.get_record(entry, group) if entry in st._index(group) else {}
 
     # -- the broker operations --------------------------------------------------------------
+    def _static_copy(self, entry: str, fields: list[str]) -> dict[str, Any] | None:
+        """The fields when every one is a plain field of the verified copy, which may be up to
+        STATIC_SYNC_SECONDS old; else None, and the caller pulls as strictly as for a sign-in. A back
+        end made with a stricter sync_seconds than the agent's never uses it."""
+        if self.sync_seconds < SYNC_SECONDS or provider_profiles.grant_fields() & set(fields):
+            return None
+        self._ready(max(self.sync_seconds, STATIC_SYNC_SECONDS))
+        st, group = self._route(entry)
+        static = self._static(st, entry, group)
+        return {field: static[field] for field in fields} if all(field in static for field in fields) else None
+
     def get_fields(self, entry: str, fields: list[str]) -> dict[str, Any]:
         with self._lock:
+            copy = self._static_copy(entry, fields)
+            if copy is not None:
+                return copy
             self._ready()
             st, group = self._route(entry)
             static, out = self._static(st, entry, group), {}
@@ -511,6 +541,11 @@ class PackageTimer:
     def run(self, stopped: Any, wait: Any = time.sleep, poll: float = PACKAGE_TIMER_POLL) -> None:
         while not stopped():
             self.tick()
+            try:
+                self.backend.keep_current()
+                self.backend.keep_error = None
+            except Exception as error:  # noqa: BLE001 - as tick: kept for status, the thread survives
+                self.backend.keep_error = f"{type(error).__name__}: {error}"
             wait(min(poll, self.interval))
 
 

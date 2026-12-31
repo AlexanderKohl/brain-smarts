@@ -352,7 +352,7 @@ class Scenarios:
                                                    ["run", "--entry", "plain2", "--map", "API_KEY=api_key", "--", "child"]))):
                 standin = self.rec.stand_in("agent-client", pipe_request(agent))
                 patches = [mock.patch.object(vaultctl, "broker_request", standin),
-                           mock.patch.object(vaultctl, "broker_status", lambda: standin("status")),
+                           mock.patch.object(vaultctl, "broker_status", lambda **_k: standin("status")),
                            mock.patch.object(vaultctl, "broker_unlocked", lambda: bool(standin("status").get("unlocked"))),
                            mock.patch.object(vaultctl.getpass, "getpass", getpass_fake),
                            mock.patch.object(vaultctl, "subprocess", SimpleNamespace(run=fake_run))]  # the child only
@@ -430,7 +430,7 @@ class Scenarios:
                 agent.unlock(PASS)
                 standin = self.rec.stand_in("agent-client", pipe_request(agent))
                 with mock.patch.object(vault_broker_client, "broker_request", standin), \
-                        mock.patch.object(vault_broker_client, "broker_status", lambda: standin("status")), \
+                        mock.patch.object(vault_broker_client, "broker_status", lambda **_k: standin("status")), \
                         mock.patch.object(vault_broker_client, "broker_unlocked", return_value=True):
                     run(["key-new", "--replace"])
                     run(["key-import", "--replace"])

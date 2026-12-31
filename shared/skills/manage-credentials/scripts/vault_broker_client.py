@@ -91,8 +91,10 @@ def broker_request(operation: str, /, **payload: Any) -> Any:
     raise CredentialError(str(error))
 
 
-def broker_status() -> dict[str, Any]:
-    result = broker_request("status")
+def broker_status(brief: bool = False) -> dict[str, Any]:
+    """The agent's status. The full one asks the secrets repository, which takes seconds; brief answers
+    at once with what a check before a request needs (an older agent ignores it and answers in full)."""
+    result = broker_request("status", **({"brief": True} if brief else {}))
     if not isinstance(result, dict):
         raise BrokerUnavailable("Vault Agent status is malformed.")
     return result
@@ -100,7 +102,7 @@ def broker_status() -> dict[str, Any]:
 
 def broker_available() -> bool:
     try:
-        broker_status()
+        broker_status(brief=True)
         return True
     except (BrokerUnavailable, CredentialError, OSError):
         return False
@@ -108,7 +110,7 @@ def broker_available() -> bool:
 
 def broker_unlocked() -> bool:
     try:
-        return bool(broker_status().get("unlocked"))
+        return bool(broker_status(brief=True).get("unlocked"))
     except (BrokerUnavailable, CredentialError, OSError):
         return False
 

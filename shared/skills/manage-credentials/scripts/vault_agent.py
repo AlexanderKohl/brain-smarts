@@ -29,6 +29,7 @@ from vault_agent_runtime import (
     write_state,
 )
 from secret_store.errors import SecretStoreError
+from migration_marker import migration_backup_age
 from vault_agent_pipe import PipeListener, _TimedChallenge
 from vault_entry import delete_or_absent
 from vault_agent_singleton import LOCK_BUSY_ERRNOS, AgentAlreadyRunning, SingletonMixin  # noqa: F401 - re-exported
@@ -58,19 +59,6 @@ def build_agent(vault_path: Path | str | None = None, brain_root: Any = None) ->
 
     store = broker_backend.backend_if_enabled(brain_root)
     return VaultAgent(vault_path or default_vault_path(), store=store)
-
-
-def migration_backup_age(vault_path: Path | str) -> str | None:
-    """The age of the newest backup in migration-backups beside the vault, or None (row M8)."""
-    path = Path(vault_path)
-    try:
-        times = [p.stat().st_mtime for p in (path.parent / "migration-backups").glob("*" + (path.suffix or ".vault"))
-                 if p.is_file()]
-    except OSError:
-        return None
-    if not times:
-        return None
-    return f"{max(0.0, time.time() - max(times)) / 86400:.1f} days"
 
 
 STOPPING_MESSAGE = "The Vault Agent is stopping and takes no passphrase. Start it again to unlock."
@@ -138,7 +126,9 @@ class VaultAgent(SingletonMixin):
         finally:
             self._lock.release()
 
-    def _status(self) -> dict[str, Any]:
+    def _status(self, brief: bool = False) -> dict[str, Any]:
+        """brief: whether it runs, is unlocked and serves the store, and nothing that waits for the
+        secrets repository; what a client checks before each request."""
         with self._lock:
             result = {
                 "running": True,
@@ -148,6 +138,10 @@ class VaultAgent(SingletonMixin):
                 "started_at": self._started_at,
                 "protocol": AGENT_PROTOCOL_VERSION,
             }
+            if brief:
+                if self._store is not None:
+                    result.update(backend="store", unlocked=True, vault_unlocked=self._passphrase is not None)
+                return result
             age = migration_backup_age(self.vault.path)
             if age:
                 result["migration_backup_age"] = age
@@ -284,7 +278,7 @@ class VaultAgent(SingletonMixin):
         try:
             self._refuse_when_stale(operation)
             if operation == "status":
-                result = self.status()
+                result = self._status(brief=True) if request.get("brief") is True else self.status()
             elif operation == "unlock":
                 result = self.unlock(str(request.get("passphrase") or ""))
             elif operation == "lock":

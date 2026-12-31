@@ -595,7 +595,7 @@ class BrokerOAuthStore(BrokerEntryOps):
         self._saved = False
         self._store_mode: bool | None = None
         if secret_store_enabled():
-            self._store_mode = require_store_agent(broker_request("status"))
+            self._store_mode = require_store_agent(broker_request("status", brief=True))
 
     def load(self) -> dict[str, Any]:
         value = self._broker_request("get_json", entry=self.entry, field=self.field)

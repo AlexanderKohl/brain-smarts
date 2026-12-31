@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
             portable_vault.guard_checkout("vaultctl.py", words)
         if args.operation not in ("unlock", "lock") and portable_vault.secret_store_enabled():
             # With the store on, a vault-only agent started earlier is refused (round-7 review).
-            portable_vault.require_store_agent(broker_status())
+            portable_vault.require_store_agent(broker_status(brief=args.operation != "status"))
         if args.operation == "status":
             status = broker_status()
             state = "unlocked" if status.get("unlocked") else "locked"

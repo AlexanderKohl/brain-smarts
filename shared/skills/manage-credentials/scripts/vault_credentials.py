@@ -89,7 +89,7 @@ def _try_broker_fields(entry: str, fields: list[str]) -> dict[str, object] | Non
         if not broker_unlocked():
             return None
         if portable_vault.secret_store_enabled():  # a vault-only agent is refused (round-7 review)
-            portable_vault.require_store_agent(broker_request("status"))
+            portable_vault.require_store_agent(broker_request("status", brief=True))
         values = broker_request("get_fields", entry=entry, fields=fields)
     except (BrokerLocked, BrokerUnavailable):
         return None
@@ -101,10 +101,13 @@ def _credential_environment(
     entry: str,
     raw_mappings: list[str],
     passphrase: str | None,
+    values: dict[str, object] | None = None,
 ) -> dict[str, str]:
+    """values: the fields the caller already read from the Vault Agent, so they are not read twice."""
     mappings = [_mapping(mapping) for mapping in raw_mappings]
     field_names = [field for _, field in mappings]
-    values = _try_broker_fields(entry, field_names)
+    if values is None:
+        values = _try_broker_fields(entry, field_names)
     if values is None:
         portable_vault.refuse_when_store_on()
         if not passphrase:
@@ -389,6 +392,7 @@ def main() -> int:
                 args.entry,
                 args.map,
                 passphrase,
+                broker_values,
             )
             if sys.platform == "darwin":  # the person's own command (stage 3 card R1, Q4): their environment kept
                 from install import layout
@@ -412,6 +416,7 @@ def main() -> int:
                 args.entry,
                 args.map,
                 passphrase,
+                broker_values,
             )
             shell_command = (
                 args.command[1:] if args.command[:1] == ["--"] else args.command
