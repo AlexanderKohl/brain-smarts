@@ -992,7 +992,7 @@ never type them into the chat.
 **A passphrase vault from an earlier version** (`credentials.vault`): `setup_store.py` asks for its passphrase once
 and moves what it holds. A person who joins a team leaves it as it is; nothing in it is moved or deleted.
 
-**Agent verifies** with `check --fix`, which also installs what the connectors lack:
+**Agent verifies** with `check --fix`, which also repairs what it can:
 
 ```powershell
 & "$env:USERPROFILE\.portable-ai-brain\vault\brain-vault.cmd" check --fix

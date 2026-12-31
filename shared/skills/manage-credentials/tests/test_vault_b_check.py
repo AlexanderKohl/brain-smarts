@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -59,7 +60,7 @@ class World:
         self.folder = Path(tempfile.mkdtemp(prefix="vault-b-"))
         test.addCleanup(shutil.rmtree, self.folder, True)
         self.personal, self.team = Store(self.folder), Store(self.folder)
-        self.missing, self.runs, self.restricted, self.clones = list(missing), [], [], []
+        self.missing, self.runs, self.clones = list(missing), [], []
         self.clone = self.folder / "clones" / "brain-team-relay"
         self.config = {"team_repo_url": "https://github.com/acme/brain-team"} if team else {}
         self.admitted, self.python_ok, self.config_error = True, True, False
@@ -103,10 +104,6 @@ class World:
             return (0, "3.13.1\n", "") if self.python_ok else (9, "", "not found")
         if check.MISSING in args:
             return 0, json.dumps([name for name in args[args.index(check.MISSING) + 1:] if name in self.missing]), ""
-        if "pip" in args:
-            self.restricted.append(Path(args[args.index("-r") + 1]).read_text("utf-8"))
-            self.missing = []
-            return 0, "", ""
         raise AssertionError(args)
 
     def do_clone(self, repository, clone):
@@ -237,29 +234,25 @@ class CheckItems(unittest.TestCase):
 
 @WINDOWS_COPY
 class CheckFix(unittest.TestCase):
-    def test_fix_installs_only_the_missing_locked_names_by_hash(self):
+    def test_a_missing_package_is_no_with_the_step_and_nothing_is_installed(self):  # 2.5.6: the copy is sealed
         world = World(self, missing=[LOCKED[0]])
         (world.clone / ".git").mkdir(parents=True)
         code, text = world.main(self, ["--fix"])
-        self.assertEqual(code, 0, text)
-        pip = [run for run in world.runs if "pip" in run]
-        self.assertEqual(len(pip), 1)
-        self.assertEqual(pip[0][:2], [str(world.python), "-I"])
-        for flag in ("--require-hashes", "--no-deps", "--only-binary=:all:"):
-            self.assertIn(flag, pip[0])
-        restricted = world.restricted[0]
-        self.assertTrue(restricted.lower().startswith(f"{LOCKED[0]}=="), restricted)
-        self.assertIn("--hash=sha256:", restricted)
-        for other in LOCKED[1:]:
-            self.assertNotIn(f"\n{other}==", "\n" + restricted.lower())
+        self.assertEqual(code, 1, text)
+        self.assertRegex(text, f"Packages the connectors need: no. .*lacks {LOCKED[0]}.*first.py again")
+        self.assertFalse([run for run in world.runs if "pip" in run])
+        asked = [run for run in world.runs if check.MISSING in run][0]
+        self.assertEqual(asked[asked.index(check.MISSING) + 1], str(world.installed / "versions" / VERSION_NAME / "site-packages"))
 
-    def test_fix_never_installs_into_or_asks_a_python_from_the_path(self):
-        world = World(self, missing=[LOCKED[0]])
-        (world.clone / ".git").mkdir(parents=True)
-        code, text = world.main(self, ["--fix"])
-        self.assertEqual(code, 0, text)
-        self.assertEqual([run[0] for run in world.runs if "pip" in run], [str(world.python)])
-        self.assertEqual([run for run in world.runs if run[0] == PATH_PYTHON and check.PROBE not in run], [])
+    def test_the_question_finds_packages_in_the_folder_it_is_given(self):  # the real question, asked of a real Python
+        site = Path(tempfile.mkdtemp(prefix="vault-b-site-"))
+        self.addCleanup(shutil.rmtree, site, True)
+        for folder, name in (("jaraco_classes-1.dist-info", "jaraco.classes"), ("pyobjc_core-1.dist-info", "pyobjc-core")):
+            (site / folder).mkdir()
+            (site / folder / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1\n", "utf-8")
+        done = subprocess.run([sys.executable, "-I", "-c", check.MISSING, str(site), "jaraco.classes", "pyobjc-core", "six"],
+                              capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(done.stdout), ["six"])
 
     def test_without_an_installed_copy_the_item_is_no_and_fix_runs_no_pip(self):
         world = World(self, missing=[LOCKED[0]], installed=False)
@@ -312,24 +305,6 @@ class CheckFix(unittest.TestCase):
         self.assertEqual(world.launcher_writes, [world.installed])
         self.assertTrue(world.user_path.endswith(f";{world.installed}"))
         self.assertTrue(world.user_path.startswith("C:\\Tools;"))
-
-    def test_failed_pip_keeps_the_item_no(self):
-        world = World(self, missing=[LOCKED[0]])
-        (world.clone / ".git").mkdir(parents=True)
-        original = world.run
-
-        def failing(args):
-            if "pip" in args:
-                world.runs.append(list(args))
-                return 1, "", "ERROR: hash mismatch " + "x" * 700
-            return original(args)
-
-        world.run = failing
-        code, text = world.main(self, ["--fix"])
-        self.assertEqual(code, 1)
-        self.assertIn("Packages the connectors need: fix failed: pip could not install", text)
-        self.assertIn("Packages the connectors need: no.", text)
-        self.assertLess(len(text.split("fix failed:")[1].splitlines()[0]), 700)
 
 
 class PlainNamesTest(unittest.TestCase):

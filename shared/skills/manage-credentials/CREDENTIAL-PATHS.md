@@ -714,8 +714,7 @@ above; they are listed so that the next reader of this file finds them. Modules:
   pip. No Python on the PATH is looked up or started (no `shutil.which`): a fixed information line
   (`Item(info=True)`) names no path and says connectors started with another Python need the packages there, with
   the pip command the person can run themselves;
-  `_install` writes the restricted lock into a temporary folder and runs pip there (`--require-hashes --no-deps
-  --only-binary=:all:`) with the installed interpreter only; prints item lines (`main`), never a value.
+  the packages are looked for in the installed version's own `site-packages`, and check runs no pip (2.5.6); prints item lines (`main`), never a value.
 - **`brain_vault_join.py`:** `main(words, setup=None, platform=sys.platform)`, `parse`, `USAGE`, `FLAGS`,
   `FINGERPRINTS`, `_fingerprint` (a fingerprint given as one word or several, with or without quotes, made one
   word as `enrol.root_of` compares it; a public trust-root name, no secret); refuses a

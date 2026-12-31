@@ -7,7 +7,6 @@ of tables. Data only: no import, no value."""
 JOIN_EXTERNAL_MODULES = frozenset({"winreg"})  # brain_vault_check.py: the user's Path in HKCU\Environment
 JOIN_EXTERNAL_SYMBOLS = {
     ("subprocess", "brain_vault.py"): ("run",),  # the installed start.py run in this console: an argument list
-    ("tempfile", "brain_vault_check.py"): ("TemporaryDirectory",),  # the lock restricted to the missing names
 }
 JOIN_NO_CREDENTIAL_EXTERNAL = {
     ("ctypes", "console_check.py"): "GetConsoleMode on the standard input handle: whether it is a console; no data read",
@@ -26,7 +25,6 @@ JOIN_FORMS = {
     "input": {("own_computer.py", "main")},  # the typed login and the computer's number: input is confirm's default
     "file-write": {
         ("install/launcher.py", "write"),  # brain-vault.cmd: two absolute paths, through .partial and os.replace
-        ("brain_vault_check.py", "_install"),  # a temporary copy of the lock's lines for the missing names: hashes
         # the continuation record beside the open enrolments: login, computer, public keys, a fingerprint, steps
         ("own_computer.py", "_save_record"),
     },

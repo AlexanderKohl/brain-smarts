@@ -9,8 +9,8 @@ No secret is read into the output: the relay key is loaded only to compare its p
 the lines carry names, paths, versions and yes or no. The connectors' Python (design section 10, finding 7, as far
 as stage 1 goes) is only the installed copy's interpreter, the file the launcher runs (switch.python_of; stage 1
 review, finding 2): never a program found on the PATH and never a path a program prints. It runs only as an argument
-list with -I, and --fix installs into it nothing but the locked packages it lacks, by hash. Without an installed
-copy, or when that file is missing, the item is no and --fix runs no pip. A Python on the PATH is reported
+list with -I, and its packages are looked for in the installed version's own site-packages; check runs no pip
+(2.5.6). Without an installed copy, or when that file is missing, the item is no. A Python on the PATH is reported
 as information only, labelled as not checked by the vault, with the command the person can run themselves.
 
 On macOS (stage 3, card C12): the Python is <root>/python/<v>/bin/python3.13; the launcher items are "Launcher
@@ -27,7 +27,6 @@ import os
 import platform
 import shlex
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
@@ -45,10 +44,11 @@ NO_INSTALLED = ("This computer has no installed copy of the Vault, whose Python 
 NO_INTERPRETER = ("{python} is missing or does not answer; reinstall the Vault from its setup, then run brain-vault "
                   "check again.")
 PATH_INFO = "Python on the PATH (information only, not checked by the vault)"
-MISSING = ("import json, sys\nfrom importlib import metadata\nmissing = []\nfor name in sys.argv[1:]:\n"
-           "    try:\n        metadata.version(name)\n    except metadata.PackageNotFoundError:\n"
-           "        missing.append(name)\nprint(json.dumps(missing))")
-PIP = ["-m", "pip", "install", "--require-hashes", "--no-deps", "--only-binary=:all:", "--disable-pip-version-check"]
+MISSING = ("import json, re, sys\nfrom importlib import metadata\nplain = lambda name: re.sub('[-_.]+', '-', name).lower()\n"
+           "there = {plain(found.metadata['Name']) for found in metadata.distributions(path=[sys.argv[1]])}\n"
+           "print(json.dumps([name for name in sys.argv[2:] if plain(name) not in there]))")
+DAMAGED = ("{site} lacks {names}. The installed copy is damaged: run scripts/install/first.py again from the checkout, "
+           "which builds it anew.")
 
 
 class ConfigurationError(Exception):
@@ -182,42 +182,18 @@ def _path_info() -> Item:
                 f"{_lock().name} (PYTHON is that Python, {_lock().name} the lock file of the installed copy)", info=True)
 
 
-def _lock_blocks(lock: Path) -> dict[str, str]:
-    """name -> its lines of the lock file, the pinned line with its hash lines."""
-    blocks: dict[str, list[str]] = {}
-    current = None
-    for line in lock.read_text("utf-8").splitlines():
-        if line[:1].isalnum():
-            current = line.split("==", 1)[0].strip().lower()
-            blocks[current] = [line]
-        elif current is not None and line.strip() and not line.lstrip().startswith("#"):
-            blocks[current].append(line)
-        else:
-            current = None if not line.strip() or line.startswith("#") else current
-    return {name: "\n".join(lines) for name, lines in blocks.items()}
-
-
-def _install(python: str, missing: list[str], environ: Mapping[str, str]) -> None:
-    from install import deps
-
-    blocks = _lock_blocks(_lock())
-    text = "\n".join(blocks[name] for name in missing) + "\n"
-    with tempfile.TemporaryDirectory(prefix="brain-vault-check-") as folder:
-        restricted = Path(folder) / "requirements.lock"
-        restricted.write_text(text, "utf-8")
-        code, _out, err = _run([python, "-I", *PIP, *deps.wheelhouse_arguments(dict(environ)), "-r", str(restricted)])
-    if code != 0:
-        raise FixFailed(f"pip could not install {', '.join(missing)}: {err.strip()[-600:]}")
-
-
-def _packages_item(python: list[str] | None, environ: Mapping[str, str]) -> Item:
+def _packages_item(python: list[str] | None, installed: Path | None) -> Item:
+    """The packages of the installed version, in its own site-packages, where start.py puts them on the import path. The
+    private Python itself holds none, on purpose (2.5.6: it was asked before, so the item said no on every computer).
+    There is no fix here: the version and the Python are sealed by their manifests, and first.py builds them."""
     name = "Packages the connectors need"
-    if python is None:
+    if python is None or installed is None:
         return Item(name, False, "There is no connectors' Python to check.")
-    from install import deps
+    from install import deps, switch
 
     names = sorted(deps.locked_names(_lock()))
-    code, out, err = _run([*python, "-I", "-c", MISSING, *names])
+    site = installed / "versions" / switch.current_name(installed, required=True) / "site-packages"
+    code, out, err = _run([*python, "-I", "-c", MISSING, str(site), *names])
     try:
         missing = json.loads(out.strip().splitlines()[-1]) if code == 0 else None
     except (ValueError, IndexError):
@@ -226,8 +202,7 @@ def _packages_item(python: list[str] | None, environ: Mapping[str, str]) -> Item
         return Item(name, None, f"{python[0]} could not list its packages ({err.strip()[-200:] or 'no answer'})")
     if not missing:
         return Item(name, True)
-    return Item(name, False, f"{python[0]} lacks {', '.join(missing)}; brain-vault check --fix installs them by hash.",
-                lambda: _install(python[0], missing, environ))
+    return Item(name, False, DAMAGED.format(site=site, names=", ".join(missing)))
 
 
 def _store_item(name: str, store) -> tuple[Item, object | None]:
@@ -409,7 +384,7 @@ def items(root: str | os.PathLike, environ: Mapping[str, str]) -> list[Item]:
 
     setup = _setup(Path(root), environ)
     python_item, python = _python_item(Path(setup.installed) if setup.installed is not None else None)
-    found = [python_item, _packages_item(python, environ)]
+    found = [python_item, _packages_item(python, Path(setup.installed) if setup.installed is not None else None)]
     found.append(_path_info())
     try:
         url = setup.config().get("team_repo_url")
