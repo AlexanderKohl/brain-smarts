@@ -21,7 +21,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/test_shards_local.py
   - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-15T10:09:07+10:00
+updated: 2026-12-31T10:12:27+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -199,20 +199,20 @@ messages: [`references/machine-check.md`](references/machine-check.md).
 
 ## The full-run lock
 
-`full_run.py run` takes a lock file in a per-user folder under the system temp folder (or
-`--state-dir`), keyed by the repository's absolute path. The lock records `run_id`, `pid`,
-`started`, `commit` (`git rev-parse HEAD`) and `tree` (a hash of HEAD, `git status --porcelain`
-and `git diff HEAD`). The command (one argument runs through the shell; several run as an
-argument list) writes its output to a file in that folder. The result, printed as JSON and kept
-as `latest.json` and `results/<run_id>.json`, holds `repo`, `name`, `command`, `pid`, `commit`,
-`tree`, `started`, `finished`, `exit_code`, `summary` (the last 200 lines) and `output_file`.
+`full_run.py run` takes one lock file per computer, `lock.json` in a per-user temp folder (or
+`--state-dir`); results and outputs sit beside it in a folder per repository
+path. The command writes its output to a file there. The result, printed as JSON and kept as `latest.json` and
+`results/<run_id>.json`, holds `repo`, `name`, `command`, `pid`, `commit`, `tree` (a hash of HEAD,
+`git status --porcelain` and `git diff HEAD`), `started`, `finished`, `exit_code`, `summary` (the
+last 200 lines) and `output_file`.
 
-A caller that finds the lock held waits (`--poll`, `--timeout`) and prints that run's result
-with `shared_with_caller: true`, `caller_tree` and `same_tree`. A lock whose process is gone is
-taken over with a warning. Exit codes: the command's own when this caller ran it or the shared
-run covered the same tree; `125` for a shared result of a different tree (never a pass for the
-caller's change); `124` when the wait timed out. `full_run.py latest` prints the last result,
-with `same_tree` against the caller's tree, and runs nothing (exit `1` when there is none).
+A caller that finds the lock held waits (`--poll`, `--timeout`; no fixed order). Behind a run of its
+own folder, it prints that run's result with `shared_with_caller: true`, `caller_tree` and
+`same_tree`. Behind a run of another repository or worktree, it runs once the lock is free. A lock
+whose process is gone is taken over with a warning. Exit codes: the command's own when this caller
+ran it or the shared run covered the same tree; `125` for a shared result of a different tree (never
+a pass for the caller's change); `124` when the wait timed out. `full_run.py latest` prints the last
+result, with `same_tree`, and runs nothing (exit `1` when there is none).
 
 ## The test shards
 

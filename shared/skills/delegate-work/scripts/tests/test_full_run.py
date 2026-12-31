@@ -1,4 +1,4 @@
-"""Behavioural tests for full_run.py: one full run per machine, its result shared with every caller.
+"""Behavioural tests for full_run.py: one full run per machine, its result shared in its folder.
 
 Each test uses a throwaway Git repository and a throwaway state folder; the commands are short
 Python one-liners, never a real test suite.
@@ -10,6 +10,7 @@ Run from the repository root:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -59,7 +60,7 @@ class FullRunTestCase(unittest.TestCase):
         child = subprocess.Popen(self.argv(*extra, seconds=seconds, exit_code=exit_code),
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
         self.children.append(child)
-        lock = self.state / full_run.repo_key(self.repo.resolve()) / "lock.json"
+        lock = self.state / "lock.json"
         deadline = time.monotonic() + 20
         while not (lock.exists() and (self.repo / "runs.log").exists()):
             self.assertLess(time.monotonic(), deadline, "the first run never took the lock")
@@ -129,16 +130,15 @@ class FullRunTestCase(unittest.TestCase):
     def test_a_stale_lock_is_taken_over_with_a_warning(self) -> None:
         gone = subprocess.Popen([sys.executable, "-c", "pass"])
         gone.wait()
-        folder = self.state / full_run.repo_key(self.repo.resolve())
-        folder.mkdir(parents=True)
-        (folder / "lock.json").write_text(json.dumps({"run_id": "stale-run", "pid": gone.pid,
+        self.state.mkdir()
+        (self.state / "lock.json").write_text(json.dumps({"run_id": "stale-run", "pid": gone.pid,
                                                       "started": "2026-01-01T00:00:00+00:00"}), encoding="utf-8")
         code, result, err = self.call()
         self.assertEqual(code, 0)
         self.assertIn("took over a stale lock", err)
         self.assertFalse(result["shared_with_caller"])
         self.assertEqual(self.starts(), 1)
-        self.assertFalse((folder / "lock.json").exists())
+        self.assertFalse((self.state / "lock.json").exists())
 
     def test_a_waiting_caller_gives_up_after_its_timeout(self) -> None:
         first = self.start(seconds=3)
@@ -162,8 +162,59 @@ class FullRunTestCase(unittest.TestCase):
         self.assertTrue(latest["same_tree"])
         self.assertEqual(self.starts(), 1)
 
-    def test_the_lock_is_keyed_by_the_repository_path(self) -> None:
-        self.assertNotEqual(full_run.repo_key(self.repo.resolve()), full_run.repo_key(self.base.resolve()))
+    def run_beside(self, other: Path) -> None:
+        """A run of `other` asked for during a run of self.repo starts only after that one has ended."""
+        stamps = self.base / "stamps.log"
+        code = ("import sys, time; f = open(sys.argv[1], 'a'); f.write(sys.argv[2] + ' start\\n'); f.flush(); "
+                "time.sleep(1); f.write(sys.argv[2] + ' end\\n'); f.close()")
+
+        def begin(repo: Path, label: str) -> subprocess.Popen:
+            child = subprocess.Popen(
+                [sys.executable, str(FULL_RUN), "run", "--repo", str(repo), "--state-dir", str(self.state),
+                 "--poll", "0.1", "--", sys.executable, "-c", code, str(stamps), label],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+            self.children.append(child)
+            return child
+
+        first = begin(self.repo, "first")
+        deadline = time.monotonic() + 20
+        while not stamps.exists():
+            self.assertLess(time.monotonic(), deadline, "the first run never started")
+            time.sleep(0.05)
+        second = begin(other, "second")
+        self.assertIn("then running", second.stderr.readline())
+        (other / "tracked.txt").write_text("changed during the wait\n", encoding="utf-8")
+        out, err = second.communicate(timeout=60)
+        self.finish(first)
+        self.assertEqual(stamps.read_text(encoding="utf-8").splitlines(),
+                         ["first start", "first end", "second start", "second end"])
+        self.assertEqual(second.returncode, 0)
+        self.assertFalse(json.loads(out)["shared_with_caller"], "the second folder gets a run of its own")
+        self.assertEqual(json.loads(out)["tree"], full_run.tree_state(other)[1],
+                         "the result names the tree that was run, not the one at the time of asking")
+
+    def test_another_worktree_of_the_repository_waits_for_its_turn_and_then_runs(self) -> None:
+        other = self.base / "worktree"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", str(other)], check=True,
+                       capture_output=True)
+        self.run_beside(other)
+
+    def test_another_repository_waits_for_its_turn_and_then_runs(self) -> None:
+        other = self.base / "other"
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(other)], check=True, capture_output=True)
+        self.run_beside(other)
+
+    def test_a_lock_whose_process_id_now_belongs_to_another_process_is_taken_over(self) -> None:
+        if full_run.process_created(os.getpid()) is None:
+            self.skipTest("this platform does not say when a process was created")
+        self.state.mkdir()
+        (self.state / "lock.json").write_text(json.dumps(
+            {"run_id": "before-the-restart", "repo": str(self.repo.resolve()), "pid": os.getpid(),
+             "pid_created": "an earlier process", "started": "2026-01-01T00:00:00+00:00"}), encoding="utf-8")
+        code, _, err = self.call("--timeout", "5")
+        self.assertEqual(code, 0)
+        self.assertIn("took over a stale lock", err)
+        self.assertEqual(self.starts(), 1)
 
 
 if __name__ == "__main__":

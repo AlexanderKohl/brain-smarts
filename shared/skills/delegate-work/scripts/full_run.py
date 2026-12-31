@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""One full test run per machine and repository, its result shared with every caller.
+"""One full test run per machine at a time, its result shared with every caller in the same folder.
 
 Commands
   run     --repo PATH [--name LABEL] [--timeout SECONDS] [--poll SECONDS] -- COMMAND...
           Take the machine-wide lock for the repository, run COMMAND in it, and write the result.
-          A caller that finds the lock held waits for that run and prints its result instead of
-          running, saying whether that run's tree equals the caller's own tree.
+          A caller that finds the lock held by a run of the same folder waits for that run and
+          prints its result instead of running, saying whether that run's tree equals the
+          caller's own tree. A caller that finds it held by a run of another folder (another
+          repository, or another worktree of this one) waits for its turn, then runs.
   latest  --repo PATH
           Print the last result without running anything.
 
 Common option: --state-dir PATH (otherwise a per-user folder under the system temp folder).
 
-The lock is a file in a per-user state folder keyed by the repository's absolute path. It records
-the process id, the start time, the commit (git rev-parse HEAD) and a hash of the working tree
-(HEAD, git status --porcelain and git diff). A lock whose process is gone is taken over with a
-warning. COMMAND given as one argument runs through the shell; given as several, it runs as an
-argument list. Its output goes to a file in the state folder; the result keeps the last 200 lines.
+The lock is one file, `lock.json`, in a per-user state folder; results and outputs are kept beside it
+in a folder per repository path. The lock records the repository, the process id and when that
+process was created, the start time, the commit (git rev-parse HEAD) and a hash of the working tree
+(HEAD, git status --porcelain and git diff). A lock whose process is gone, or whose process id now
+belongs to another process, is taken over with a warning. COMMAND given as one argument runs
+through the shell; given as several, it runs as an argument list. Its output goes to a file in the state folder; the result keeps the last 200 lines.
 
 Every result is printed as JSON on stdout. Exit codes: the command's own exit code when this
 caller ran it, or when it received the result of a run of the same tree; 125 when it received the
@@ -118,6 +121,46 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def process_created(pid: int) -> str | None:
+    """When the process was created, as an opaque mark: a process id used again has another one.
+    None where the platform does not say (macOS) or the process cannot be read."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetProcessTimes.argtypes = (wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        times = [wintypes.FILETIME() for _ in range(4)]
+        try:
+            if not kernel32.GetProcessTimes(wintypes.HANDLE(handle), *[ctypes.byref(t) for t in times]):
+                return None
+        finally:
+            kernel32.CloseHandle(wintypes.HANDLE(handle))
+        return str((times[0].dwHighDateTime << 32) + times[0].dwLowDateTime)
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        return f"{boot}:{fields[19]}"  # starttime, in clock ticks since boot
+    except (OSError, IndexError):
+        return None
+
+
+def holder_alive(holder: dict) -> bool:
+    """The process that took the lock still runs; a reused process id is not that process."""
+    pid = int(holder.get("pid") or 0)
+    if not pid_alive(pid):
+        return False
+    recorded, current = holder.get("pid_created"), process_created(pid)
+    return not (recorded and current and recorded != current)
+
+
+def same_folder(holder: dict, repo: Path) -> bool:
+    return os.path.normcase(str(holder.get("repo"))) == os.path.normcase(str(repo))
+
+
 def read_json(path: Path) -> dict | None:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -139,7 +182,7 @@ class Paths:
     def __init__(self, state_dir: Path, repo: Path):
         self.folder = state_dir / repo_key(repo)
         self.folder.mkdir(parents=True, exist_ok=True)
-        self.lock = self.folder / "lock.json"
+        self.lock = state_dir / "lock.json"  # one per machine, whatever the repository
         self.latest = self.folder / "latest.json"
         self.results = self.folder / "results"
         self.outputs = self.folder / "outputs"
@@ -163,7 +206,7 @@ def try_acquire(paths: Paths, record: dict) -> bool:
 
 def take_over(paths: Paths, stale: dict) -> None:
     """Move a lock whose process is gone aside, so exactly one caller takes it over."""
-    aside = paths.folder / f"stale-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
+    aside = paths.lock.parent / f"stale-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
     try:
         os.rename(paths.lock, aside)
     except OSError:
@@ -226,13 +269,16 @@ def cmd_run(args) -> int:
     commit, tree = tree_state(repo)
     deadline = time.monotonic() + args.timeout
     awaited: dict | None = None
-    announced = False
+    announced: str | None = None  # the run_id of the holder last named
     while True:
         record = {"run_id": f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{uuid.uuid4().hex[:6]}",
                   "repo": str(repo), "name": args.name, "command": command, "pid": os.getpid(),
-                  "started": now_stamp(), "commit": commit, "tree": tree}
+                  "pid_created": process_created(os.getpid()), "started": now_stamp(),
+                  "commit": commit, "tree": tree}
         if try_acquire(paths, record):
             try:
+                if announced:  # the files may have changed during the wait: name the tree that is run
+                    record["commit"], record["tree"] = tree_state(repo)
                 result, code = execute(paths, record, command)
             finally:
                 try:
@@ -251,24 +297,24 @@ def cmd_run(args) -> int:
                 out, code = shared(finished, tree)
                 print(json.dumps(out, indent=2))
                 return code
-        if not pid_alive(int(holder.get("pid") or 0)):
+        if not holder_alive(holder):
             take_over(paths, holder)
             awaited = None
             continue
-        if awaited is None or holder.get("run_id") != awaited.get("run_id"):
-            awaited = holder
-            announced = False
-        if not announced:
-            warn(f"a full run holds the lock (process {holder.get('pid')}, started {holder.get('started')}); "
-                 f"waiting for its result instead of starting another")
-            announced = True
+        if holder.get("run_id") != announced:
+            mine = same_folder(holder, repo)
+            awaited = holder if mine else None  # another folder's result says nothing about this one
+            warn(f"a full run of {holder.get('repo')} holds the machine's lock (process {holder.get('pid')}, "
+                 f"started {holder.get('started')}); waiting for "
+                 + ("its result instead of starting another" if mine else "it to end, then running"))
+            announced = holder.get("run_id")
         if time.monotonic() >= deadline:
             warn(f"gave up after {args.timeout:g} s; the run of process {holder.get('pid')} is still going")
             print(json.dumps({"repo": str(repo), "waiting_for": holder, "timed_out": True,
                               "caller_tree": tree}, indent=2))
             return EXIT_TIMEOUT
         time.sleep(args.poll)
-        if not paths.lock.exists():
+        if awaited and not paths.lock.exists():
             finished = read_json(paths.result(awaited["run_id"]))
             if finished:
                 out, code = shared(finished, tree)
@@ -285,7 +331,8 @@ def cmd_latest(args) -> int:
         return 1
     holder = read_json(paths.lock)
     if holder:
-        warn(f"a run is in progress now (process {holder.get('pid')}, started {holder.get('started')})")
+        warn(f"a run of {holder.get('repo')} is in progress now (process {holder.get('pid')}, "
+             f"started {holder.get('started')})")
     try:
         _, tree = tree_state(repo)
         result = dict(result, caller_tree=tree, same_tree=result.get("tree") == tree)
