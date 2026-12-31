@@ -127,6 +127,20 @@ def _word_count() -> str:
     return {4: "four", 5: "five", 6: "six"}.get(enrol.WORD_COUNT, str(enrol.WORD_COUNT))
 
 
+def _invitation_parser(sub) -> None:
+    found = sub.add_parser("invitation", help="administrator: invite a person who joins with one pasted line")
+    steps = found.add_subparsers(dest="step", required=True)
+    new = steps.add_parser("new")
+    new.add_argument("--login", required=True, help="their GitHub username")
+    new.add_argument("--template", action="append", default=[], help="a template's id")
+    new.add_argument("--credential", action="append", default=[], help="a single login, by name")
+    new.add_argument("--google", help="the one Google address they may connect")
+    new.add_argument("--account", action="append", default=[], help="NAME=ADDRESS, for another login of their own")
+    steps.add_parser("list")
+    steps.add_parser("continue").add_argument("--id", required=True)
+    steps.add_parser("cancel").add_argument("--id", required=True)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="brain_secrets.py", description="Synced secrets store.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,7 +186,7 @@ def _parser() -> argparse.ArgumentParser:
     admit = sub.add_parser("team-admit", help="admit an enrolled person to their first groups")
     admit.add_argument("--login", required=True)
     admit.add_argument("--group", action="append", required=True)
-    brain_secrets_invite.add_parser(sub)
+    _invitation_parser(sub)
     _stage_2_parsers(sub)
     _stage_3_parsers(sub)
     remove = sub.add_parser("team-remove", help="remove a person or one of their computers")

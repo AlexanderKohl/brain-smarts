@@ -2,10 +2,13 @@
 Real throwaway repositories for both, a fake keyring, a spy for the Allow window; GitHub is a stand-in. The stops are made at
 every save of the record and around both writes, and the run is then started again. Every name is fictional."""
 import hermetic  # noqa: F401 (first: plan R24, tests/hermetic.py)
+import base64
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from test_secret_store_invite import Clock
 from test_secret_store_store import git, setUpModule, tearDownModule  # noqa: F401
@@ -18,7 +21,7 @@ from secret_store import team as team_ops  # noqa: E402
 from team_relay import document, keys  # noqa: E402
 from team_relay import join as relay_join  # noqa: E402
 
-RELAY_PUBLIC = "A" * 43 + "="
+RELAY_PUBLIC = base64.b64encode(X25519PrivateKey.generate().public_key().public_bytes_raw()).decode("ascii")
 GOOGLE, CRM, ADDRESS = "c-google", "c-crm", "carol@example.com"
 
 

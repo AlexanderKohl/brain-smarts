@@ -16,20 +16,6 @@ from typing import Any, Callable
 GOOGLE = "google-workspace"  # the relay record --google names
 
 
-def add_parser(sub: Any) -> None:
-    command = sub.add_parser("invitation", help="administrator: invite a person who joins with one pasted line")
-    steps = command.add_subparsers(dest="step", required=True)
-    new = steps.add_parser("new")
-    new.add_argument("--login", required=True, help="their GitHub username")
-    new.add_argument("--template", action="append", default=[], help="a template's id")
-    new.add_argument("--credential", action="append", default=[], help="a single login, by name")
-    new.add_argument("--google", help="the one Google address they may connect")
-    new.add_argument("--account", action="append", default=[], help="NAME=ADDRESS, for another login of their own")
-    steps.add_parser("list")
-    for step in ("continue", "cancel"):
-        steps.add_parser(step).add_argument("--id", required=True)
-
-
 def _chosen(store: Any, relay_doc: dict | None, args: Any) -> dict:
     """The form's names as ids: a login the team store holds, else one at the relay; an account by its relay login."""
     from secret_store import SecretStoreError

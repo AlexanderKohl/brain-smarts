@@ -25,10 +25,6 @@ GOOGLE_ADS_TEST = "customers:listAccessibleCustomers"
 READS = {"google-workspace": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1"}
 
 
-def _field(record: Any, name: str, default: Any = None) -> Any:
-    return record.get(name, default) if isinstance(record, dict) else getattr(record, name, default)
-
-
 def usable(view: Any, policy: Any, person: str) -> list[tuple[str, Any]]:
     """(name, record) of each relay login the person may use now, by name."""
     from secret_store import access
@@ -38,17 +34,17 @@ def usable(view: Any, policy: Any, person: str) -> list[tuple[str, Any]]:
 def read_once(client: Any, name: str, record: Any) -> str | None:
     """One harmless read; None when it came back, else why not. NotImplementedError when the provider has none."""
     from team_relay.client import RelayRefused, RelayUnreachable
-    provider = _field(record, "provider")
+    provider = record.get("provider")
     try:
         if provider == "highlevel":
             client.locations(name)
             return None
         url = READS.get(provider)
-        hosts, test = _field(record, "hosts") or (), _field(record, "test")
+        hosts, test = record.get("hosts") or (), record.get("test")
         if url is None and test and hosts:
             url = f"https://{sorted(hosts)[0]}{test}"
         if url is None:
-            rules = _field(record, "allow") or ()
+            rules = record.get("allow") or ()
             url = next((f"https://{sorted(hosts)[0]}{path}" for method, path in rules
                         if method == "GET" and path.endswith(GOOGLE_ADS_TEST)), None) if hosts else None
         if url is None:
@@ -71,7 +67,7 @@ def finish(client: Any, view: Any, policy: Any, person: str, *, connect: Callabl
     logins = usable(view, policy, person)
     for name, record in logins:
         shown = TITLES.get(name, name)
-        if _field(record, "per_person", False):
+        if record.get("per_person"):
             account = access.account_requirement(record, person)
             if account is None:
                 left.append(name)
