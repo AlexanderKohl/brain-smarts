@@ -8,6 +8,7 @@ step() { echo; echo "== $*"; }
 PYTHON="$(brew --prefix python@3.13)/bin/python3.13"  # the one the guide has a person install
 
 step "a throwaway brain"
+git config --global user.name "Rehearsal Person"; git config --global user.email "rehearsal@example.com"  # SETUP.md, B2
 mkdir -p "$WORK"; chmod 700 "$WORK"
 git clone -q --bare "$SOURCE" "$ORIGIN"
 git -C "$ORIGIN" update-ref refs/heads/main "$(git rev-parse HEAD)"
