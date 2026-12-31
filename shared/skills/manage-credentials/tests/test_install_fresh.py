@@ -77,6 +77,11 @@ class NoEarlierVault(unittest.TestCase):
         migrate.record(self.root, "launched")
         self.assertIsNone(fresh.settled(lambda paths: [], self.root))
 
+    def test_the_tray_waits_for_the_join_after_a_fresh_install_only(self):
+        self.assertIs(fresh.restart(parsed([])), migrate.restart_tray)
+        with mock.patch.object(migrate, "start_tray", side_effect=AssertionError("a vault without a store was started")):
+            self.assertIn("not started", fresh.restart(parsed(LINE))(self.root, say=print, ask=input))
+
     def test_a_move_of_a_real_earlier_vault_is_never_taken_over(self):
         places = {**fresh.places(self.root), "personal_clone": self.root.parent / "brain-secrets"}
         migrate._write(self.root, {"steps": [], "old": {key: str(path) for key, path in places.items()}})

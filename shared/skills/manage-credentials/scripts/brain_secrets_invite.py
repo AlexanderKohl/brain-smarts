@@ -69,7 +69,7 @@ def invitation(store: Any, args: Any, relay: Any, *, allow: Callable | None = No
             if r["state"] == "unreadable":
                 say(f"{r['id']}  cannot be read")
                 continue
-            kept.take_back(opened, r, github, say)
+            kept.tidy(opened, r, github, say)
             until = f", valid until {_when(r['expires'])}" if r["state"] == kept.WAITING else ""
             say(f"{r['id']}  {r['login']}  {r['state']}{until}")
         return 0

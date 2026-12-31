@@ -436,7 +436,7 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     press, in this same run; only own_computer.add_computer passes it. Then no window opens, OWN_REACH is said once
     before the commit and build() is the stage 1 one. grants (invitation.Grants, a team store's one-line join): the Allow
     window opens for a new person too, with its lines; what it gives is in the same commit, checked again with the rest
-    under the store's lock, and its approved() is called once the window said yes. The expiry sentence names the path: EXPIRED_SILENT where no
+    under the store's lock, and its approved() is called after that check, before anything is written. The expiry sentence names the path: EXPIRED_SILENT where no
     words were shown."""
     if informed and expected is None:
         raise ValueError("informed needs expected")
@@ -522,8 +522,6 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if clock() > req["expires"]:
         _end(store, rid)
         raise SecretStoreError(expired)
-    if grants is not None:
-        grants.approved(grant)
 
     def change(doc: dict) -> None:
         if needs_allow and not (grants is not None and was_new):  # without grants the Allow path never creates a person (X17)
@@ -554,6 +552,7 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             raise SecretStoreError(CHANGED)
         if grants is not None:
             grants.check(store.policy.doc)
+            grants.approved(grant)
         rechecked.clear()
 
     def build() -> tuple[dict, str]:

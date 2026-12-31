@@ -89,7 +89,7 @@ install_vault() {
   fetch "$(plutil -extract "darwin.$chip.url" raw -o - "$key")" "$(plutil -extract "darwin.$chip.sha256" raw -o - "$key")" "$WORK/python.tgz"
   tar -xzf "$WORK/python.tgz" -C "$WORK"
   python="$WORK/python/bin/python3.13"
-  (cd "$WORK/checkout" && "$python" -B "$SKILL/scripts/install/first.py" --fresh --origin "$ORIGIN" --commit "$COMMIT" --expect "$EXPECT" < /dev/null) \
+  (cd "$WORK/checkout" && "$python" -B "$SKILL/scripts/install/first.py" --fresh --origin "$ORIGIN" --commit "$COMMIT" --expect "$EXPECT" --python-archive "$WORK/python.tgz" < /dev/null) \
     || stop "the vault was not installed. The lines above say why. Paste the line again, or send them to the person who invited you."
 }
 
@@ -101,7 +101,8 @@ main() {
   [ -d "$WORK" ] && [ ! -L "$HOME_ROOT" ] && [ ! -L "$WORK" ] && [ -O "$WORK" ] || stop "the folder $WORK is not yours alone. Send this line to the person who invited you."
   chmod 700 "$HOME_ROOT" "$WORK"
   need_git; need_gh; [ -n "${BRAIN_JOIN_TEST_STOP:-}" ] || need_signin
-  [ -x "$VAULT" ] || install_vault
+  # an install that stopped half-way is finished by the same command: its journal has no "finished" yet
+  if [ ! -x "$VAULT" ] || { [ -f "$ROOT/migration.json" ] && ! grep -q '"finished"' "$ROOT/migration.json"; }; then install_vault; fi
   [ "$("$VAULT" join --protocol 2>/dev/null || true)" = "$PROTOCOL" ] || stop "your vault is a different version from this line. Click the vault icon, Check for updates, Install now; then paste the line again. If it stays, ask for a new line."
   cd "$HOME"; rm -rf "$WORK"
   [ -z "${BRAIN_JOIN_TEST_STOP:-}" ] || { echo "ready to join as $LOGIN"; exit 0; }

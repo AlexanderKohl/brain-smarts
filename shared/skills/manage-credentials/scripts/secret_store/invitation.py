@@ -109,7 +109,13 @@ def kept(store: Any, now: float | None = None) -> list[dict]:
             found.append({"id": path.stem, "state": "unreadable", "login": "", "created": 0})
             continue
         if record["state"] == WAITING and now > record["expires"]:
-            save(store, record, state=EXPIRED)
+            try:  # a run that is working on it (its window may be open) decides for itself
+                with _alone(store, record, 0):
+                    record = load(store, path.stem)
+                    if record["state"] == WAITING:
+                        save(store, record, state=EXPIRED)
+            except SecretStoreError:
+                pass
         found.append(record)
     return sorted(found, key=lambda r: (-r["created"], r["id"]))
 
@@ -169,6 +175,11 @@ def new(store: Any, relay_doc: dict | None, login: str, *, templates: list[str] 
               "accounts": dict(sorted((accounts or {}).items())), "github": [], "approval": None}
     _require(record["templates"] or record["team"] or record["relay"], "choose at least one thing this person may use")
     check(record, store.policy.doc, relay_doc)
+    with _alone(store, {"id": "0" * 16}):  # one new invitation at a time, so that two never stand for one person
+        return _first(store, record, login, now)
+
+
+def _first(store: Any, record: dict, login: str, now: float) -> dict:
     standing = next((r for r in kept(store, now) if r["state"] in OPEN and r["login"].casefold() == login.casefold()), None)
     _require(standing is None, f"{login} already has an open invitation; continue or cancel that one")
     return save(store, record)
@@ -210,7 +221,7 @@ class Grants:
         check(self.record, policy_doc, self.relay_doc)
 
     def approved(self, grant: enrol.Grant) -> None:
-        """Saved before the commit: from here a stopped run asks the history whether the commit landed."""
+        """Saved inside the commit's build, once everything has been checked again and before anything is written: from here a stopped run asks the history whether the commit landed."""
         save(self.store, self.record, state=APPROVING,
              approval={"request": grant.request, "computer": grant.computer, "keys": dict(grant.keys),
                        "relay": relay_hashes(self.record, self.relay_doc)})
@@ -228,15 +239,26 @@ class Grants:
 # -- GitHub ----------------------------------------------------------------------------------------
 def open_doors(store: Any, record: dict, github: Any, repositories: list[tuple[str, str]]) -> None:
     """The GitHub invitations, each noted in the record before it is sent when this invitation is what gives the access."""
-    for repository, permission in repositories:
-        if repository not in record["github"] and not github.has_access(repository, record["login"]):
-            save(store, record, github=[*record["github"], repository])
-        github.invite(repository, record["login"], permission=permission)
+    with _alone(store, record):
+        for repository, permission in repositories:
+            if repository not in record["github"] and not github.has_access(repository, record["login"]):
+                save(store, record, github=[*record["github"], repository])
+            github.invite(repository, record["login"], permission=permission)
+
+
+def tidy(store: Any, record: dict, github: Any, say: Callable[[str], None] = print) -> bool:
+    """take_back on its own, for the list; an invitation another window works on is left to it."""
+    try:
+        with _alone(store, record, 0):
+            return take_back(store, load(store, record["id"]), github, say)
+    except SecretStoreError:
+        return False
 
 
 def take_back(store: Any, record: dict, github: Any, say: Callable[[str], None] = print) -> bool:
     """After a refusal, a cancellation or the expiry: the GitHub access this invitation gave, from a person who is not in the
-    team. A repository that fails stays in the record and is tried again at the next look. True when nothing is left."""
+    team. A repository that fails stays in the record and is tried again at the next look. True when nothing is left. The
+    caller holds the invitation's lock."""
     if record["state"] not in (REFUSED, CANCELLED, EXPIRED) or not record["github"]:
         return True
     store.open()
@@ -276,6 +298,7 @@ def _done(store: Any, record: dict) -> None:
 
 def cancel(store: Any, record: dict, relay: Any, github: Any, say: Callable[[str], None] = print) -> dict:
     with _alone(store, record):
+        record.update(load(store, record["id"]))
         settle(store, record, relay)
         if record["state"] in OPEN:
             save(store, record, state=CANCELLED)
@@ -285,10 +308,10 @@ def cancel(store: Any, record: dict, relay: Any, github: Any, say: Callable[[str
     return record
 
 
-def _alone(store: Any, record: dict) -> Any:
+def _alone(store: Any, record: dict, wait: float = 0.5) -> Any:
     path = _path(store, record["id"]).with_suffix(".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
-    return fileio.locked(path, 0.5, lambda: SecretStoreError(BUSY))
+    return fileio.locked(path, wait, lambda: SecretStoreError(BUSY))
 
 
 def run(store: Any, join_id: str, relay: Any, *, allow: Callable | None = None, github: Any = None,

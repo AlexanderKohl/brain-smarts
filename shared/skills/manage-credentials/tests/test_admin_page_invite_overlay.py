@@ -22,7 +22,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import admin_page_fixtures as fx  # noqa: E402
 import brain_secrets  # noqa: E402
-from admin_page import jobs, server  # noqa: E402
+from admin_page import forms, jobs, server  # noqa: E402
 from secret_store.errors import SecretStoreError  # noqa: E402
 
 PAGE = SCRIPTS / "admin_page"
@@ -146,6 +146,10 @@ class Stages(unittest.TestCase):
     def test_other_jobs_keep_the_panel(self):
         jobs_seen = [{"command": name, "state": "running", "codes": [], "events": []}
                      for name in ("enrol-approve-team", "install-update", "list", "team-admit", "team-remove")]
+        for form in ("invitation-new", "invitation-continue"):  # a job's command is its form's id (server.App.run)
+            self.assertIn(form, forms.REGISTRY)
+            running = {"command": form, "state": "running", "codes": [], "events": [], "fields": {}}
+            self.assertEqual(run_node([["overlay", running], ["stage", running]]), [True, 1 if form == "invitation-new" else 2])
         self.assertEqual(run_node([["overlay", job] for job in jobs_seen] + [["overlay", None]]), [False] * 6)
 
 

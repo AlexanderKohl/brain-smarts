@@ -269,6 +269,8 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                     followed.update(rid=None, computer=None, expires=None)
                 except SecretStoreError as error:
                     say(f"Not enrolled: {error}.")
+                    if grants is not None:
+                        grants.check(store.policy.doc)  # what was offered can no longer be given: no new request mends that
                     if enrol._load_pending(store, rid) is None:  # the attempt has ended
                         say(f"Waiting for a new request from {login}.")
                         followed.update(rid=None, computer=None, expires=None)

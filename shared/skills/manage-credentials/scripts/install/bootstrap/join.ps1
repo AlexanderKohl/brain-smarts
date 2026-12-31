@@ -65,7 +65,10 @@ if (-not $env:BRAIN_JOIN_TEST_STOP) {
   }
 }
 
-if (-not (Test-Path $vault)) {
+# an install that stopped half-way is finished by the same command: its journal has no "finished" yet
+$journal = Join-Path $env:USERPROFILE '.portable-ai-brain\vault\migration.json'
+$halfway = (Test-Path $journal) -and -not (Select-String -Quiet -SimpleMatch '"finished"' $journal)
+if ($halfway -or -not (Test-Path $vault)) {
   Say 'Installing the vault. This takes a few minutes.'
   $checkout = Join-Path $work 'checkout'; $unpacked = Join-Path $work 'python'
   foreach ($old in $checkout, $unpacked) { if (Test-Path $old) { Remove-Item -Recurse -Force $old } }

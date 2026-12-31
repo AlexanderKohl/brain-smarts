@@ -12,7 +12,7 @@ window.AdminPageJobs = function (core) {
   // INVITE_STAGES: start. The overlay's parts that touch no page, so tests/test_admin_page_invite_overlay.py runs
   // this block under Node: which jobs show as the overlay, the stage a job is in, and the message to send.
   const INVITE_STAGES = function (active) {
-    const OVERLAY = ["invite", "invitation"];  // the jobs whose command waits by itself for another person's computer
+    const OVERLAY = ["invite", "invitation-new", "invitation-continue"];  // the jobs whose command waits by itself for another person's computer
     const WORDS = ["window-open", "approve", "allow"];  // the codes the words and Allow windows add (jobs.py _display, _allow)
     const ENDS = ["cancelled", "finished", "no-window", "refused"];  // the first code a job ends with (jobs.py _run)
     const invitation = (job) => (job.events || []).find((event) => ["invitation", "one-line"].includes(event.kind)) || null;
@@ -21,7 +21,7 @@ window.AdminPageJobs = function (core) {
     function stage(job) {
       if (!active.includes(job.state)) return 4;
       if (job.prompt || (job.codes || []).some((c) => WORDS.includes(c.code))) return 3;
-      return invitation(job) ? 2 : 1;
+      return invitation(job) || job.command === "invitation-continue" ? 2 : 1;  // continuing: the message was sent before
     }
     return {
       invitation, stage,
@@ -163,18 +163,19 @@ window.AdminPageJobs = function (core) {
   function overlayParts(job) {
     const t = S.explain.invite_job;
     const at = stages.stage(job);
-    const name = (text) => text.replace("{login}", stages.login(job));
+    const kept = (((S.data || {}).inventory || S.data || {}).invitations || {kept: []}).kept.find((r) => r.id === (job.fields || {}).id);
+    const name = (text) => text.replace("{login}", stages.login(job) || (kept || {}).login || "this person");
     const spinner = (text) => h("p", {class: "spin"}, name(text));
     const parts = [head(job),
       h("div", {class: "steps wrap"}, t.steps.map((label, i) => h("span", {class: i + 1 === at ? "on" : i + 1 < at ? "done" : ""}, (i + 1) + ". " + label)))];
     if (at <= 2) {
       const event = stages.invitation(job);
-      parts.push(h("h3", {}, name(t.send)));
+      if (event || at === 1) parts.push(h("h3", {}, name(t.send)));
       if (event) {
         const own = S.explain.events[event.kind];
         const message = stages.message(event.params || {}, own);
         parts.push(h("pre", {class: "event"}, message), copyButton(message), h("p", {class: "note small"}, own.note));
-      } else parts.push(spinner(t.inviting));
+      } else if (at === 1) parts.push(spinner(t.inviting));
     }
     if (at === 2) parts.push(h("h3", {}, name(t.waiting)), spinner(t.waiting_line));
     if (at === 3) parts.push(h("h3", {}, t.compare), h("p", {}, name(t.compare_line)), promptPart(job) || spinner(t.carrying_on));

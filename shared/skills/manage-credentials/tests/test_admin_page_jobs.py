@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE))
 
 import admin_page_fixtures as fx  # noqa: E402
 import brain_secrets  # noqa: E402
-from admin_page import codes, jobs, windows  # noqa: E402
+from admin_page import codes, forms, jobs, windows  # noqa: E402
 from admin_page.codes import Refused  # noqa: E402
 from secret_store import SecretStoreError, invite  # noqa: E402
 
@@ -388,6 +388,36 @@ class Cancel(unittest.TestCase):
         done = runner.join(job["id"], 10)
         with self.assertRaises(Refused):
             runner.cancel(done["id"])
+
+    def _notice_run(self, still_open):
+        """An invitation started as the page starts it, by its form's id, up to its first window."""
+        answers = []
+
+        def main(argv, allow, **h):
+            answers.append(allow(["Person: carol, new in the team", "New computer: mac"], ["one", "two"], None, still_open=still_open))
+            return 0
+        host = fx.FakeHost()
+        runner = runner_for(main, host)
+        job = runner.start(forms.get("invitation-continue").id, ["invitation", "continue"], {"id": "0" * 16})
+        fx.wait_for(lambda: host.requests)
+        return host, runner, job, answers
+
+    def test_an_invitation_shows_its_notice_first_then_the_allow_window(self):
+        host, runner, job, answers = self._notice_run(lambda: True)
+        self.assertEqual(host.requests[0].kind, "notice")
+        self.assertIn("carol's computer is ready to join", host.requests[0].items[0])
+        self.assertEqual(answers, [])
+        host.requests[0].resolve(True)
+        fx.wait_for(lambda: len(host.requests) == 2)
+        self.assertEqual(host.requests[1].kind, "allow")
+        host.requests[1].resolve(True)
+        self.assertEqual(runner.join(job["id"], 10)["state"], "done")
+        self.assertEqual(answers, [True])
+
+    def test_a_notice_whose_request_is_gone_closes_and_allows_nothing(self):
+        host, runner, job, answers = self._notice_run(lambda: False)
+        self.assertEqual(runner.join(job["id"], 15)["state"], "done")
+        self.assertEqual((answers, len(host.requests)), ([False], 1))
 
     def _invite_main(self, approve):
         """invite_member as _invite calls it, with the waiting played: a request already proved."""

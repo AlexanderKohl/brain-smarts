@@ -87,3 +87,13 @@ def offer(root: Path, args: Any, git_env: Any, *, repair: bool) -> Any:
             raise source.Refused(f"{commit[:12]} is not on the original's main branch, so it is not installed. Repair: "
                                  "ask for a new line")
     return source.offer(root, git_env, commit=commit, repair=repair)
+
+
+def restart(args: Any) -> Callable[..., str]:
+    """migrate.finish's last step. After a fresh install the tray is not started: the join that follows starts it once this
+    computer has a store, so nobody has to quit a Vault Agent that has none. It starts at every sign-in from now on."""
+    from install import migrate
+
+    if not getattr(args, "fresh", False):
+        return migrate.restart_tray
+    return lambda _root, **_hooks: "not started yet; the join starts it"

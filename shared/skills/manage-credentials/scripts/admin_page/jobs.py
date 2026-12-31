@@ -291,12 +291,14 @@ class Runner:
         when given, is asked outside the lock (it may pull the team store); once False the window closes and the
         answer is False, whatever the window says (review L6)."""
         from secret_window import ALLOW_TITLE, NOTICE_TITLE, STILL_OPEN_POLL_MS
-        if job.command == "invitation":  # it may have waited for hours: a notice above other windows first
+        if job.command.startswith("invitation-"):  # it may have waited for hours: a notice above other windows first
             import platform
 
             from secret_store import invitation
-            self._window_done(job, self._window(job, NOTICE, NOTICE_TITLE, [invitation.notice(
-                job.fields.get("login") or "The invited person", platform.node() or "this computer")]))
+            person = str((body or [""])[0]).removeprefix("Person: ").partition(",")[0]
+            text = invitation.notice(person, platform.node() or "this computer")
+            if not self._window_done(job, self._window(job, NOTICE, NOTICE_TITLE, [text]), still_open):
+                return False
         every = self.still_open_every if self.still_open_every is not None else STILL_OPEN_POLL_MS / 1000
         items = [*(body or []), *(["", *words] if words else [note or ""])]
         pending = self._window(job, ALLOW, ALLOW_TITLE, items)
@@ -330,12 +332,25 @@ class Runner:
                 self._leave_page(job)
                 pending.close()
 
-    def _window_done(self, job: _Job, pending: Any) -> None:
-        """Wait until a window that asks nothing is opened or closed; one that cannot be shown stops nothing."""
+    def _window_done(self, job: _Job, pending: Any, still_open: Callable[[], bool] | None) -> bool:
+        """Wait until a window that asks nothing is opened or closed; one that cannot be shown stops nothing. False when
+        still_open, asked outside the lock as _allow does, says its request is gone: the window closes."""
+        from secret_window import STILL_OPEN_POLL_MS
+        every = self.still_open_every if self.still_open_every is not None else STILL_OPEN_POLL_MS / 1000
         with self._lock:
             job.waiting = "window"
             try:
-                self._wait(job, lambda: pending.done)
+                while not self._wait(job, lambda: pending.done, None if still_open is None else every):
+                    self._lock.release()
+                    try:
+                        standing = still_open()
+                    finally:
+                        self._lock.acquire()
+                    if not standing:
+                        pending.close()
+                        pending.forget()
+                        return False
+                return True
             except JobCancelled:
                 pending.close()
                 pending.forget()

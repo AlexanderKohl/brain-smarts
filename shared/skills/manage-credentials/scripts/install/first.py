@@ -626,7 +626,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
     if layout.installed(root) and not repairing:  # the switch was made; the move's finish was not
         say(f"Finishing the move a former run of first.py began ({root / migrate.JOURNAL}) ...")
         try:
-            migrate.finish(root, check=check, say=say, ask=ask)
+            migrate.finish(root, check=check, say=say, ask=ask, restart=fresh.restart(args))
         except migrate.Refused as exc:
             raise Refused(exc.problems) from None
         return 0
@@ -694,7 +694,7 @@ def install_and_move(root: Path, brain_root: Path, places: dict[str, Path] | Non
         raise Refused([str(exc)]) from None
     say(f"Installed {offer.name} in {root}.")
     try:  # round 6, Y1, and round 7, Z1: over a launched journal (a reinstall) the autostart and the tray start run again
-        migrate.finish(root, check=check, say=say, ask=ask, again=launched)
+        migrate.finish(root, check=check, say=say, ask=ask, again=launched, restart=fresh.restart(args))
     except migrate.Refused as exc:
         raise Refused(exc.problems) from None
     return 0
