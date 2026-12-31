@@ -28,7 +28,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-12-31T16:43:51+10:00
+updated: 2026-12-31T17:28:50+10:00
 owner: brain-owner
 ---
 
@@ -108,7 +108,8 @@ keeping any lines already there. At each commit the block finds the brain (`$BRA
 `brain/` folder beside the repository), writes the times in its `brain/` folder (`scripts/project_hook.py`,
 `stamp.py staged`) and runs `preflight.py --project` on the repository, refusing
 the commit when it fails; without a brain or a Python 3.9 or later it says it skipped, so a
-collaborator without a brain commits as before.
+collaborator without a brain commits as before. `--times-only` installs a block that writes the times
+and checks nothing, for a repository whose own rules decide its checks: it never refuses a commit.
 
 ## Starting from the latest
 

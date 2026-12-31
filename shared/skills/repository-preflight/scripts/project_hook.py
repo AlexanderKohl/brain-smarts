@@ -1,8 +1,9 @@
-"""The blocks a project repository gets in its Git hooks (P25): `hooks.py project-hook <checkout>`.
+"""The blocks a project repository gets in its Git hooks (P25): `hooks.py project-hook <checkout> [--times-only]`.
 
 Before a commit the brain writes the times in the repository's `brain/` folder (stamp.py, CONTRACT
 §8.2) and checks that folder and its task store (`preflight.py --project`); after it, Git's index is
-settled. Each block finds the brain when it can and otherwise steps aside, so a collaborator without
+settled. With `--times-only` it writes the times and checks nothing, so it never refuses a commit: for
+a repository whose own rules decide its checks. Each block finds the brain when it can and otherwise steps aside, so a collaborator without
 a brain commits as before. Sh, because Git runs hooks with sh everywhere.
 """
 
@@ -14,6 +15,7 @@ from pathlib import Path
 
 PROJECT_MARK = "brain-project-preflight"
 SETTLE_MARK = "brain-project-settle"
+TIMES_MARK = "brain-project-times"
 FIND = """brain="${BRAIN_ROOT:-}"
 top="$(git rev-parse --show-toplevel)"
 if [ -z "$brain" ]; then brain="$(dirname "$top")/brain"; fi
@@ -40,6 +42,15 @@ else
 fi
 # end {PROJECT_MARK}
 """
+TIMES_BLOCK = f"""# {TIMES_MARK}: installed by the brain's hooks.py project-hook --times-only
+# Sets the time in the Markdown files of brain/ that this commit changes. Without the brain on this
+# computer it does nothing, and it never refuses a commit.
+{FIND}if [ -f "$brain/CONTRACT.md" ] && [ -f "$scripts/stamp.py" ] && [ -n "$py" ]; then
+  "$py" "$scripts/stamp.py" staged --root "$brain" --repo "$top" --folder brain ||
+    echo "pre-commit: the brain could not write the times in brain/" >&2
+fi
+# end {TIMES_MARK}
+"""
 SETTLE_BLOCK = f"""# {SETTLE_MARK}: installed by the brain's hooks.py project-hook
 {FIND}if [ -f "$scripts/stamp.py" ] && [ -n "$py" ]; then
   "$py" "$scripts/stamp.py" settle --repo "$top" || echo "post-commit: the brain could not settle the index" >&2
@@ -51,6 +62,10 @@ fi
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
                           errors="replace").stdout
+
+
+def has_block(target: Path, mark: str) -> bool:
+    return target.is_file() and f"# {mark}: " in target.read_text(encoding="utf-8")
 
 
 def put_block(target: Path, mark: str, block: str) -> bool:
@@ -72,9 +87,10 @@ def put_block(target: Path, mark: str, block: str) -> bool:
     return True
 
 
-def project_hook(checkout: Path) -> str:
+def project_hook(checkout: Path, times_only: bool = False) -> str:
     """Install or renew the blocks in a project repository, in the hooks folder Git uses there
-    (`core.hooksPath` when set, else the repository's own). Existing hooks keep their lines."""
+    (`core.hooksPath` when set, else the repository's own). Existing hooks keep their lines. The full
+    block writes the times too, so the two never stand together: the full one replaces the other."""
     if not (checkout / "brain").is_dir():
         raise SystemExit(f"project-hook: {checkout} has no brain/ folder")
     folder = git(checkout, "rev-parse", "--git-path", "hooks").strip()
@@ -82,6 +98,12 @@ def project_hook(checkout: Path) -> str:
         raise SystemExit(f"project-hook: {checkout} is not a Git repository")
     hooks_dir = Path(folder) if Path(folder).is_absolute() else checkout / folder
     hooks_dir.mkdir(parents=True, exist_ok=True)
-    changed = [put_block(hooks_dir / "pre-commit", PROJECT_MARK, PROJECT_BLOCK),
+    before = hooks_dir / "pre-commit"
+    full = has_block(before, PROJECT_MARK)
+    if times_only and full:
+        raise SystemExit(f"project-hook: {checkout} has the full block, which writes the times already")
+    if not times_only and has_block(before, TIMES_MARK):
+        put_block(before, TIMES_MARK, "")
+    changed = [put_block(before, *((TIMES_MARK, TIMES_BLOCK) if times_only else (PROJECT_MARK, PROJECT_BLOCK))),
                put_block(hooks_dir / "post-commit", SETTLE_MARK, SETTLE_BLOCK)]
     return f"{'installed' if any(changed) else 'already installed'}: {hooks_dir / 'pre-commit'} and post-commit"
