@@ -9,7 +9,7 @@ metadata:
   contract: /CONTRACT.md
   status: active
   scope: shared
-  version: 2.5.3
+  version: 2.5.4
   project_ref: /memory/projects/credential-management
   created: 2026-08-04T16:11:53+10:00
   updated: 2026-12-16T19:30:00+10:00
@@ -578,7 +578,9 @@ so the person types neither the address nor the version back, and another versio
 waits: it answers their request, shows the four words to compare with the
 words they send back, enrols the computer and admits the person to their first groups, or to their first templates
 once the team has switched (see *Sharing, requests and the switch to templates*). The person pastes the line and is
-asked nothing; if it stops, the same line continues and says what was granted so far. On a Mac the join stops and starts
+asked nothing; if it stops, the same line continues and says what was granted so far. The message carries the pin on
+a Mac only: on Windows its install line still asks for the address and the version, until a fresh Windows account has
+tried the pinned one. On a Mac the join stops and starts
 the tray itself (2.5.0). For a person already in the
 team store the words are in the Allow window, and the new computer keeps what the person already has: an
 invitation never adds an existing person to a template without a request and that window. The fingerprint and the four words are not secrets, so a message app carries

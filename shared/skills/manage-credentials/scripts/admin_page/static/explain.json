@@ -196,8 +196,8 @@
         "  & \"$env:USERPROFILE\\.portable-ai-brain\\vault\\brain-vault.cmd\" {words}",
         "  If it says there is no such file, the vault is not installed yet. In your brain folder, brought up to date and pushed to your own GitHub, run this first, then paste the line above again. On a Mac:",
         "  python3.13 shared/skills/manage-credentials/scripts/install/first.py --expect {expect}",
-        "  On Windows:",
-        "  python shared\\skills\\manage-credentials\\scripts\\install\\first.py --expect {expect}"
+        "  On Windows (it shows two things to type back):",
+        "  python shared\\skills\\manage-credentials\\scripts\\install\\first.py"
       ],
       "note": "The message must reach the person unchanged. The fingerprint lets their computer check it joins this team.",
       "version": "Their brain-vault must be at 2.3.0 or later (the tray offers the update); if it prints a usage line, update it and paste the line again."

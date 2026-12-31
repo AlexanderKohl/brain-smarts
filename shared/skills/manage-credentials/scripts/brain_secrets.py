@@ -103,8 +103,8 @@ def print_event(kind: str, params: dict) -> None:
         print("  If it says there is no such file, the vault is not installed yet. In your brain folder, brought up to date "
               "and pushed to your own GitHub, run this first, then paste the line above again. On a Mac:")
         print(f"  python3.13 shared/skills/{install} --expect {params['expect']}")
-        print("  On Windows:")
-        print(f"  python shared\\skills\\{install.replace('/', chr(92))} --expect {params['expect']}")
+        print("  On Windows (it shows two things to type back):")  # pinned there too once a fresh Windows account has tried it
+        print(f"  python shared\\skills\\{install.replace('/', chr(92))}")
         print(f"\n{JOIN_VERSION}\n")
     elif kind == "rotate-after-removal":
         print("Removed and re-keyed. Change these provider secrets: " + (", ".join(params["secrets"]) or "none") + ".")

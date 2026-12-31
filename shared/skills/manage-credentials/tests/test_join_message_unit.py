@@ -41,7 +41,8 @@ class JoinMessage(unittest.TestCase):
 
     def test_the_install_line_is_pinned_and_the_old_command_is_gone(self):
         text = printed()
-        self.assertEqual(text.count("first.py --expect " + INVITATION["expect"]), 2)
+        self.assertEqual(text.count("first.py --expect " + INVITATION["expect"]), 1)  # a Mac's; not yet on Windows
+        self.assertIn("\\install\\first.py\n", text)
         self.assertNotIn("setup_store.py", text)
 
     def test_the_page_message_matches(self):

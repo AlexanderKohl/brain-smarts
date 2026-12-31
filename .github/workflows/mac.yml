@@ -12,7 +12,11 @@ permissions:
   contents: read
 jobs:
   install:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [macos-15, macos-15-intel]  # Apple's chip and Intel's: each has its own lock and its own Python
+    runs-on: ${{ matrix.computer }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -23,7 +27,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: install
+          name: install-${{ matrix.computer }}
           path: mac-out
   windows:
     runs-on: macos-15

@@ -956,15 +956,19 @@ skill from there and never from the checkout; `github_account` in `/memory/OWNER
 them in a terminal of their own. The steps below are then not needed; go on once `brain-vault check` says yes to
 every item.
 
-**A person on their own.** After a yes, the agent installs the version the original has published, pinned by
+**A person on their own.** After a yes, the version the original has published is installed. On a Mac it is pinned by
 `upstream`'s own record, so nothing is typed back. A brain with no `upstream` (its owner publishes the originals) takes
 the pin from its own `origin/main`: read `origin` for `upstream` in the first command.
 
+On Windows the person runs it in a terminal of their own, and types back the two things it shows (the address must be
+their own repository's):
+
 ```powershell
 cd C:\dev\brain
-$pin = git show upstream/main:shared/skills/manage-credentials/VERSION-LEDGER.json | ConvertFrom-Json
-python shared\skills\manage-credentials\scripts\install\first.py --expect "$($pin.version):$($pin.fingerprint)"
+python shared\skills\manage-credentials\scripts\install\first.py
 ```
+
+On a Mac the agent runs it, with the pin:
 
 ```bash
 cd ~/dev/brain
