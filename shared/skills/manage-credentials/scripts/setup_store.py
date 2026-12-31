@@ -498,11 +498,11 @@ class Setup:
                                      "was changed; run this command again once it is fixed")
 
     def join(self, url: str, fingerprint: str | None, join_id: str | None = None,
-             after_team: Callable[[], None] | None = None) -> list[str]:
+             after_team: Callable[[], None] | None = None, first_group: bool = True) -> list[str]:
         """A colleague joins the team store and its relay. join_id (the invitation line's, card CARD-20261212-090217
         C8) is carried by the team request so the administrator's invite answers the request its own line produced;
         with the fingerprint given no question is asked. after_team is called once this computer is in the team
-        store, before the relay step (brain-vault join's record)."""
+        store, before the relay step (brain-vault join's record). first_group: invite.join_team's."""
         repository = self.github.repository_of(url)
         if self.github.can_write(repository):
             self.skip(f"Getting access to {repository} on GitHub")
@@ -524,8 +524,9 @@ class Setup:
                 raise SetupError("no fingerprint was given; nothing was requested")
         from secret_store import invite
         with self.step("Joining the team store (a words window opens: send its six words to the administrator)"):
-            groups = invite.join_team(team, fingerprint, join_id=join_id, say=lambda text: self.say("    " + text))
-            self.say(f"    You are in: {', '.join(groups)}")
+            groups = invite.join_team(team, fingerprint, join_id=join_id, first_group=first_group,
+                                      say=lambda text: self.say("    " + text))
+            self.say(f"    You are in: {', '.join(groups)}" if groups else "    This computer is in the team.")
         if after_team is not None:
             after_team()
         from team_relay import join as relay_join

@@ -2,12 +2,14 @@
 stage1-plan.md 1, 8).
 
   brain-vault join [--personal-fingerprint P] [--team URL --team-fingerprint F] [--team-words]
-  brain-vault join --login L --team URL --team-fingerprint F --join ID [--personal-fingerprint P]
+  brain-vault join --login L --team URL --team-fingerprint F --join ID [--personal-fingerprint P] [--one-line]
 
 The second form is a colleague's one join (card CARD-20261212-090217, C8): the line an administrator's invite prints.
 It asks nothing, checks the GitHub login against L first, and keeps a join record (checkpoint_dir/enrolment/
 join-<ID>.json: names, a fingerprint, its state and step names, no secret) so the same line resumes after a stop; a
-stop says what was granted so far, read from the stores.
+stop says what was granted so far, read from the stores. --one-line (the join that starts from one pasted line, design
+credential-one-line-join.md) waits for no template, and after the relay step connects the person's own accounts and reads once
+through each login (join_finish.py); while one is not connected the record stays open, so the same line takes it up again.
 
 Run on the new computer, with the line brain-vault add-computer printed on your other computer. Composed from
 setup_store.py's steps, each skipped when the stores show it done, so the command can be run again after a stop:
@@ -29,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import setup_store  # noqa: E402
 
 USAGE = ("Usage: brain-vault join [--personal-fingerprint P] [--team URL --team-fingerprint F] [--team-words]\n"
-         "       brain-vault join --login L --team URL --team-fingerprint F --join ID [--personal-fingerprint P]")
+         "       brain-vault join --login L --team URL --team-fingerprint F --join ID [--personal-fingerprint P] [--one-line]")
 FLAGS = ("--personal-fingerprint", "--team", "--team-fingerprint", "--login", "--join")
 # A 2.1.x approver refuses a request that carries the trust root (plan 8, finding 1), and a 2.2.x one a request that
 # carries a join id (card CARD-20261212-090217, C10); neither can be changed, so the joining side says it once when
@@ -38,6 +40,7 @@ FLAGS = ("--personal-fingerprint", "--team", "--team-fingerprint", "--login", "-
 OLDER_VERSION = ("If the approving computer runs an older Vault version, update it there first (the tray offers the "
                  "update), then run this again.")
 # The colleague's one join (card CARD-20261212-090217, C8 and C12).
+PROTOCOL = 1  # raised when the one-line join needs something an older installed vault cannot do; bootstrap/join.* carry it
 JOIN_ID = re.compile(r"[0-9a-f]{16}")
 JOIN_STEPS = ("login", "personal", "team", "relay", "agent")
 STATES = ("open", "consumed", "cancelled")
@@ -71,13 +74,13 @@ def _fingerprint(parts: list[str]) -> str | None:
 
 
 def parse(words: list[str]) -> dict | None:
-    """The three valued flags and --team-words; None when the words are not that. A fingerprint takes every word up
+    """The valued flags, --team-words and --one-line; None when the words are not that. A fingerprint takes every word up
     to the next flag, so one pasted with spaces is the same fingerprint."""
-    found: dict = {"--team-words": False}
+    found: dict = {"--team-words": False, "--one-line": False}
     rest = list(words)
     while rest:
         word = rest.pop(0)
-        if word == "--team-words":
+        if word in ("--team-words", "--one-line"):
             found[word] = True
         elif word in FINGERPRINTS:
             parts = []
@@ -93,6 +96,8 @@ def parse(words: list[str]) -> dict | None:
     if ("--team" in found) != ("--team-fingerprint" in found):
         return None
     if ("--login" in found) != ("--join" in found):  # the colleague's line carries both, never one alone
+        return None
+    if found["--one-line"] and "--join" not in found:
         return None
     if "--join" in found and not (JOIN_ID.fullmatch(found["--join"]) and "--team" in found
                                   and not found["--team-words"]):
@@ -191,6 +196,9 @@ def _granted(setup) -> dict:
 
 def main(words: list[str] | None = None, setup: setup_store.Setup | None = None, platform: str = sys.platform) -> int:
     words = list(sys.argv[1:] if words is None else words)
+    if words == ["--protocol"]:
+        print(PROTOCOL)
+        return 0
     args = parse(words)
     if args is None:
         print(USAGE, file=sys.stderr)
@@ -280,13 +288,39 @@ def _colleague(setup, person: str, args: dict, record: JoinRecord) -> int:
         setup.personal_store(person, joining=False)  # the recovery words window, as today
     record.step("personal")
     groups = setup.join(args["--team"], args["--team-fingerprint"], join_id=args["--join"],
-                        after_team=lambda: record.step("team"))
+                        after_team=lambda: record.step("team"), first_group=not args.get("--one-line"))
     record.step("team")
     record.step("relay")
     setup.restart_agent(team=True)
+    if args.get("--one-line"):
+        record.step("agent")
+        if _finish(setup, person):
+            setup.say(OPEN_LOGINS)
+            return 0
+        record.step("agent", state="consumed")
+        setup.say(ALL_DONE)
+        return 0
     setup.entries(groups)
     record.step("agent", state="consumed")
     return 0
+
+
+OPEN_LOGINS = "You are in the team. The lines above say what is still open; the same line, pasted again, takes it up."
+ALL_DONE = "Everything is set up. You can close this window."
+
+
+def _finish(setup, person: str) -> list[str]:
+    """join_finish.finish with this computer's relay client and the Connect window; the logins still open."""
+    import join_finish
+    from secret_window import show_connect
+    from team_relay import document
+    from team_relay.client import for_this_computer
+    from team_relay.commands import DISCLOSURE
+    if document.read(setup.relay_clone()) is None:
+        return []  # a team without a relay: nothing to connect
+    client, (store, view, _clone) = for_this_computer()
+    return join_finish.finish(client, view, store.policy, person, say=setup.say,
+                              connect=lambda name, account: show_connect(name, account, DISCLOSURE))
 
 
 if __name__ == "__main__":

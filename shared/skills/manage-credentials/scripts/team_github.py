@@ -86,6 +86,28 @@ def pending(repository: str, gh: Callable[..., Any] = _gh) -> list[str]:
     return sorted({line.strip() for line in _out(result).splitlines() if line.strip()}, key=str.lower)
 
 
+def has_access(repository: str, member: str, gh: Callable[..., Any] = _gh) -> bool:
+    """Whether member is a collaborator of repository already, or has an open invitation to it."""
+    if gh("api", f"repos/{repository}/collaborators/{member}").returncode == 0:  # 204; 404 when they are none
+        return True
+    return member.casefold() in {name.casefold() for name in pending(repository, gh)}
+
+
+def withdraw(repository: str, member: str, gh: Callable[..., Any] = _gh) -> None:
+    """Take member's access to repository back: their open invitations, then the collaboration. Nothing when there is none."""
+    listed = gh("api", f"repos/{repository}/invitations", "--jq", ".[] | [.id, .invitee.login] | @tsv")
+    if listed.returncode != 0:
+        raise GitHubError(f"gh could not list the invitations to {repository}")
+    for line in _out(listed).splitlines():
+        number, _tab, name = line.partition("\t")
+        if name.strip().casefold() == member.casefold() and number.isdigit() \
+                and gh("api", "-X", "DELETE", f"repos/{repository}/invitations/{number}").returncode != 0:
+            raise GitHubError(f"gh could not withdraw the invitation to {repository}")
+    if gh("api", f"repos/{repository}/collaborators/{member}").returncode == 0 \
+            and gh("api", "-X", "DELETE", f"repos/{repository}/collaborators/{member}").returncode != 0:
+        raise GitHubError(f"gh could not remove {member} from {repository}")
+
+
 def can_read(repository: str, gh: Callable[..., Any] = _gh) -> bool:
     result = gh("api", f"repos/{repository}", "--jq", ".permissions.pull")
     return result.returncode == 0 and _out(result) == "true"

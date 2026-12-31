@@ -147,7 +147,8 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                   allow: Callable[[list[str], list[str] | None, str | None], bool] | None = None,
                   say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
                   clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                  intro: str | None = None, join_id: str | None = None, source: str = SEND_SOURCE) -> str:
+                  intro: str | None = None, join_id: str | None = None, source: str = SEND_SOURCE,
+                  grants: Any = None) -> str:
     """Administrator: wait for login's request, answer it, compare words, enrol, admit. Returns the
     computer that was enrolled. A request that expires or ends on mismatches is let go, and the next
     request from the same login is taken up. allow is passed to enrol.approve, which opens the Allow window
@@ -161,12 +162,14 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
     A request naming a trust root is never taken here. join_id (the invitation line's, C5): a request carrying it
     is preferred; a request without any join id is taken when none carries it, with NO_JOIN_ID said once. source
     names where the words to compare come from (C11). In a team store a person who already exists is never
-    admitted to anything here (KEEPS); the existing-person shortcut runs only for an older caller (join_id None)."""
+    admitted to anything here (KEEPS); the existing-person shortcut runs only for an older caller (join_id None).
+    grants (invitation.Grants): only a request carrying join_id is taken, the window and the one commit are enrol.approve's
+    with grants, nobody is admitted here, and a refusal ends the invitation (enrol.Refused)."""
     store.open()
     check_can_invite(store, groups)
     login = _spelled(store.policy.doc["people"], login)  # the store's spelling of a person it names (L5)
     unadmitted = sorted(store.policy.doc["people"].get(login, {}).get("computers", {}))
-    if unadmitted and not groups_of(store, login):
+    if unadmitted and not groups_of(store, login) and grants is None:
         if join_id is None:  # an earlier run stopped between enrolment and admission (older callers only)
             say(f"{login} has an enrolled computer but no group yet; admitting them now.")
             _admit(store, login, groups, say)
@@ -201,7 +204,7 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
         if join_id is None:
             return open_request(store, login, now, computer=computer, without_root=True)
         chosen = open_request(store, login, now, computer=computer, join_id=join_id, without_root=True)
-        if chosen is not None:
+        if chosen is not None or grants is not None:
             return chosen
         chosen = open_request(store, login, now, computer=computer, without_root=True)
         if chosen is None or enrol.JOIN in (_read(store, chosen[0]) or {}):
@@ -256,9 +259,14 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                 person = request["login"]
                 existed = person in store.policy.doc["people"]
                 try:
-                    enrol.approve(store, rid, display, clock=clock, say=say, replaced=replaced, allow=allow)
+                    enrol.approve(store, rid, display, clock=clock, say=say, replaced=replaced, allow=allow, grants=grants)
                 except enrol.Replaced:
                     switch(clock())
+                except enrol.Refused:
+                    if grants is not None:
+                        raise
+                    say(f"Not enrolled: {enrol.REFUSED}.\nWaiting for a new request from {login}.")
+                    followed.update(rid=None, computer=None, expires=None)
                 except SecretStoreError as error:
                     say(f"Not enrolled: {error}.")
                     if enrol._load_pending(store, rid) is None:  # the attempt has ended
@@ -268,6 +276,8 @@ def invite_member(store, login: str, groups: list[str], display: Callable | None
                     computer = request["computer"]
                     say(f"{person}/{computer} is enrolled.")
                     # Also existing when the policy enrol.approve committed to names another computer of theirs.
+                    if grants is not None:
+                        return computer
                     others = set(store.policy.doc["people"].get(person, {}).get("computers", {})) - {computer}
                     if store.team and (existed or others):  # an invitation never widens an existing person's access (C5)
                         say(KEEPS.format(login=person))
@@ -366,7 +376,7 @@ def _admit(store, login: str, groups: list[str], say: Callable[[str], None]) -> 
 
 
 def join_team(store, fingerprint: str | None, display: Callable | None = None, *, root: bool = False,
-              after_words: str | None = SEND_AFTER, join_id: str | None = None,
+              after_words: str | None = SEND_AFTER, join_id: str | None = None, first_group: bool = True,
               say: Callable[[str], None] = print, poll: float = POLL, wait: float = WAIT,
               clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> list[str]:
     """New member: request enrolment (pinning the trust root by fingerprint at the first open), show
@@ -381,7 +391,8 @@ def join_team(store, fingerprint: str | None, display: Callable | None = None, *
     A person the policy already names with another computer is finished once this computer is enrolled: no
     approver admits them to a group then (invite_member leaves their groups as they are, enrol_expected admits
     none), so an administrator in no group returns no group rather than waiting for ever (the rehearsal of stage
-    1). Only a person whose one computer this is waits for their first group."""
+    1). Only a person whose one computer this is waits for their first group. first_group False (the one-line join, whose
+    invitation may give single logins alone): nobody waits here; the relay step that follows ends once everything is given."""
     display = display or _show(SEND_WORDS, False)
     me = (store.config["person"], store.config["computer"])
     deadline = clock() + wait
@@ -397,7 +408,7 @@ def join_team(store, fingerprint: str | None, display: Callable | None = None, *
     said = False
     while True:
         groups = groups_of(store, me[0])
-        if groups or set(store.policy.doc["people"].get(me[0], {}).get("computers", {})) - {me[1]}:
+        if groups or not first_group or set(store.policy.doc["people"].get(me[0], {}).get("computers", {})) - {me[1]}:
             return groups
         if not said:
             say(WAIT_FOR_GROUP)

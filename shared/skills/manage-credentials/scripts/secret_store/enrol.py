@@ -416,7 +416,7 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
             now: float | None = None, clock: Callable[[], float] | None = None,
             say: Callable[[str], None] | None = None, replaced: Callable[[], bool] | None = None,
             expected: Expected | None = None, informed: bool = False,
-            allow: Callable[[list[str], list[str] | None, str | None], bool] | None = None) -> None:
+            allow: Callable[[list[str], list[str] | None, str | None], bool] | None = None, grants: Any = None) -> None:
     """Approver: verify the proof, then one window, then one commit enrolling the computer.
 
     In a team store, for a person the policy already names (and not informed), the window is the Allow window
@@ -434,7 +434,9 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     login and carry exactly the expected computer, keys and trust root, else one mismatch and nothing enrolled.
     informed (needs expected): the caller's own words window stated this login's team reach in its body before the
     press, in this same run; only own_computer.add_computer passes it. Then no window opens, OWN_REACH is said once
-    before the commit and build() is the stage 1 one. The expiry sentence names the path: EXPIRED_SILENT where no
+    before the commit and build() is the stage 1 one. grants (invitation.Grants, a team store's one-line join): the Allow
+    window opens for a new person too, with its lines; what it gives is in the same commit, checked again with the rest
+    under the store's lock, and its approved() is called once the window said yes. The expiry sentence names the path: EXPIRED_SILENT where no
     words were shown."""
     if informed and expected is None:
         raise ValueError("informed needs expected")
@@ -480,7 +482,7 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
         raise SecretStoreError(SPELLED.format(known=known, login=login))
     was_new = login not in store.policy.doc["people"]
     title = identity_lines(store, login, computer)
-    needs_allow = bool(store.team) and login in store.policy.doc["people"] and not informed
+    needs_allow = bool(store.team) and (login in store.policy.doc["people"] or grants is not None) and not informed
 
     def check_replaced() -> None:
         if replaced is not None and replaced():
@@ -500,7 +502,8 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if needs_allow:  # one window: the Allow window, with the words in it where they are compared here
         grant = grant_of(store, req, pending["request"])
         words_too = expected is None or display is not None
-        shown = _call_allow(allow or _default_allow(still_open), lines(grant, clock()),
+        body = lines(grant, clock()) if grants is None else grants.lines(grant)
+        shown = _call_allow(allow or _default_allow(still_open), body,
                             words if words_too else None, None if words_too else _allow_own(), still_open)
     elif silent:
         shown = True  # checked by key, computer and trust root above: no window (finding 1)
@@ -519,9 +522,11 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
     if clock() > req["expires"]:
         _end(store, rid)
         raise SecretStoreError(expired)
+    if grants is not None:
+        grants.approved(grant)
 
     def change(doc: dict) -> None:
-        if needs_allow:  # the Allow path never creates a person (X17)
+        if needs_allow and not (grants is not None and was_new):  # without grants the Allow path never creates a person (X17)
             record = doc["people"].get(login)
             if record is None:
                 raise SecretStoreError(CHANGED)
@@ -532,6 +537,8 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
         if computer in record["computers"]:
             raise SecretStoreError("that computer is already enrolled")
         record["computers"][computer] = req["keys"]
+        if grants is not None:
+            grants.edit(doc)
 
     rechecked: list[bool] = []
 
@@ -545,6 +552,8 @@ def approve(store, rid: str, display: Callable[[str, list[str]], bool] | None = 
         again = grant_of(store, req, pending["request"])
         if _replace(again, expires=grant.expires) != grant:
             raise SecretStoreError(CHANGED)
+        if grants is not None:
+            grants.check(store.policy.doc)
         rechecked.clear()
 
     def build() -> tuple[dict, str]:

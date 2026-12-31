@@ -444,8 +444,22 @@ class AllowGate:
                 and self._clock() - self._focus_at >= ALLOW_ARM_S)
 
 
+CONNECT_TITLE = "Connect your own account?"
+CONNECT_HINT = ("Connect becomes available once this window has the focus and you move the pointer over it, after a "
+                "moment. Your browser then opens for the sign-in.")
+CONNECT = "Connect"
+NOT_NOW = "Not now"
+
+
+def show_connect(name: str, account: str, disclosure: str) -> bool:
+    """The one-line join's window before a sign-in: show_allow's own window and gate, with what connecting means. True only
+    for Connect; Not now is the focused default."""
+    return show_allow([f"Login: {name}", f"Your account: {account}", "", disclosure], None, None,
+                      texts=(CONNECT_TITLE, CONNECT_HINT, NOT_NOW, CONNECT))
+
+
 def show_allow(body: list[str], words: list[str] | None, note: str | None,
-               still_open: Callable[[], bool] | None = None) -> bool:
+               still_open: Callable[[], bool] | None = None, texts: tuple[str, str, str, str] | None = None) -> bool:
     """One window: ALLOW_TITLE, the body lines (enrol.lines), then the words to compare (ALLOW_WORDS and the words)
     or the note, then ALLOW_HINT, Refuse (the focused default) and Allow (disabled until AllowGate arms it). Enter,
     Escape and the close box refuse; nothing on the keyboard reaches Allow. The window takes no forced focus. Every
@@ -454,18 +468,20 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
     Allow reads the focus again the same way and presses nothing unless it is here; <FocusOut> disarms at once
     (review L1: a click that brings a window forward from behind another never presses it). still_open,
     when given, is asked every STILL_OPEN_POLL_MS: once False the window closes and the result is False. True only
-    when Allow was pressed while enabled; nothing is printed, logged or returned beyond that."""
+    when Allow was pressed while enabled; nothing is printed, logged or returned beyond that. texts: another title,
+    hint, refusing and allowing button (show_connect)."""
+    title, hint, no, yes = texts or (ALLOW_TITLE, ALLOW_HINT, REFUSE, ALLOW)
     tkinter, root = _tk()
     gate = AllowGate()
     allowed: list[bool] = []
     closed: list[bool] = []
     timers: dict[str, object] = {}
     try:
-        root.title(ALLOW_TITLE)
+        root.title(title)
         root.resizable(False, False)
         frame = tkinter.Frame(root, padx=16, pady=12)
         frame.pack(fill="both", expand=True)
-        tkinter.Label(frame, text=ALLOW_TITLE, font=("TkDefaultFont", 11, "bold"), justify="left",
+        tkinter.Label(frame, text=title, font=("TkDefaultFont", 11, "bold"), justify="left",
                       wraplength=480).pack(anchor="w", pady=(0, 6))
         for line in body:
             tkinter.Label(frame, text=line, justify="left", wraplength=480).pack(anchor="w")
@@ -474,7 +490,7 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
             tkinter.Label(frame, text="  ".join(words), font=("Courier", 14, "bold")).pack(pady=(0, 6))
         else:
             tkinter.Label(frame, text=note or "", justify="left", wraplength=480).pack(anchor="w", pady=(8, 4))
-        tkinter.Label(frame, text=ALLOW_HINT, justify="left", wraplength=480).pack(anchor="w", pady=(0, 8))
+        tkinter.Label(frame, text=hint, justify="left", wraplength=480).pack(anchor="w", pady=(0, 8))
         buttons = tkinter.Frame(frame)
         buttons.pack(anchor="e")
         state = {"allow": "disabled"}
@@ -513,9 +529,9 @@ def show_allow(body: list[str], words: list[str] | None, note: str | None,
             closed.append(True)
             close_window()
 
-        refuse_button = tkinter.Button(buttons, text=REFUSE, width=10, command=refuse, default="active")
+        refuse_button = tkinter.Button(buttons, text=no, width=10, command=refuse, default="active")
         refuse_button.pack(side="left", padx=4)
-        allow_button = tkinter.Button(buttons, text=ALLOW, width=10, command=press_allow, state="disabled",
+        allow_button = tkinter.Button(buttons, text=yes, width=10, command=press_allow, state="disabled",
                                       takefocus=0)
         allow_button.pack(side="left")
 

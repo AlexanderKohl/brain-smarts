@@ -143,12 +143,38 @@ def admit_waiting(store: Any, login: str, computer: str, say: Callable[[str], No
     A file at that path that does not verify for login/computer is left alone and the wait goes on, so
     only a valid enrolment, or the deadline, ends it. Called on its own (after a manual approval), it
     refuses at once a login/computer the team policy has not enrolled, rather than waiting for it."""
-    from . import document, keys
-    path = request_path(login, computer)
+    from . import document
     store.open()
     if (login, computer) not in store.policy.computers:
         raise SecretStoreError(f"{login}/{computer} is not enrolled in the team store; approve its store "
                                "enrolment first (enrol-approve --team)")
+    public = waiting_key(store, login, computer, say, poll, wait, clock, sleep)
+
+    def admit(doc: dict) -> None:
+        if doc["computers"].get(login, {}).get(computer) == public:
+            raise document.Unchanged
+        doc["computers"].setdefault(login, {})[computer] = public
+    # Under the clone's lock, against the relay.json GitHub holds, verified before it is signed.
+    document.change(document.clone_path(), store.policy, store._identity().ed25519, admit,
+                    f"Admit {login}/{computer} to the relay")
+    remove_waiting(store, login, computer)
+    say(f"{login}/{computer} can use the team credential relay from its next pull (within a minute).")
+
+
+def remove_waiting(store: Any, login: str, computer: str) -> None:
+    """The enrolment file, once the relay names its key; nothing when it is gone already."""
+    path = request_path(login, computer)
+    store.open()
+    if (Path(store.clone) / path).exists():
+        store._write(lambda: ({path: None}, "update"))
+
+
+def waiting_key(store: Any, login: str, computer: str, say: Callable[[str], None] = print,
+                poll: float = POLL, wait: float = WAIT, clock: Callable[[], float] = time.time,
+                sleep: Callable[[float], None] = time.sleep) -> str:
+    """The relay key login/computer left, signed by its store key as the policy names it; waited for."""
+    from . import keys
+    path = request_path(login, computer)
     deadline = clock() + wait
     refused = None
     while True:
@@ -159,7 +185,7 @@ def admit_waiting(store: Any, login: str, computer: str, say: Callable[[str], No
                 person, machine, public = keys.verify_enrolment(canonical.loads(file.read_bytes()), store.policy)
                 if (person, machine) != (login, computer):
                     raise SecretStoreError("the relay enrolment names another computer than the one just enrolled")
-                break
+                return public
             except SecretStoreError as error:
                 if str(error) != refused:
                     say(f"A relay enrolment for {login}/{computer} was refused ({error}); still waiting.")
@@ -168,13 +194,3 @@ def admit_waiting(store: Any, login: str, computer: str, say: Callable[[str], No
             raise SecretStoreError(f"no valid relay enrolment from {login}/{computer} came in time; "
                                    "they run the setup again")
         sleep(poll)
-
-    def admit(doc: dict) -> None:
-        if doc["computers"].get(person, {}).get(machine) == public:
-            raise document.Unchanged
-        doc["computers"].setdefault(person, {})[machine] = public
-    # Under the clone's lock, against the relay.json GitHub holds, verified before it is signed.
-    document.change(document.clone_path(), store.policy, store._identity().ed25519, admit,
-                    f"Admit {person}/{machine} to the relay")
-    store._write(lambda: ({path: None}, "update"))
-    say(f"{person}/{machine} can use the team credential relay from its next pull (within a minute).")

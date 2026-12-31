@@ -619,12 +619,19 @@ def relay_signin(credential: str, agreed: bool, opener: Callable[[str], Any] = w
     own address (vault M4), and never logged; it is printed once, to this terminal only, when no browser
     opens."""
     client = _member_client()
-    before = client.signin_status(credential)
     if not agreed:
         (event or print_event)("signin-disclosure", {"credential": credential})
         if (confirm or input)("Type yes to go on: ").strip().lower() != "yes":
             print("Nothing was changed.")
             return 1
+    return signin_with(client, credential, opener, sleep)
+
+
+def signin_with(client: Any, credential: str, opener: Callable[[str], Any] = webbrowser.open,
+                sleep: Callable[[float], None] = time.sleep) -> int:
+    """The sign-in itself, after the person agreed (relay_signin's prompt, or the one-line join's window): 0 once the
+    relay serves the new grant."""
+    before = client.signin_status(credential)
     address = _checked_start(client, client.signin(credential).get("start"))
     print(f"Sign in with {before.get('account') or 'the account assigned to you'}.")
     if opener(address):
