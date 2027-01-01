@@ -226,14 +226,14 @@ def claim_number(claims: Path, tid: str) -> bool:
 
 
 def claim_id(root: Path, author: str, year: int, above: int = 0, first: int | None = None) -> str:
-    """Claim a number on this computer only: `first` when it is free, else the next one, and never `above`
-    or a lower one. Reading the highest number and then writing would be a race between sessions, so the
-    exclusive create decides and is repeated on a clash."""
+    """Claim a number on this computer only: `first` when it is free and above `above`, else the next one,
+    and never `above` or a lower one. Reading the highest number and then writing would be a race between
+    sessions, so the exclusive create decides and is repeated on a clash."""
     _check_year(year)
     claims = claims_folder(root)
     _make(claims)
     origin = seen_from_origin(root, author, year)
-    if first is not None and claim_number(claims, _tid(author, year, first)):
+    if first is not None and first > above and claim_number(claims, _tid(author, year, first)):
         return _tid(author, year, first)
     for _ in range(CLAIM_TRIES):
         tid = _tid(author, year, max(highest(root, author, year, claims, origin), above) + 1)

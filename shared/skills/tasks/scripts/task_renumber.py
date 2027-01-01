@@ -362,7 +362,9 @@ def _plan(root: Path, old: str, new: str, choice: Choice, records: list[Task], o
         old_path = choice.left_over.path
         old_text = old_path.read_text(encoding="utf-8")
         _conflict(old_path, old_text)
-        have = {(e.at, e.author, e.what) for e in entries(record.path.read_text(encoding="utf-8"))}
+        new_text = record.path.read_text(encoding="utf-8")
+        _conflict(record.path, new_text)              # M37 for the record an earlier run wrote, too
+        have = {(e.at, e.author, e.what) for e in entries(new_text)}
         plan.keep_old = any((e.at, e.author, e.what) not in have for e in entries(old_text))
     else:
         old_path = record.path
@@ -512,7 +514,7 @@ def renumber(root: Path, old: str, file: str | None = None, note: str | None = N
     new = record.tid if choice.left_over else UNKNOWN
     plan, new_path, shown = _plan(root, old, new, choice, records, origin, note, at, author, dry_run)
     store = record.store or task_stores.owner_store(root)
-    notes += ready_to_write(store, offline=offline, record=(choice.left_over or record).path)
+    notes += ready_to_write(store, offline=offline, record=record.path)   # on a second run, the new record
     if not choice.left_over:
         refuse_memory_paths(store, plan.files[new_path] or "", f"the change to {old}")
     if dry_run:

@@ -484,6 +484,22 @@ class ClaimedElsewhereTest(TakeCase):
         self.assert_reserved(self.take(), 9)
 
 
+class ClaimIdTest(TakeCase):
+    """C4: `claim_id` never claims `above` or lower, and tries `first` only when it is above `above`."""
+
+    def claimed(self) -> list[str]:
+        folder = task_numbers.claims_folder(self.root)
+        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+    def test_first_no_higher_than_above_is_passed_over(self):
+        self.assertEqual(task_numbers.claim_id(self.root, "sam", YEAR, above=8, first=8), tid(9))
+        self.assertNotIn(tid(8), self.claimed())
+
+    def test_first_above_above_is_claimed(self):
+        self.assertEqual(task_numbers.claim_id(self.root, "sam", YEAR, above=7, first=8), tid(8))
+        self.assertIn(tid(8), self.claimed())
+
+
 class LostCounterTest(TakeCase):
     """T45, E45: the counter stood at 20 and is gone. B saw it at 7; the memory's origin has records to 0020
     that neither computer has fetched; C (the shared checkout) never saw the counter."""

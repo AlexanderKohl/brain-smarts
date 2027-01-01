@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -52,6 +52,7 @@ import task_claims
 import task_migrate
 import task_numbers
 import task_reminders
+import task_remote
 import task_renumber
 import task_stores
 from task_check import REQUIRED, Report, check  # noqa: F401  (Report, REQUIRED: re-exported)
@@ -228,13 +229,18 @@ def remind(root: Path, title: str, on: str, repeat_days: int | None = None, proj
 
 
 ACTIONS = {"done": complete, "do_now": do_now, "note": add_note}
+BOARD_LIMIT = 60      # seconds for one command of the owner board; read at each call
 
 
 def run_board(command: list[str]) -> tuple[bool, list[str]]:
-    """Run one command of the owner board: whether it ended with exit code 0, and its lines that hold text."""
-    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    lines = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
-    return done.returncode == 0, lines or ([] if done.returncode == 0 else [f"exit {done.returncode}"])
+    """Run one command of the owner board: whether it ended with exit code 0, and its lines that hold text.
+    A command still running after BOARD_LIMIT seconds has its process tree ended and counts as failed."""
+    limit = BOARD_LIMIT
+    done = task_remote._run(command, dict(os.environ), None, limit)     # ends the whole tree at the limit
+    if done.code is None:
+        return False, [f"no answer in {limit:g} s"]
+    lines = [line for line in (done.out + done.err).splitlines() if line.strip()]
+    return done.code == 0, lines or ([] if done.code == 0 else [f"exit {done.code}"])
 
 
 def refresh_board(path: Path, store: Path) -> list[str]:

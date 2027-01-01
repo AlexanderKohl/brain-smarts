@@ -488,6 +488,15 @@ class InterruptedTest(RenumberCase):
         self.assertTrue(ran.lines[-1].startswith("next: Stage and commit"), ran.out)
         self.assertEqual(at.brain.counter("sam", 2026), [9])
 
+    def test_t33_a_conflict_marker_in_the_new_record_refuses_the_second_run(self):
+        """T33, E34, M37: the new record an earlier run wrote is checked too; both files stay as they are."""
+        at = self.stopped(notes=False)
+        put(at.memory / FERNS_NEW, read(at.memory / FERNS_NEW) + "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> x\n")
+        found = self.assert_refused(at, r"(.+) has a Git conflict marker: resolve it first; nothing was changed",
+                                    "renumber", OLD)
+        self.assertEqual(inside(found[1]), FERNS_NEW)
+        self.assertTrue((at.memory / FERNS).exists())
+
     def test_t34_somebody_worked_on_in_between(self):
         """T34, E35: a private note on 0009 and an entry in the old file; nothing of either is lost."""
         at = self.stopped()
@@ -718,6 +727,20 @@ class BoardsTest(RenumberCase):
         left = NOT_REBUILT.findall(ran.out)
         self.assertEqual(len(left), 1, ran.out)
         self.assertIn("shared checkout", left[0][0])
+
+    def test_t44_a_board_command_that_does_not_end_in_time(self):
+        """T44, E44, M49: the command is ended at the limit, the record stands, and M49 names it."""
+        at = Position(self)
+        at.own(second=False, lines=False)
+        sleeper = [sys.executable, "-c", "import time; time.sleep(20)"]
+        with mock.patch.object(tasks, "BOARD_LIMIT", 1), \
+                mock.patch.object(tasks.task_renumber, "board_commands", lambda *_: [sleeper]):
+            ran = at.run("renumber", OLD, board=True)
+        self.assert_ran(ran, FERNS_NEW)
+        left = NOT_REBUILT.findall(ran.out)
+        self.assertEqual(len(left), 1, ran.out)
+        self.assertIn("no answer in 1 s", left[0][0])
+        self.assertIn("time.sleep(20)", left[0][1])
 
     def test_t44_without_the_owner_board_nothing_is_said_of_boards(self):
         """T44, E44: a brain without the owner board's script has no page to rebuild."""
