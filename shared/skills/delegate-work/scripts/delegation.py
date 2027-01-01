@@ -52,6 +52,7 @@ from pathlib import Path
 import context_guard
 import machine_check
 import packet_text
+from packet_text import unquote
 
 SKILL_PATH = "/shared/skills/delegate-work"
 RUNS_SUBDIR = Path("temp") / "delegation" / "runs"
@@ -158,13 +159,6 @@ def parse_front_matter(text: str) -> tuple[dict, str]:
             else:
                 data[key] = unquote(raw)
     return data, body.lstrip("\n")
-
-
-def unquote(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-        # `quote` escapes a backslash and a double quote inside double quotes; reverse exactly those two.
-        return re.sub(r'\\([\\"])', r"\1", value[1:-1]) if value[0] == '"' else value[1:-1]
-    return value
 
 
 def quote(value) -> str:

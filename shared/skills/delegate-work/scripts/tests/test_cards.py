@@ -271,6 +271,47 @@ class CardsTestCase(unittest.TestCase):
         code, out = self.check_card()
         self.assertEqual(code, 0, out)
 
+    def risk_card(self, line: str) -> Path:
+        """A complete examples-first card whose risk_areas front matter is written as `line`."""
+        text = card_text(fields={"examples_first": "true"})
+        self.assertIn("risk_areas: []\n", text)
+        return self.make_card(raw=text.replace("risk_areas: []\n", line + "\n"))
+
+    def test_one_line_risk_areas_are_read_as_the_block_list(self) -> None:
+        for line, areas in (("risk_areas: [stored-data, money]", ["stored-data", "money"]),
+                            ("risk_areas: [money]", ["money"]),
+                            ("risk_areas: []", []),
+                            ("risk_areas: [ ]", []),
+                            ("risk_areas:[stored-data,money]", ["stored-data", "money"]),
+                            ("""risk_areas: [ "stored-data" , 'money' ]""", ["stored-data", "money"]),
+                            ("risk_areas:\n  - stored-data\n  - money", ["stored-data", "money"])):
+            with self.subTest(line=line):
+                path = self.risk_card(line)
+                self.assertEqual(self.meta(path)["risk_areas"], areas)
+                code, out = self.check_card()
+                self.assertEqual(code, 0, out)
+
+    def test_unknown_area_in_the_one_line_form_is_refused(self) -> None:
+        self.risk_card("risk_areas: [money, weather]")
+        code, out = self.check_card()
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR risk_areas holds weather, not one of credentials, logins-permissions, money, "
+                      "personal-data, stored-data", out)
+        self.assertIn("FAIL: 1 error(s)", out)
+
+    def test_quoted_risk_areas_value_stays_one_text_area(self) -> None:
+        self.risk_card('risk_areas: "[money]"')
+        code, out = self.check_card()
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR risk_areas holds [money], not one of ", out)
+
+    def test_card_hash_is_the_same_for_both_list_forms(self) -> None:
+        hashes = []
+        for line in ("risk_areas: [stored-data, money]", "risk_areas:\n  - stored-data\n  - money"):
+            path = self.risk_card(line)
+            hashes.append(cards.spec_hash(*cards.split_front_matter(path.read_bytes().decode("utf-8"))))
+        self.assertEqual(hashes[0], hashes[1])
+
     def test_each_input_kind_needs_an_unhappy_example(self) -> None:  # T9, E9
         examples = ("### E1 (happy, write)\nGiven a\nWhen b\nThen c\n\n"
                     "### E2 (happy, read)\nGiven a\nWhen b\nThen c")
