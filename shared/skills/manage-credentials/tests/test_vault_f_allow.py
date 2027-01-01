@@ -242,8 +242,9 @@ class NoAllowTest(TeamCase):
 
 
 class JoinIdTest(AllowCase):
-    def invite(self, play, wait=None):
+    def invite(self, play, wait=None, later=0):
         clock, said, spy = Clock(play), [], Spy()
+        clock.now += later  # its requests then expire in a later whole second than any an earlier call left open
         kwargs = {"wait": wait} if wait is not None else {}
         try:
             computer = invite.invite_member(self.fresh_admin(), "bob", ["t-ops"], match, allow=spy.allow,
@@ -282,7 +283,9 @@ class JoinIdTest(AllowCase):
         # (b) a 2.2.x joining computer: (a)'s computer without the join id asks again; its open request from (a) is
         # the one invite_member takes up first, and the new one replaces it (same login and computer)
         play, _rids = self.player({"old": (self.member("bob-n", "bob", "lapn"), {})})
-        computer, said, spy = self.invite(play)
+        # 60 s on: a request's expires is a whole second and "newer" is strictly later, so the new request must not
+        # land in (a)'s second; (a)'s request (LIFETIME 600 s) stays open through (b)'s 30 ticks of POLL
+        computer, said, spy = self.invite(play, later=60)
         self.assertEqual(computer, "lapn", said)
         self.assertEqual(said.count(no_join), 1)
         self.assertEqual(len(spy.calls[0][1]), enrol.WORD_COUNT)
