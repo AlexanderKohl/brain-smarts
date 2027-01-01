@@ -35,6 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from check_output import errors_first  # noqa: E402
 from project_hook import PROJECT_MARK, project_hook  # noqa: E402,F401  (used from here since P25)
 
 EVENTS = HERE.parent / "hooks" / "events.json"
@@ -285,7 +286,7 @@ def pre_commit(repo: Path) -> int:
                            encoding="utf-8", errors="replace")
     if check.returncode:
         print(f"pre-commit: the repository preflight fails for {layer}; fix it before committing:\n"
-              + check.stdout[-3000:], file=sys.stderr)
+              + "\n".join(errors_first(check.stdout + check.stderr)), file=sys.stderr)
         return 1
     return 0
 

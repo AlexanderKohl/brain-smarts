@@ -53,6 +53,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import sync  # noqa: E402  (one canonical brain_root, git and fast-forward, SMART-RULE-0018)
+from check_output import errors_first  # noqa: E402
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 NESTED = ("library", "memory")   # nested repositories, in the order they are made
@@ -94,6 +95,11 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 def last_line(done: subprocess.CompletedProcess) -> str:
     return (((done.stderr or done.stdout) or "").strip().splitlines() or ["?"])[-1]
+
+
+def refusal(done: subprocess.CompletedProcess) -> str:
+    """Why a commit was refused, whole: a hook says it in several lines, and the last is not the reason."""
+    return "\n  ".join(errors_first(done.stderr or done.stdout or "")) or "?"
 
 
 def run_child(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
@@ -307,7 +313,7 @@ def merge_main(copy: Path, repo_name: str, repo: Path, base: str) -> tuple[bool,
                        + ", ".join(left))
     committed = git(repo, "commit", "--no-edit", "--quiet")
     if committed.returncode:
-        return False, f"could not commit the merge – {last_line(committed)}"
+        return False, f"could not commit the merge – {refusal(committed)}"
     return True, f"merged {base}; rebuilt " + ", ".join(files)
 
 
@@ -331,14 +337,12 @@ def merge_check_push(copy: Path, repos: list[tuple[str, Path, Path]], base: dict
     if preflight and any(ahead.values()):
         checked = run_child([sys.executable, str(copy / "shared/skills/repository-preflight/scripts/preflight.py"),
                              "--root", str(copy)], copy)
-        lines = checked.stdout.splitlines()
-        summary = next((line for line in lines if line.startswith(("PASS", "FAIL"))), last_line(checked))
-        print(f"preflight: {summary}")
-        if checked.returncode:
+        if checked.returncode == 0:
+            print("preflight: " + next((line for line in checked.stdout.splitlines() if line.startswith("PASS")),
+                                       last_line(checked)))
+        else:
             # Say why, so the fix is visible without re-running the check by hand
-            for line in lines:
-                if line.startswith("ERROR"):
-                    print(f"  {line}")
+            print("preflight: " + "\n  ".join(errors_first(checked.stdout + checked.stderr)))
             print("preflight failed: nothing was pushed; fix the errors in the session copy and finish again")
             return None
     for repo_name, _, path in repos:
@@ -489,7 +493,7 @@ def commit_regenerated(repos: list[tuple[str, Path, Path]]) -> None:
         git(path, "add", "-A")
         committed = git(path, "commit", "--quiet", "-m", message)
         if committed.returncode:
-            print(f"{repo_name}: could not commit the regenerated files – {last_line(committed)}")
+            print(f"{repo_name}: could not commit the regenerated files – {refusal(committed)}")
         else:
             print(f"{repo_name}: regenerated files committed")
 

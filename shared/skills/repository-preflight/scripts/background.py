@@ -9,7 +9,7 @@ has a record, `/temp/background/<kind>-<name>.json` in the shared checkout, and 
 `.log` beside it (local scratch, CONTRACT §3.5). `hooks.py background-report`, which the host runs
 on every prompt, reads the records through `report`:
 
-- a job that failed is reported once, with the end of its log and the command that repeats it;
+- a job that failed is reported once, with its errors, the end of its log and the command that repeats it;
 - a job still running is named, so no session writes into a copy that is being merged;
 - a job that ended well says nothing, and its record is removed.
 
@@ -160,11 +160,13 @@ def run(path: Path) -> int:
 
 
 def tail(log: str) -> list[str]:
+    """The end of a failed job's log, after any ERROR line that stands above it."""
     try:
         lines = Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ["(its log could not be read)"]
-    return [line for line in lines if line.strip()][-TAIL_LINES:]
+    lines = [line for line in lines if line.strip()]
+    return [line for line in lines[:-TAIL_LINES] if line.lstrip().startswith("ERROR:")] + lines[-TAIL_LINES:]
 
 
 def report(root: Path) -> str:
@@ -189,7 +191,7 @@ def report(root: Path) -> str:
             lines.append(f"BACKGROUND {what.upper()} FAILED: it {ended}. Its work is committed locally and may "
                          "not be merged or pushed. Tell the owner in this reply, fix the cause, and run it "
                          f"again in the foreground: {subprocess.list2cmdline(record.get('command') or [])} "
-                         f"(without --background). Full output: {record.get('log')}. Its last lines:")
+                         f"(without --background). Full output: {record.get('log')}. Its errors and last lines:")
             lines += ["    " + line for line in tail(str(record.get("log")))]
             record["reported"] = True
             write(path, record)

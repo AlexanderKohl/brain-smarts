@@ -28,7 +28,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2026-12-31T17:28:50+10:00
+updated: 2027-01-01T13:04:08+10:00
 owner: brain-owner
 ---
 
@@ -162,7 +162,7 @@ python shared/skills/repository-preflight/scripts/background.py list
 - `finish --background` refuses at once what it can refuse at once (no copy, uncommitted
   changes), starts the same finish as a process of its own and returns (`scripts/background.py`).
   The job's record and output are in `/temp/background/` of the shared checkout. The per-prompt
-  hook (`hooks.py context-check`) reports a job that failed, once, with the end of its output, and
+  hook (`hooks.py context-check`) reports a job that failed, once, with its errors and the end of its output, and
   names one that is still running; a job that ended well says nothing. While it runs, the
   pre-commit hook refuses a commit in that copy. `SMART-RULE-0009` says when an agent uses it and
   when it finishes in the foreground instead.
@@ -210,6 +210,10 @@ python shared/skills/repository-preflight/scripts/background.py list
   not the copy.
 - `list` shows every session copy, the commits not yet in `main` and its uncommitted files, so
   work left by a session that ended is found and finished rather than lost.
+- **A failed check says why.** The pre-commit hook, `finish` and the report of a background finish all
+  pass a failing preflight on through `scripts/check_output.py`: every `ERROR` line whole, and the
+  warnings only counted. `finish` passes on all that a hook said when it refused a commit, not its
+  last line.
 - Append-only logs merge by union (`LOG.md merge=union` in `.gitattributes`), so two sessions'
   entries both survive.
 - The commit-message hook (`hooks.py commit-msg`, in all three repositories) refuses a commit, other

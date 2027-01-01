@@ -126,7 +126,7 @@ def record(memory: Path, now: str, entry: str) -> str | None:
     message = "Record an upstream merge\n\nTool: sync.py\n" + (f"Co-Authored-By: {author}\n" if author else "")
     git(memory, "add", RECORD.as_posix())
     done = git(memory, "commit", "--quiet", "-m", message)
-    return None if done.returncode == 0 else (done.stderr.strip().splitlines() or ["?"])[-1]
+    return None if done.returncode == 0 else session.refusal(done)
 
 
 def merge(root: Path, name: str, repo: Path, fetch_timeout: float | None = None, fits=None) -> dict | None:
