@@ -3,7 +3,8 @@
 Commands:
     review   tasks that need attention today, across every reachable store
     check    record and store checks of every store, or one (`--store LABEL`)
-    next-id  the next free TASK-<author>-YYYY-NNNN number
+    next-id  reserve the next TASK-<author>-YYYY-NNNN number on the memory's remote and claim it here
+             (task_numbers.py); `--look` only shows it, reserving nothing
     reminders  one line per reminder that has come due (sync.py and the session start print it); exit 0
     new      one task per project, each in its project's store (task_new.py), and its board
     remind   a reminder for the owner: a scheduled task with `reminder: true` due on a day; with
@@ -19,6 +20,8 @@ Commands:
     claims   the cards other brains hold in shared repositories, live then lapsed
     state    regenerate STATE.md of every store, or one
     migrate  the move of tasks into node and repository stores (task_migrate.py)
+    renumber a new reserved number for a task that has not been pushed, when its number was given
+             twice; every other mention of the old number is listed (task_renumber.py)
 
 `--tasks` names the owner store (default /memory/tasks); the brain above it is searched for
 every other store (task_stores.py). A task is found in whichever store holds it. Every change
@@ -47,7 +50,9 @@ from pathlib import Path
 
 import task_claims
 import task_migrate
+import task_numbers
 import task_reminders
+import task_renumber
 import task_stores
 from task_check import REQUIRED, Report, check  # noqa: F401  (Report, REQUIRED: re-exported)
 from task_git import WriteRefused
@@ -225,6 +230,13 @@ def remind(root: Path, title: str, on: str, repeat_days: int | None = None, proj
 ACTIONS = {"done": complete, "do_now": do_now, "note": add_note}
 
 
+def run_board(command: list[str]) -> tuple[bool, list[str]]:
+    """Run one command of the owner board: whether it ended with exit code 0, and its lines that hold text."""
+    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    lines = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    return done.returncode == 0, lines or ([] if done.returncode == 0 else [f"exit {done.returncode}"])
+
+
 def refresh_board(path: Path, store: Path) -> list[str]:
     """Regenerate the owner board that shows the task, when the owner board is set up.
 
@@ -234,12 +246,11 @@ def refresh_board(path: Path, store: Path) -> list[str]:
     root = brain_root(store)
     if not BOARD_SCRIPT.is_file() or root is None:
         return ["board: the owner-board skill is not installed; nothing to refresh"]
-    command = [sys.executable, str(BOARD_SCRIPT), "--root", str(root), "--no-fetch", "build", "--for", str(path)]
-    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
-    lines = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
-    if done.returncode == 0:
+    ok, lines = run_board([sys.executable, str(BOARD_SCRIPT), "--root", str(root), "--no-fetch", "build", "--for",
+                           str(path)])
+    if ok:
         return ["board: " + line for line in lines]
-    return ["board: not refreshed (" + ("; ".join(lines) or f"exit {done.returncode}") + ")",
+    return ["board: not refreshed (" + "; ".join(lines) + ")",
             f"board: after fixing it, run python {BOARD_SCRIPT.as_posix()} build --for {path.name}"]
 
 
@@ -251,7 +262,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--tasks", help="the owner store (repository-root or absolute; default /memory/tasks)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--offline", action="store_true",
-                        help="write a repository store without fetching it; only after the owner agrees")
+                        help="ask no remote: write a repository store without fetching it, and claim a task number "
+                             "on this computer only; only after the owner agrees")
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("review", help="tasks that need attention")
     r.add_argument("--today", help="YYYY-MM-DD, default the local date")
@@ -274,9 +286,10 @@ def _parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=text)
         s.add_argument("--store", metavar="LABEL", help="one store, as `check` names it")
     sub.add_parser("claims", help="cards other brains hold in shared repositories (a claim lasts 6 hours)")
-    n = sub.add_parser("next-id", help="next free task number")
-    n.add_argument("--year", type=int, help="default the current year")
+    n = sub.add_parser("next-id", help="reserve the next task number on the memory's remote and print it")
+    n.add_argument("--year", type=int, help="default the year on the owner's clock")
     n.add_argument("--author", help="default this brain's author name")
+    n.add_argument("--look", action="store_true", help="only show the next number: reserve and write nothing")
     c = sub.add_parser("new", help="create one task per project and show it on its board")
     c.add_argument("--title", required=True, help="the outcome or next action, in the owner's words")
     c.add_argument("--status", default="inbox", choices=NEW_STATUSES, help="default inbox (captured, not yet processed)")
@@ -321,6 +334,7 @@ def _parser() -> argparse.ArgumentParser:
             a.add_argument("--by", required=True, metavar="SESSION NAME", help="the session taking the card")
             a.add_argument("--team", metavar="LABEL", help="also set the card's team: a short lowercase label")
     task_migrate.add_parser(sub)
+    task_renumber.add_parser(sub)
     return parser
 
 
@@ -480,6 +494,15 @@ def _run(args, store: Path, root: Path) -> int:
                 said.append(f"STATE.md: {each.label} not read ({each.reason})")
         _say(args, [], said)
         return 0
+    if args.command == "renumber":
+        path, said = task_renumber.renumber(root, args.task, file=args.file, note=args.note, now=args.now,
+                                            offline=args.offline, dry_run=args.dry_run)
+        if not args.dry_run and said[-1].startswith("next: "):        # M47 stays the last line
+            said[-1:-1] = task_renumber.rebuild(root, path, args.task, run_board, args.no_board)
+        elif not args.dry_run:
+            said += task_renumber.rebuild(root, path, args.task, run_board, args.no_board)
+        _say(args, [path], said)
+        return 0
     if args.command == "check":
         report = check(root, args.store)
         if args.json:
@@ -495,7 +518,23 @@ def _run(args, store: Path, root: Path) -> int:
     author = author_name(args.author) if args.author else brain_author(root)
     if not AUTHOR_RE.match(author):
         raise ValueError(f"--author {args.author!r} gives no author name")
-    print(next_id(root, author, args.year or date.today().year))
+    year = args.year or int(stamp(root, None)[0][:4])     # the year of a record made now
+    if args.look:
+        tid = next_id(root, author, year)
+        if args.json:
+            print(json.dumps({"id": tid, "reserved": False, "lost": 0, "notes": []}, indent=2))
+        else:
+            print(f"{tid} (not reserved: what the next task would take, as far as this copy knows; next-id without "
+                  "--look reserves it)")
+        return 0
+    taken = task_numbers.take(root, author, year, args.offline)
+    if args.json:
+        print(json.dumps({"id": taken.id, "reserved": taken.reserved, "lost": taken.lost, "notes": taken.notes},
+                         indent=2))
+        return 0
+    print(taken.id)
+    for note in taken.notes:
+        print(note, file=sys.stderr)
     return 0
 
 

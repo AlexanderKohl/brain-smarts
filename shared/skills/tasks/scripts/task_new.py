@@ -1,18 +1,11 @@
-"""Creating tasks: the next identifier, the record from the template, and the store it goes in.
+"""Creating tasks: the record from the template, and the store it goes in.
 
-    next_id(root, author, year)   the highest number of that author and year, plus one
-    claim_id(root, author, year)  the same, taken atomically in the claims folder
-    claims_folder(root)           that folder: one for every session copy of this computer
     create(root, title, ...)      one task per project, each in store_for(project) (P10)
 
-**Numbers.** A new identifier is TASK-<author>-YYYY-NNNN, the next in that author's one sequence
-across every reachable store and the claims folder (keyed by the full identifier). The claims
-folder is the shared checkout's /memory/tasks/.claims/, found from any session copy, because Git
-ignores it and each copy would otherwise have its own. A legacy TASK-YYYY-NNNN counts toward an
-author's sequence when its record's `author` is that author, and, for a record in this brain's
-memory that has no `author` yet, toward this brain's own sequence: those records are this brain's,
-so its new numbers continue from its highest existing one. Another computer, or a repository not
-checked out, may hold a higher number; the preflight's duplicate check catches a clash.
+**Numbers.** Every number comes from task_numbers.py, the one way to take one: `create` calls its
+`take` once per part, for every part before the first record is written, and adds each distinct
+line `number: ...` it returns to what it says. `next_id`, `claim_id` and `claims_folder` live there
+too, and are imported here only so that their callers keep their names.
 
 **Several projects.** Work for several projects becomes one task per project, each in its own
 store, each listing the others in `related_tasks`, each with a History entry naming the split.
@@ -33,21 +26,18 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
 import task_stores
 from task_git import ready_to_write
 from task_history import brain_author, entry
+from task_numbers import claim_id, claims_folder, next_id, take  # noqa: F401  (the first three for their callers)
 from task_private import add_private
-from task_records import (DATE_RE, FRONT_MATTER_RE, add_history, parse_front_matter, parse_id, set_fields,
-                          slugify, write_atomic)
+from task_records import DATE_RE, FRONT_MATTER_RE, add_history, parse_front_matter, set_fields, slugify, write_atomic
 from task_write import refuse_memory_paths, regenerate, stamp
 
 NEW_STATUSES = ("inbox", "ready", "in_progress", "waiting", "scheduled", "blocked")
-CLAIMS = ".claims"
-PREFLIGHT_SCRIPTS = Path(__file__).resolve().parents[2] / "repository-preflight" / "scripts"
 TEMPLATE = Path("templates") / "TASK_TEMPLATE.md"
 SKELETON_TEMPLATE = Path(__file__).resolve().parents[3] / "templates" / "memory-skeleton" / "tasks" / TEMPLATE
 PLACEHOLDER_OWNERS = {"", "OWNER_SHORT_NAME", "null"}
@@ -85,80 +75,6 @@ def schedule_job(schedule: str | None) -> str | None:
 def check_schedule(schedule: str | None) -> None:
     if schedule and not SCHEDULE_RE.match(schedule):
         raise ValueError(f"schedule {schedule!r} is not \"<app> | <job> | <cadence>\"")
-
-
-# ---------------------------------------------------------------- identifiers
-
-
-def _counts(task, author: str, own: str | None) -> bool:
-    if task.get("author"):
-        return task.get("author") == author
-    return own == author and task.store is not None and task.store.kind != "repository"
-
-
-def claims_folder(root: Path) -> Path:
-    """Where every session copy of this computer claims its numbers: the shared checkout's memory.
-
-    `session.shared_root` finds it, as for session.py itself (SMART-RULE-0018). When it finds none
-    (a checkout that has gone), or `root` is not a Git checkout itself (a trial brain in a folder of
-    another brain, whose numbers are not its own), the brain at `root` claims in its own memory."""
-    own = root / "memory" / "tasks" / CLAIMS
-    if not (root / ".git").exists():
-        return own
-    if str(PREFLIGHT_SCRIPTS) not in sys.path:
-        sys.path.append(str(PREFLIGHT_SCRIPTS))
-    try:
-        import session
-        shared = session.shared_root(root)
-    except (ImportError, OSError):
-        return own
-    if shared is None or not (shared / "CONTRACT.md").is_file() or not (shared / "memory" / "tasks").is_dir():
-        return own
-    return shared / "memory" / "tasks" / CLAIMS
-
-
-def next_id(root: Path, author: str, year: int, claims: Path | None = None) -> str:
-    """The next free number. `claims` is the claims folder when the caller has found it already."""
-    try:
-        own = brain_author(root)
-    except ValueError:
-        own = None
-    highest = 0
-    for task in task_stores.load_all(root):
-        parsed = parse_id(task.tid)
-        if not parsed or parsed[1] != year:
-            continue
-        if parsed[0] == author or (parsed[0] is None and _counts(task, author, own)):
-            highest = max(highest, parsed[2])
-    # The copy's own folder too: it holds claims made while the shared checkout could not be found.
-    for folder in {claims or claims_folder(root), root / "memory" / "tasks" / CLAIMS}:
-        for claim in folder.iterdir() if folder.is_dir() else []:
-            parsed = parse_id(claim.name)
-            if parsed and parsed[1] == year and (parsed[0] == author or (parsed[0] is None and own == author)):
-                highest = max(highest, parsed[2])
-    return f"TASK-{author}-{year}-{highest + 1:04d}"
-
-
-def claim_id(root: Path, author: str, year: int) -> str:
-    """Take the next number atomically: an exclusive create of a claim file, retried on a clash.
-
-    Reading the highest number and then writing is a check-then-act race: concurrent sessions took
-    the same number before this existed, and again while each session copy had a claims folder of its
-    own. The folder is ignored by Git; a claim has to last until the task it numbers has reached every
-    other copy, so claims are never removed."""
-    claims = claims_folder(root)
-    claims.mkdir(parents=True, exist_ok=True)
-    ignore = claims / ".gitignore"
-    if not ignore.exists():
-        ignore.write_text("*\n", encoding="utf-8")
-    for _ in range(1000):
-        tid = next_id(root, author, year, claims)
-        try:
-            os.close(os.open(claims / tid, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            return tid
-        except FileExistsError:
-            continue
-    raise RuntimeError("could not claim a task number after 1000 attempts")
 
 
 # ---------------------------------------------------------------- the record
@@ -301,7 +217,10 @@ def create(root: Path, title: str, status: str = "inbox", priority: str = "norma
     probe = [f"TASK-{author}-0000-{n:04d}" for n in range(len(groups))]
     for n, (store, _refs) in enumerate(groups):
         refuse_memory_paths(store, render(n, probe)[0], "the new task")
-    ids = [claim_id(root, author, year or int(at[:4])) for _ in groups]
+    # Every number before the first record: an error of the reservation leaves nothing written.
+    taken = [take(root, author, year or int(at[:4]), offline) for _ in groups]
+    ids = [number.id for number in taken]
+    said += dict.fromkeys(note for number in taken for note in number.notes)
     paths: list[Path] = []
     for n, (store, _refs) in enumerate(groups):
         tid = ids[n]

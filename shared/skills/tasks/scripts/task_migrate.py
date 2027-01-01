@@ -30,7 +30,8 @@ import task_stores
 from task_git import conflicted, ready_to_write
 from task_history import apply_change, brain_author
 from task_migrate_lists import decide, file_hash, load_cleared, sort_items, write_list
-from task_new import ANCHORS, claim_id
+from task_new import ANCHORS
+from task_numbers import take
 from task_private import MEMORY_PATH, add_private, flags
 from task_records import FRONT_MATTER_RE, id_sort_key, load_tasks, move_record, set_fields, slugify, write_atomic
 from task_write import regenerate, stamp
@@ -147,19 +148,24 @@ def _outcome_part(body: str, tid: str, node: str) -> str:
     return body[:found.end()] + f"\n{prefix}" + (f" {text}" if text else "") + "\n\n" + rest[len(section):]
 
 
-def apply_split(root: Path, listing: dict, now: str | None) -> list[str]:
+def apply_split(root: Path, listing: dict, now: str | None, offline: bool = False) -> list[str]:
     author = brain_author(root)
     at, said = stamp(root, now)
     moves = []
     chosen = {item["id"]: task_stores.find(root, item["id"]) for item in listing["items"] if item["decision"] == "move"}
     _refuse_broken(list(chosen.values()), "split")
+    # Every number of every part before the first file is written: an error of a later reservation
+    # (M21, M23, M24) leaves nothing split, and the same list can be used again.
+    taken = {item["id"]: [take(root, author, int(at[:4]), offline) for _ in item["parts"]]
+             for item in listing["items"] if item["decision"] == "move"}
+    said += dict.fromkeys(note for parts in taken.values() for number in parts for note in number.notes)
     for item in listing["items"]:
         if item["decision"] != "move":
             said.append(f"held {item['id']}")
             continue
         task = chosen[item["id"]]
         text = task.path.read_text(encoding="utf-8")
-        ids = [claim_id(root, author, int(at[:4])) for _ in item["parts"]]
+        ids = [number.id for number in taken[item["id"]]]
         keep = [r for n, refs in _groups(root, task.refs()) if n in (None, item["keeps"]) for r in refs]
         what = "split: part of work for several projects (" + ", ".join(sorted([task.tid] + ids)) + ")"
         head, body = _body(text)
@@ -449,7 +455,8 @@ def run(args, root: Path) -> int:
             raise ValueError("a split follows a cleared list: run --dry-run, record the answers with --decide, "
                              "then --list FILE")
         else:
-            said = apply_split(root, load_cleared(Path(args.list), "split", "all", items), args.now)
+            said = apply_split(root, load_cleared(Path(args.list), "split", "all", items), args.now,
+                                args.offline)
     else:
         _, items = repo_items(root, args.repo)
         if args.dry_run:

@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-23T13:00:00+10:00
-updated: 2026-12-05T09:58:50+10:00
+updated: 2027-01-01T17:46:17+10:00
 owner: brain-owner
 skill_refs:
   - /shared/skills/manage-credentials
@@ -656,7 +656,8 @@ front matter, and `<brain_root>/memory/` is its own Git repository with an `orig
    `YYYY-...` timestamps and other upper-case placeholders as shipped, because each copy is
    filled when a task, contact or persona is made. Their `id` still loses its `template-` prefix:
    an id may exist only once across both repositories, and the skeleton keeps the original. The
-   next free task number is not stored anywhere: `tasks.py next-id` reads it from the records.
+   next task number is not stored in any file: `tasks.py` reserves it on the memory's remote, and
+   the first one of a year starts above every number it finds.
    In `memory/projects/brain-development/data/learning/index.md`, replace `FIRST_DIGEST_DUE` with
    the time seven days from now, in the same format: the first weekly learning digest is due then
    (`/shared/skills/learning-maintenance/`), and the daily due check (G.2) reads it from the

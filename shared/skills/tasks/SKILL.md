@@ -18,7 +18,7 @@ metadata:
     - /shared/skills/owner-board
     - /shared/skills/repository-preflight
   created: 2026-09-23T13:10:00+10:00
-  updated: 2027-01-01T13:03:39+10:00
+  updated: 2027-01-01T17:46:17+10:00
 ---
 
 # Tasks
@@ -59,12 +59,13 @@ checked out here is listed and never read or written. Every store has `inbox/`, 
 - Write the companion file `/memory/tasks/private/<task id>.md` for private notes about a task in
   a repository.
 - Update the state of a node a task references when its completion changes that node's reality.
-- `review`, `check` and `next-id` only read.
+- `review`, `check` and `next-id --look` only read.
 
 Not allowed: deleting a task record (cancel it and move it to `completed/`), creating a task for
 work finished in the same turn, giving a task a second owner, writing a `/memory/` path into a
 repository store, or committing (the conductor commits; in a repository, by that repository's Git
-rules, CONTRACT §16.3).
+rules, CONTRACT §16.3). It pushes two things only: the reservation of a task number (below) and a
+claim on a repository's card (procedure 4).
 
 ## Required inputs
 
@@ -88,13 +89,18 @@ rules, CONTRACT §16.3).
    ```
 
    - The identifier is `TASK-<author>-YYYY-NNNN`, the next number in this author's one sequence
-     across every store and the claims folder (claimed atomically). Every session copy of a
-     computer claims in one place, the shared checkout's `/memory/tasks/.claims/`, so two sessions
-     working at the same time never get the same number; when that checkout cannot be found, the
-     copy claims in its own memory. Two computers can still take the same number: the preflight's
-     duplicate check stops the second one's finish. A
-     legacy `TASK-YYYY-NNNN` keeps its form; this brain's legacy numbers count toward its
-     sequence, so a short number never means two tasks.
+     across every store. It is **reserved on the memory's remote before the record is written**:
+     a small commit pushed to `refs/brain/task-numbers/<author>/<year>`, so two sessions or two
+     computers that reserve are never given the same number. The number is also claimed on this
+     computer, in the shared checkout's `/memory/tasks/.claims/`. Without the remote (no network,
+     no right to push, `--offline`, a memory without a remote) only that claim is made, and the
+     output says so in a line beginning `number:`, with the reason: another computer may then
+     take the same number, the preflight stops the second finish, and `tasks.py renumber`
+     repairs it. A number that another computer first claimed without the remote can clash in
+     the same way, even with a reserved one, until its record has been fetched here or that
+     computer has reserved again. Tell the owner when a number you give him is claimed on this
+     computer only. A legacy `TASK-YYYY-NNNN` keeps its form; this brain's legacy numbers count
+     toward its sequence, so a short number never means two tasks.
    - The record goes into `store_for(first project)`: `inbox/` for `--status inbox` (the
      default), else `open/`. It carries `author`, `schedule` and `related_tasks`, and a first
      History entry naming the author.
@@ -222,6 +228,13 @@ python shared/skills/tasks/scripts/tasks.py release TASK-... [--note "..."]
   `do_now`, `add_note`), attributed to this brain. Screenshots go to `<store>/img/`.
 - A record with more than one `## History` heading is read as one History, and the next change
   merges them into one section, so a new entry always lands after every older one.
+- **A number used twice.** `tasks.py renumber TASK-... [--note "..."]` gives a task that has not
+  been pushed a new number: its file, `id`, History, private notes, `STATE.md` and the boards. It
+  works after the merge and in the middle of one. A task that is on origin keeps its number.
+  Every other mention of the old number in this session's changes is listed (`look at:`) and
+  **not** changed, because only you know which of the two tasks it means: change those that mean
+  this one (`tasks.py edit` for a field, an editor for prose), commit, tell whoever was told the
+  old number, and finish again. `--dry-run` shows what it would do.
 
 ### 5. Check and STATE.md
 
@@ -280,9 +293,11 @@ Each move keeps identifier and file name, adds `author`, an attributed entry and
 | `tasks.py remind --title T --on YYYY-MM-DD [--repeat-days N] ...` | A reminder for the owner (procedure 1a) |
 | `tasks.py check [--store LABEL]` | Record and store checks; exit code 1 on errors |
 | `tasks.py state [--store LABEL]` | Regenerate `STATE.md` |
-| `tasks.py next-id [--year] [--author]` | The next free number of an author |
+| `tasks.py next-id [--year] [--author]` | Reserves and prints the next number |
+| `tasks.py next-id --look` | Shows it without reserving |
 | `tasks.py new ...` | Procedure 1 |
 | `tasks.py done [--final]`, `do-now`, `note`, `edit`, `claim`, `release` | Procedure 4 |
+| `tasks.py renumber TASK [--file PATH] [--note TEXT] [--dry-run]` | A new number for a task that has not been pushed (procedure 4, "A number used twice") |
 | `tasks.py migrate ...` | Procedure 7 |
 | `scheduled_review.py [--register \| --status \| --unregister] [--no-notify] [--no-jobs]` | Read-only review with no model: writes the ignored `/temp/due.md` (opening with `## Reminders`: one line per due reminder, or `- none due`, or the store it could not read; then each repository compared with origin, tasks due in every store through `tasks.py review`, skill exchange, preflight), then runs the owner's **morning jobs** (below) and reports one line per job, and shows a desktop notification when something needs attention – the due reminders first, by title, at most three and then `and N more`, then the task count – a failed or timed-out job included. `--register` runs it daily at 07:00 from the operating system's scheduler – Windows Task Scheduler, a launchd agent on macOS, a systemd user timer on Linux (cron without systemd) – catching up after the computer was off except under cron, always from the shared checkout named in `/memory/OWNER.md`; `--status` shows it and `--unregister` removes it. Set up per computer in `/SETUP.md` G.2. Once registered, follow-up is real under CONTRACT §14. `--no-jobs` writes the report without the jobs |
 
@@ -294,6 +309,9 @@ records, atomic writes), `task_history.py` (author name, entries, `apply_change`
 `task_stores.py`, `task_state.py`, `task_git.py`, `task_write.py` (the change pipeline),
 `task_new.py`, `task_private.py` (companion file, `flags`), `task_check.py`, `task_claims.py`,
 `task_reminders.py` (the two fields and the reminder lines),
+`task_numbers.py` (the one way to take a number: the reservation, the claim on this computer
+and the turn), `task_counter.py` (the counter on the memory's remote), `task_remote.py` (one
+bounded, silent Git call, and what `origin` holds), `task_renumber.py` (`renumber`),
 `state_table.py` (review), `task_migrate.py` and `task_migrate_lists.py`.
 
 **Morning jobs.** Anything that should refresh once a day – a generated page, a snapshot, a
@@ -318,7 +336,11 @@ The jobs' timeouts together stay under the scheduler's limit on Windows (`EXECUT
 30 minutes; after changing it run `--register` again).
 
 Tests: `python -m unittest discover -s shared/skills/tasks/scripts/tests -v` (fictional brains
-`sam` and `bob`; the Git tests need `git`).
+`sam` and `bob`; the Git tests need `git`). The real run of the reservation, by hand and after
+every change to it: `python shared/skills/tasks/scripts/tests/real_run_numbers.py [--processes 2]
+[--each 3] [--lost 0.25]`: two computers and their session copies against throwaway remotes in
+the temporary folder, with lost replies; it refuses to start where it could reach live data, and
+proves its own clean-up.
 
 ## Outputs
 
@@ -332,8 +354,12 @@ regenerated board pages.
 Writes only inside task stores, `/memory/tasks/private/` and `/memory/tasks/migrations/`, the
 ignored `/memory/tasks/.claims/` of the shared checkout (from a session copy too), the
 ignored `/temp/migration/`, `/temp/due.md` and `/temp/morning/`, the state of nodes a task
-references, and (through the owner-board script) generated board pages. Reads Git state and
-fetches a repository's store branch; never commits, pushes or uses a credential of its own.
+references, (through the owner-board script) generated board pages, and the author's number
+counter and its local mirror in the memory's Git repository. Reads Git state and fetches a
+repository's store branch; never commits to a branch; pushes the author's number counter to the
+memory's remote, and a claim on a repository's card (procedure 4), with the Git access the
+repository already has, and uses no credential of its own. The reservation of a number never
+opens a sign-in (the fetch of `ready_to_write` and the push of a claim are as before).
 Checking an awaited external party uses that system's skill and its permissions; a write there
 still needs the target confirmed (CONTRACT §10.5).
 
@@ -352,6 +378,23 @@ still needs the target confirmed (CONTRACT §10.5).
 - A review that cannot reach the awaited system: leave the status, set a near `next_review`, and
   say so.
 - The board cannot be refreshed: the record stands, and the output names the command to run.
+- No number could be reserved on the memory's remote: the number is claimed on this computer
+  only, the task is written, and a line `number:` gives the reason; tell the owner.
+- The counter was missing on the memory's remote: it is made again, and the output says so.
+  A counter that is gone from the remote is made again from the records; a number that another
+  computer had reserved and not pushed may then be given twice.
+- Other reservations kept taking the next number until the time ran out: no record is
+  written; run the command again.
+- The counter cannot be read: nothing takes a number until the counter is mended: on the
+  owner's word, push one commit on top of its tip whose file `number` holds the highest number
+  given; `--offline` still claims on this computer.
+- `renumber` cannot check whether the task is on origin: nothing is changed; try again when
+  that repository can be read, or give `--offline` with the owner's agreement.
+- `renumber` could not rebuild a board: the record stands; press nothing on that page before
+  the command it names has run.
+- When the memory moves to another remote, its counters move with it, before anyone creates a
+  task there: in the memory `git fetch origin "refs/brain/*:refs/brain/*"`, then
+  `git push <new remote> "refs/brain/*:refs/brain/*"`.
 
 ## Logging behaviour
 
