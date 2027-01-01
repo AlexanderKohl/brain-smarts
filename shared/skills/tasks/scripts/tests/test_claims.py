@@ -2,8 +2,11 @@
 
 `SessionCopiesTest` runs it for real (SMART-RULE-0022): a throwaway brain with local bare remotes, two
 session copies made by `session.py start`, and processes of their own that claim at the same moment in
-both. It proves that the copies of one computer never give out a number twice; two computers still can,
-and the preflight's duplicate check catches that.
+both. It proves that the copies of one computer never give out a number twice by a claim alone; that two
+computers do not either is the reservation's work (test_numbers_take.py, test_claims_callers.py).
+
+Run from the brain root:
+    python -m unittest discover -s shared/skills/tasks/scripts/tests -p "test_claims.py"
 """
 import shutil
 import subprocess
@@ -16,10 +19,10 @@ from pathlib import Path
 from unittest import mock
 
 from brainfix import SCRIPTS, Brain, git
+from test_tasks import run
 
 import task_new  # noqa: E402
 
-SESSION = Path(__file__).resolve().parents[3] / "repository-preflight" / "scripts" / "session.py"
 WAIT_SECONDS = 60
 # Says it is ready, waits for the gate, then claims: every process starts claiming at the same moment.
 CLAIMER = """import sys, time
@@ -67,26 +70,9 @@ class SessionCopiesTest(unittest.TestCase):
         cls.addClassCleanup(cls.brain.close)
         cls.brain.add("open", "TASK-sam-2026-0007-water-the-ferns",
                        "---\nid: TASK-sam-2026-0007\ntype: task\nauthor: sam\n---\n")
-        (cls.brain.root / ".gitignore").write_text("memory/\nlibrary/\n", encoding="utf-8")
-        for name, repo in (("mechanics", cls.brain.root), ("memory", cls.brain.root / "memory")):
-            origin = cls.brain.tmp / f"{name}.git"
-            git(cls.brain.tmp, "init", "-q", "--bare", str(origin))
-            git(repo, "init", "-q")
-            git(repo, "add", "-A")
-            git(repo, "commit", "-q", "-m", "start")
-            git(repo, "remote", "add", "origin", str(origin))
-            git(repo, "push", "-q", "-u", "origin", "main")
-        cls.alpha, cls.beta = cls.start("alpha"), cls.start("beta")
+        cls.brain.publish()
+        cls.alpha, cls.beta = cls.brain.session_copy("alpha"), cls.brain.session_copy("beta")
         cls.shared_claims = cls.brain.store / ".claims"
-
-    @classmethod
-    def start(cls, name: str) -> Path:
-        folder = cls.brain.tmp / "sessions"
-        done = subprocess.run([sys.executable, str(SESSION), "--root", str(cls.brain.root), "start", name,
-                               "--sessions", str(folder)], capture_output=True, text=True, encoding="utf-8")
-        if done.returncode:
-            raise RuntimeError(done.stdout + done.stderr)
-        return folder / name
 
     def tearDown(self) -> None:
         for root in (self.brain.root, self.alpha, self.beta):
@@ -138,6 +124,29 @@ class SessionCopiesTest(unittest.TestCase):
         self.assertFalse(self.shared_claims.exists())
         # Found again: the numbers the copy took on its own still count in it.
         self.assertEqual(task_new.claim_id(self.alpha, "sam", 2026), "TASK-sam-2026-0011")
+
+    def test_t13_a_root_without_a_memory_claims_nothing_in_the_shared_checkout(self):
+        """T13, E13: a worktree of the mechanics alone is no brain with its memory, so it has no numbers."""
+        alone = self.brain.tmp / "mechanics-only"
+        git(self.brain.root, "worktree", "add", "-q", "--detach", str(alone))
+        self.addCleanup(git, self.brain.root, "worktree", "remove", "--force", str(alone))
+        refused = (f"{alone.as_posix()}/memory/tasks is not there: task numbers are kept only in a brain with "
+                   "its memory")
+
+        def take(*asked):
+            import task_numbers      # not there before the reservation is built: that is this case's red
+            return task_numbers.take(*asked)
+
+        for name, call in (("claim_id", task_new.claim_id), ("next_id", task_new.next_id), ("take", take)):
+            with self.subTest(name):
+                with self.assertRaises(ValueError) as stopped:
+                    call(alone, "sam", 2026)
+                self.assertEqual(str(stopped.exception).replace("\\", "/"), refused)
+                self.assertFalse(self.shared_claims.exists())
+                self.assertFalse((alone / "memory").exists())
+        code, out = run("next-id", "--year", "2026", cwd=alone)
+        self.assertEqual((code, "task store not found" in out), (2, True), out)
+        self.assertFalse((alone / "memory").exists())
 
 
 if __name__ == "__main__":
