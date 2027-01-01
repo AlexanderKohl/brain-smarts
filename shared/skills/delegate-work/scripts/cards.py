@@ -22,6 +22,7 @@ from pathlib import Path
 from delegation import (parse_front_matter, render_front_matter, sections, has_content, template_body, resolve,
                         root_path, within, run_dir, load, now_stamp, discover_root, RUNS_SUBDIR,
                         SKILL_PATH)
+from packet_text import card_slug, read_inline_risks
 
 CARDS_SUBDIR = Path("temp") / "delegation" / "cards"
 REQUIRED_CARD_SECTIONS = ["Intent", "Surface", "Contract", "Examples", "Unhappy paths", "Sequences and state",
@@ -120,6 +121,7 @@ def split_front_matter(raw: str) -> tuple[dict, str]:
     if not match:
         return {}, raw
     fields, _ = parse_front_matter("---\n" + match.group(1) + "\n---\n")
+    read_inline_risks(fields, match.group(1))
     return fields, raw[match.end():]
 
 
@@ -568,11 +570,6 @@ def frozen_errors(root: Path, packet: dict) -> list[str]:
 # ---------------------------------------------------------------- commands
 
 
-def _slug(title: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-")
-    return slug or "card"
-
-
 def cmd_new_card(args) -> int:
     root = discover_root(args.root)
     stamp = now_stamp(args.now)
@@ -581,7 +578,7 @@ def cmd_new_card(args) -> int:
     parent = args.parent
     if parent is None:
         parent = _load(run / "RUN.md")[0].get("parent")
-    card_id = "CARD-" + stamp[:19].replace("-", "").replace(":", "").replace("T", "-") + "-" + _slug(args.title)
+    card_id = "CARD-" + stamp[:19].replace("-", "").replace(":", "").replace("T", "-") + "-" + card_slug(args.title)
     path = root / CARDS_SUBDIR / f"{card_id}.md"
     try:
         display = root_path(path, root)

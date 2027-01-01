@@ -1,9 +1,14 @@
-"""Text that delegation.py new-packet writes into a packet body: the Check level paragraph and the
-worker instructions. Moved out of delegation.py to keep that file under 800 lines; the functions
-read only their arguments. Standard library only.
+"""Text helpers of delegation.py and cards.py: what new-packet writes into a packet body (the Check
+level paragraph and the worker instructions) and how front-matter values and card titles are read.
+Moved here to keep those files under 800 lines; the functions read only their arguments. Standard
+library only.
 """
 
 from __future__ import annotations
+
+import re
+
+RISK_LINE_RE = re.compile(r"^risk_areas[ \t]*:(.*)$", re.MULTILINE)
 
 CHECK_LEVEL_TEXT = {
     "none": "`none`: this packet changes no code.",
@@ -80,3 +85,30 @@ def worker_instructions(fields: dict, result_ref: str) -> str:
         lines.append(f"11. The card is frozen: build what it says at hash {fields.get('card_hash')}; when it "
                      "leaves something undecided, use status question (item 8), never a silent choice.")
     return "\n".join(lines)
+
+
+def unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        # `quote` escapes a backslash and a double quote inside double quotes; reverse exactly those two.
+        return re.sub(r'\\([\\"])', r"\1", value[1:-1]) if value[0] == '"' else value[1:-1]
+    return value
+
+
+def read_inline_risks(fields: dict, block: str) -> None:
+    """`risk_areas: [a, "b"]` is the same list as the block form; a quoted whole value stays text.
+
+    Only this card field: the shared reader keeps such a value as text for packets and results.
+    """
+    lines = RISK_LINE_RE.findall(block)
+    value = lines[-1].strip() if lines else ""
+    if not (isinstance(fields.get("risk_areas"), str) and value.startswith("[") and value.endswith("]")):
+        return
+    items = [item.strip() for item in value[1:-1].split(",")]
+    if items[-1] == "":  # `[ ]` and a trailing comma
+        items.pop()
+    fields["risk_areas"] = [unquote(item) for item in items]
+
+
+def card_slug(title: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-")
+    return slug or "card"
