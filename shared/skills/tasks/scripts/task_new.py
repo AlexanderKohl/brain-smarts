@@ -1,16 +1,18 @@
 """Creating tasks: the next identifier, the record from the template, and the store it goes in.
 
     next_id(root, author, year)   the highest number of that author and year, plus one
-    claim_id(root, author, year)  the same, taken atomically under /memory/tasks/.claims/
+    claim_id(root, author, year)  the same, taken atomically in the claims folder
+    claims_folder(root)           that folder: one for every session copy of this computer
     create(root, title, ...)      one task per project, each in store_for(project) (P10)
 
 **Numbers.** A new identifier is TASK-<author>-YYYY-NNNN, the next in that author's one sequence
-across every reachable store and the claims folder (one for the brain, keyed by the full
-identifier). A legacy TASK-YYYY-NNNN counts toward an author's sequence when its record's
-`author` is that author, and, for a record in this brain's memory that has no `author` yet,
-toward this brain's own sequence: those records are this brain's, so its new numbers continue
-from its highest existing one. A repository not checked out may hold a higher number; the
-preflight's duplicate check catches a clash.
+across every reachable store and the claims folder (keyed by the full identifier). The claims
+folder is the shared checkout's /memory/tasks/.claims/, found from any session copy, because Git
+ignores it and each copy would otherwise have its own. A legacy TASK-YYYY-NNNN counts toward an
+author's sequence when its record's `author` is that author, and, for a record in this brain's
+memory that has no `author` yet, toward this brain's own sequence: those records are this brain's,
+so its new numbers continue from its highest existing one. Another computer, or a repository not
+checked out, may hold a higher number; the preflight's duplicate check catches a clash.
 
 **Several projects.** Work for several projects becomes one task per project, each in its own
 store, each listing the others in `related_tasks`, each with a History entry naming the split.
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +47,7 @@ from task_write import refuse_memory_paths, regenerate, stamp
 
 NEW_STATUSES = ("inbox", "ready", "in_progress", "waiting", "scheduled", "blocked")
 CLAIMS = ".claims"
+PREFLIGHT_SCRIPTS = Path(__file__).resolve().parents[2] / "repository-preflight" / "scripts"
 TEMPLATE = Path("templates") / "TASK_TEMPLATE.md"
 SKELETON_TEMPLATE = Path(__file__).resolve().parents[3] / "templates" / "memory-skeleton" / "tasks" / TEMPLATE
 PLACEHOLDER_OWNERS = {"", "OWNER_SHORT_NAME", "null"}
@@ -92,7 +96,29 @@ def _counts(task, author: str, own: str | None) -> bool:
     return own == author and task.store is not None and task.store.kind != "repository"
 
 
-def next_id(root: Path, author: str, year: int) -> str:
+def claims_folder(root: Path) -> Path:
+    """Where every session copy of this computer claims its numbers: the shared checkout's memory.
+
+    `session.shared_root` finds it, as for session.py itself (SMART-RULE-0018). When it finds none
+    (a checkout that has gone), or `root` is not a Git checkout itself (a trial brain in a folder of
+    another brain, whose numbers are not its own), the brain at `root` claims in its own memory."""
+    own = root / "memory" / "tasks" / CLAIMS
+    if not (root / ".git").exists():
+        return own
+    if str(PREFLIGHT_SCRIPTS) not in sys.path:
+        sys.path.append(str(PREFLIGHT_SCRIPTS))
+    try:
+        import session
+        shared = session.shared_root(root)
+    except (ImportError, OSError):
+        return own
+    if shared is None or not (shared / "CONTRACT.md").is_file() or not (shared / "memory" / "tasks").is_dir():
+        return own
+    return shared / "memory" / "tasks" / CLAIMS
+
+
+def next_id(root: Path, author: str, year: int, claims: Path | None = None) -> str:
+    """The next free number. `claims` is the claims folder when the caller has found it already."""
     try:
         own = brain_author(root)
     except ValueError:
@@ -104,9 +130,9 @@ def next_id(root: Path, author: str, year: int) -> str:
             continue
         if parsed[0] == author or (parsed[0] is None and _counts(task, author, own)):
             highest = max(highest, parsed[2])
-    claims = root / "memory" / "tasks" / CLAIMS
-    if claims.is_dir():
-        for claim in claims.iterdir():
+    # The copy's own folder too: it holds claims made while the shared checkout could not be found.
+    for folder in {claims or claims_folder(root), root / "memory" / "tasks" / CLAIMS}:
+        for claim in folder.iterdir() if folder.is_dir() else []:
             parsed = parse_id(claim.name)
             if parsed and parsed[1] == year and (parsed[0] == author or (parsed[0] is None and own == author)):
                 highest = max(highest, parsed[2])
@@ -116,16 +142,17 @@ def next_id(root: Path, author: str, year: int) -> str:
 def claim_id(root: Path, author: str, year: int) -> str:
     """Take the next number atomically: an exclusive create of a claim file, retried on a clash.
 
-    Reading the highest number and then writing is a check-then-act race: concurrent sessions in
-    one checkout took the same number before this existed. The claims folder is ignored by Git;
-    a claim only has to outlive the moment between choosing and writing."""
-    claims = root / "memory" / "tasks" / CLAIMS
+    Reading the highest number and then writing is a check-then-act race: concurrent sessions took
+    the same number before this existed, and again while each session copy had a claims folder of its
+    own. The folder is ignored by Git; a claim has to last until the task it numbers has reached every
+    other copy, so claims are never removed."""
+    claims = claims_folder(root)
     claims.mkdir(parents=True, exist_ok=True)
     ignore = claims / ".gitignore"
     if not ignore.exists():
         ignore.write_text("*\n", encoding="utf-8")
     for _ in range(1000):
-        tid = next_id(root, author, year)
+        tid = next_id(root, author, year, claims)
         try:
             os.close(os.open(claims / tid, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
             return tid

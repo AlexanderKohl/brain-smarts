@@ -18,7 +18,7 @@ metadata:
     - /shared/skills/owner-board
     - /shared/skills/repository-preflight
   created: 2026-09-23T13:10:00+10:00
-  updated: 2026-11-22T10:46:45+10:00
+  updated: 2027-01-01T13:03:39+10:00
 ---
 
 # Tasks
@@ -88,7 +88,11 @@ rules, CONTRACT §16.3).
    ```
 
    - The identifier is `TASK-<author>-YYYY-NNNN`, the next number in this author's one sequence
-     across every store and the claims folder `/memory/tasks/.claims/` (claimed atomically). A
+     across every store and the claims folder (claimed atomically). Every session copy of a
+     computer claims in one place, the shared checkout's `/memory/tasks/.claims/`, so two sessions
+     working at the same time never get the same number; when that checkout cannot be found, the
+     copy claims in its own memory. Two computers can still take the same number: the preflight's
+     duplicate check stops the second one's finish. A
      legacy `TASK-YYYY-NNNN` keeps its form; this brain's legacy numbers count toward its
      sequence, so a short number never means two tasks.
    - The record goes into `store_for(first project)`: `inbox/` for `--status inbox` (the
@@ -326,6 +330,7 @@ regenerated board pages.
 ## Permissions
 
 Writes only inside task stores, `/memory/tasks/private/` and `/memory/tasks/migrations/`, the
+ignored `/memory/tasks/.claims/` of the shared checkout (from a session copy too), the
 ignored `/temp/migration/`, `/temp/due.md` and `/temp/morning/`, the state of nodes a task
 references, and (through the owner-board script) generated board pages. Reads Git state and
 fetches a repository's store branch; never commits, pushes or uses a credential of its own.
