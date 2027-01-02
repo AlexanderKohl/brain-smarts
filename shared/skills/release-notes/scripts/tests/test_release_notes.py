@@ -72,6 +72,12 @@ class Brain(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "--short", "HEAD"],
                               capture_output=True, text=True).stdout.strip()
 
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = rn.main(["--root", str(self.root), *argv])
+        return code, out.getvalue()
+
     def note(self, project, slug, v, commits=()):
         path = rn.new_note(self.cfg, self.cfg.projects[project], slug, slug.title(), commits=list(commits))
         front, body = rn.read_front(path)
@@ -288,12 +294,6 @@ class BrokenNotes(Brain):
         text = "---\n" + front + "\n---\n\nWhat they see.\n"
         path.write_bytes(text.replace("\n", newline).encode("utf-8"))
         return path
-
-    def run_main(self, *argv):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = rn.main(["--root", str(self.root), *argv])
-        return code, out.getvalue()
 
     def test_check_names_every_failing_note_with_file_line_and_problem(self):
         self.broken("colon", "title: Colon\nkind: changed\nvisibility: undecided\nlook_out_for: Check: the total")
@@ -550,6 +550,77 @@ class RepositoryDefinition(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertTrue((self.root / "memory" / "projects" / "orchard" / "release-notes" / "unreleased" / "frost.md").is_file())
         self.assertFalse((self.repo / "release-notes" / "unreleased" / "frost.md").exists())
+
+
+class OutdatedCheckout(Brain):
+    """A page built from a project folder that is behind its remote would lose the releases that
+    folder has not got, so the page is left as it is and the output says why."""
+
+    def setUp(self):
+        super().setUp()
+        base = Path(self.tmp.name)
+        self.remote = base / "remote.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.repo), str(self.remote)], check=True, capture_output=True)
+        git(self.repo, "remote", "add", "origin", str(self.remote))
+        self.other = base / "other"
+        subprocess.run(["git", "clone", "-q", "-b", "dev", str(self.remote), str(self.other)], check=True, capture_output=True)
+        git(self.other, "config", "user.email", "tester@localhost")
+        git(self.other, "config", "user.name", "Example Tester")
+        config = json.loads(self.cfg.path.read_text(encoding="utf-8"))
+        del config["projects"][0]["local_refs"]
+        self.cfg.path.write_text(json.dumps(config), encoding="utf-8")
+        self.cfg = rn.Config(self.root)
+        self.cfg.pages_dir.mkdir(parents=True)
+        self.page = self.cfg.pages_dir / "team.html"
+        self.page.write_text("the whole page", encoding="utf-8")
+
+    def release_elsewhere(self):
+        folder = self.other / "release-notes" / "released" / "1.1.0"
+        folder.mkdir(parents=True)
+        (folder / "release.json").write_text('{"version": "1.1.0", "date": "2026-01-02"}', encoding="utf-8")
+        git(self.other, "add", ".")
+        git(self.other, "commit", "-q", "-m", "release")
+        git(self.other, "push", "-q", "origin", "dev")
+
+    def test_a_folder_missing_a_release_leaves_the_page_and_says_so(self):
+        self.release_elsewhere()   # never fetched here: the build has to ask the remote
+        code, out = self.run_main("build")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.page.read_text(encoding="utf-8"), "the whole page")
+        self.assertIn("left team as it is", out)
+        self.assertIn("app is behind", out)
+
+    def test_the_same_folder_brought_up_to_date_builds_the_page(self):
+        self.release_elsewhere()
+        git(self.repo, "pull", "-q", "--ff-only", "origin", "dev")
+        code, out = self.run_main("build")
+        self.assertEqual(code, 0)
+        self.assertIn("1.1.0", self.page.read_text(encoding="utf-8"))
+        self.assertNotIn("left team", out)
+
+    def test_being_behind_by_other_work_only_still_builds_the_page(self):
+        (self.other / "code.txt").write_text("code", encoding="utf-8")
+        git(self.other, "add", ".")
+        git(self.other, "commit", "-q", "-m", "code only")
+        git(self.other, "push", "-q", "origin", "dev")
+        self.run_main("build")
+        self.assertNotEqual(self.page.read_text(encoding="utf-8"), "the whole page")
+
+    def test_a_remote_that_cannot_be_reached_leaves_the_page(self):
+        git(self.repo, "remote", "set-url", "origin", str(Path(self.tmp.name) / "gone.git"))
+        code, out = self.run_main("build")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.page.read_text(encoding="utf-8"), "the whole page")
+        self.assertIn("could not be compared", out)
+
+    def test_a_project_that_is_not_checked_out_leaves_the_page(self):
+        config = json.loads(self.cfg.path.read_text(encoding="utf-8"))
+        config["projects"][0]["repo"] = "not-here"
+        self.cfg.path.write_text(json.dumps(config), encoding="utf-8")
+        code, out = self.run_main("build")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.page.read_text(encoding="utf-8"), "the whole page")
+        self.assertIn("not checked out here", out)
 
 
 if __name__ == "__main__":

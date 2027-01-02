@@ -24,7 +24,7 @@ metadata:
     - /library/skills/ui-mockup
     - /shared/skills/owner-board
   created: 2026-09-25T13:31:04+10:00
-  updated: 2026-12-15T06:53:16+10:00
+  updated: 2027-01-02T18:51:54+10:00
 ---
 
 # Release Notes
@@ -108,7 +108,9 @@ The owner's configuration, `/memory/skills/release-notes/config/release-notes.js
     `/release-notes`), which renders `released/` for the environment it runs in.
 - **pages** – the team pages. One page can show several projects to the same readers; `build`
   writes one file per environment (`<id>.testing.html`, `<id>.production.html`) and `<id>.html`
-  as the production view, under `pages_dir`.
+  as the production view, under `pages_dir`. A page is left as it is, and the output says so, when
+  this computer's folder of a git project on it is missing, lacks a release its remote has, or
+  cannot be compared with its remote: bring the folder up to date, then run `build` again.
 
 **A project the repository defines itself.** A project repository whose board is shared
 (CONTRACT section 16.2) keeps its own release-notes projects in `brain/status/release-notes.json`,

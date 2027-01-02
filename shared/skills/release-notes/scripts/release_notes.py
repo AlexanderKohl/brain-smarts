@@ -519,11 +519,41 @@ def retire_cards(cfg: Config, project: dict, version: str, env: str, dry_run: bo
     return report
 
 
-def build(cfg: Config) -> list[Path]:
-    """The team pages, per environment; `<id>.html` is the production view."""
+FETCH_SECONDS = 60
+
+
+def missing_releases(cfg: Config, project: dict) -> str | None:
+    """Why this computer's folder of a project cannot be trusted to hold every release, or None.
+    A page built from a folder behind its remote loses the releases the folder has not got. Only
+    commits that touch `released/` count: being behind by other work changes no page. A remote
+    that cannot be asked is a reason too, since nothing then says the folder is whole."""
+    if project["kind"] != "git":
+        return None
+    repo = cfg.repo(project)
+    if not repo.is_dir():
+        return "%s is not checked out here" % project["id"]
+    try:
+        if not project.get("local_refs"):
+            subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", project["development"]], check=True,
+                           capture_output=True, timeout=FETCH_SECONDS, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        released = cfg.inside(project, "released").relative_to(repo).as_posix()
+        behind = git(repo, "rev-list", "--count", "HEAD.." + ref(project, "development"), "--", released).strip()
+    except (Refused, subprocess.SubprocessError, OSError, ValueError):
+        return "%s could not be compared with its remote" % project["id"]
+    return None if behind == "0" else "%s is behind its remote by %s commit(s) that change its releases" % (project["id"], behind)
+
+
+def build(cfg: Config, kept: list | None = None) -> list[Path]:
+    """The team pages, per environment; `<id>.html` is the production view. A page is left as it
+    is, with a line in `kept`, when a project on it may lack a release here (missing_releases)."""
     written = []
     cfg.pages_dir.mkdir(parents=True, exist_ok=True)
     for page_cfg in cfg.pages:
+        reasons = [why for why in (missing_releases(cfg, cfg.projects[pid]) for pid in page_cfg["projects"]) if why]
+        if reasons:
+            if kept is not None:
+                kept.append("left %s as it is: %s" % (page_cfg["id"], "; ".join(reasons)))
+            continue
         rels = []
         for pid in page_cfg["projects"]:
             project = cfg.projects[pid]
@@ -647,8 +677,11 @@ def main(argv=None) -> int:
             if args.cmd == "build":
                 for line in skipped_lines(cfg):
                     print(line)
-            for w in build(cfg):
+            kept: list = []
+            for w in build(cfg, kept):
                 print("wrote " + str(w))
+            for line in kept:
+                print(line)
     except (Refused, KeyError) as err:
         print("release-notes: " + str(err), file=sys.stderr)
         return 2
