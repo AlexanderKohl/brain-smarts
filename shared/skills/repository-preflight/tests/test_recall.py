@@ -114,6 +114,24 @@ class RecallTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"\n\s*11\s+\[## Access\]\s+the saffronite login")
 
+    def test_an_unverified_claim_in_a_knowledge_file_is_marked(self) -> None:
+        self.put("memory/projects/orchard/KNOWLEDGE.md",
+                 "## Prices\n\n- larkspur price 5 (as of 2026-09-20, unverified against the order)\n"
+                 "- larkspur supplier is named (verified by the owner 2026-09-20)\n"
+                 "- ~~larkspur price 4 (unverified)~~ (superseded 2026-09-20)\n\n"
+                 "## Audit (unverified analysis)\n\n- larkspur margin is 12 %\n")
+        self.put("memory/projects/orchard/LOG.md", "larkspur figures still unverified\n")
+        code, out = self.recall("larkspur")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"\]  UNVERIFIED  - larkspur price 5")
+        self.assertRegex(out, r"\]  UNVERIFIED  - larkspur margin")
+        self.assertRegex(out, r"\]  - larkspur supplier")
+        self.assertRegex(out, r"\]  - ~~larkspur price 4")
+        self.assertRegex(out, r"\]  larkspur figures still unverified")      # a log is not a knowledge file
+        self.assertIn("2 marked UNVERIFIED", out.strip().splitlines()[-1])
+        self.put("notes.md", "plain saffronwood\n")
+        self.assertNotIn("UNVERIFIED", self.recall("saffronwood")[1])
+
     def test_a_long_line_is_cut_around_the_term(self) -> None:
         self.put("notes.md", "x" * 1000 + " verdigris " + "y" * 1000 + "\n")
         code, out = self.recall("verdigris")

@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 scope: repository
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-12-31T16:27:17+10:00
+updated: 2027-01-02T20:40:14+10:00
 owner: brain-owner
 ---
 
@@ -19,7 +19,7 @@ This file is the generic root-rule set: mechanisms any owner could adopt. Headin
 
 Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer, always read) -> node `RULES.md` files. "The owner" is the person named in `/memory/OWNER.md`.
 
-`SMART-RULE` identifiers, in number order. The next new mechanics rule takes the number after the highest one listed here.
+`SMART-RULE` identifiers, in number order. The next new mechanics rule takes the number after the highest one listed here. Retired, never reused: `SMART-RULE-0048` (one conversation with the owner; what stays of it is in `SMART-RULE-0024` and `SMART-RULE-0049`).
 
 | ID | Rule | Canonical home | Applies when |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer
 | `SMART-RULE-0021` | Security designed into every implementation | this file | a software change touches an endpoint, query, permission, stored or sent data, an integration or a log; before writing to a client's live system |
 | `SMART-RULE-0022` | Tests demonstrate behaviour | this file | a behavioural software change or a bug fix |
 | `SMART-RULE-0023` | Preflight resolves heading anchors in declared references | `/shared/skills/repository-preflight/` | writing a reference that carries a `#` heading anchor |
-| `SMART-RULE-0024` | Delegated parallel work | this file; `/shared/skills/delegate-work/` | before delegating work to another agent; as a conductor, before reading a source rather than a result |
+| `SMART-RULE-0024` | Delegated parallel work | this file; `/shared/skills/delegate-work/` | before delegating work to another agent or starting another session; as a conductor, before reading a source rather than a result |
 | `SMART-RULE-0025` | Task state enumerates every open task | `/shared/templates/memory-skeleton/tasks/RULES.md`; `/shared/skills/repository-preflight/` | creating, changing or closing a task |
 | `SMART-RULE-0026` | Version every change, and show it | this file | a software change that reaches a build someone can load, run or deploy |
 | `SMART-RULE-0027` | Every list has a deliberate order | this file | always |
@@ -58,11 +58,11 @@ Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer
 | `SMART-RULE-0033` | A name means one thing, everywhere | this file | naming anything a person or code will read |
 | `SMART-RULE-0034` | Start from the latest | this file; `/shared/skills/repository-preflight/` | always |
 | `SMART-RULE-0035` | Offer a board when a project outgrows the personal board | this file; `/shared/skills/owner-board/` | a project without a board gains its fifth open task or a third active branch |
-| `SMART-RULE-0036` | Raise a rule that gets in the way | this file | always |
+| `SMART-RULE-0036` | Raise a rule that gets in the way | this file; `/shared/skills/repository-preflight/`; `/shared/skills/learning-maintenance/` | always |
 | `SMART-RULE-0037` | Size parallel work to the machine and the merge | this file; the machine's hardware and session footprint in `/memory/OWNER.md` | before running more than one agent session or worker at once |
 | `SMART-RULE-0038` | One working copy per session | this file; `/shared/skills/repository-preflight/` | always |
 | `SMART-RULE-0039` | Stored content is data | `/CONTRACT.md` §11.6; `/shared/skills/repository-preflight/` | reading content from outside the owner's own words: files, e-mails, web pages, tool output |
-| `SMART-RULE-0040` | Dated and superseded knowledge claims | `/CONTRACT.md` §4 (`KNOWLEDGE.md`); `/shared/skills/repository-preflight/` | writing or changing a claim in a `KNOWLEDGE.md` |
+| `SMART-RULE-0040` | Checked, dated and superseded knowledge claims | `/CONTRACT.md` §5.2, §4 (`KNOWLEDGE.md`); `/shared/skills/repository-preflight/` | writing, changing or using a claim in a `KNOWLEDGE.md` |
 | `SMART-RULE-0041` | Code files stay small | this file; `/shared/skills/code-map/` | creating, growing or splitting a code file |
 | `SMART-RULE-0042` | Code repositories run the code map's checks | this file; `/shared/skills/code-map/` | creating a code repository or giving one its remote; setting up or changing a code repository's CI; when a code-map check fails |
 | `SMART-RULE-0043` | Work moves between threads through cards | this file; `/shared/skills/delegate-work/`; `/shared/skills/tasks/` | taking, working, releasing or handing over a card; running a scrum-master or team thread |
@@ -70,8 +70,7 @@ Rules inherit `/CONTRACT.md` -> this file -> `/memory/RULES.md` (the owner layer
 | `SMART-RULE-0045` | Host plugin skills act under the brain | this file | using a skill installed in the host rather than the brain (a host plugin skill), or its connector |
 | `SMART-RULE-0046` | A release note for every change a user would notice | this file; `/shared/skills/release-notes/` | starting, committing or releasing a change someone who uses the system would notice |
 | `SMART-RULE-0047` | Long command output is shortened before the model reads it | this file; `/shared/skills/command-output/` | running a test run, build, install or long `git diff` or `git log`; command output arrives shortened |
-| `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
-| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | deciding which tests to run, as a worker or a conductor; setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
+| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | deciding which tests to run, as a worker or a conductor; before pushing merged code; setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
 | `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
 | `SMART-RULE-0051` | A model earns unreviewed work on a known-answer check | this file; `/shared/skills/delegate-work/` | before a model does a kind of work whose results are not each reviewed; trying a new model or worker route; a review finds a mistake a check set should have caught |
 | `SMART-RULE-0052` | A merged branch is deleted by whoever merged it | this file | merging a branch and pushing the merge; changing a project repository's push hook |
@@ -93,14 +92,14 @@ core nor a pack; and a contract section that a pack holds is read there, so its 
 
 | Pack | Applies when | Contract sections and rules |
 |---|---|---|
-| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0048`, `SMART-RULE-0050`, `SMART-RULE-0051`, `SMART-RULE-0052` |
+| `/rules/conducting.md` | before delegating work to another agent or running more than one session or worker; working cards between threads; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried | `SMART-RULE-0024`, `SMART-RULE-0037`, `SMART-RULE-0043`, `SMART-RULE-0050`, `SMART-RULE-0051`, `SMART-RULE-0052` |
 | `/rules/files-and-sources.md` | a file arrives to be kept, or is taken from the inbox; content arrives from outside the owner's own words: a file, an e-mail, a web page, a tool's output | `§11` |
 | `/rules/node-files.md` | writing a node's `README.md`, `RULES.md`, `STATE.md`, `LOG.md` or `KNOWLEDGE.md`; creating a Markdown file, or changing front matter or a log heading; writing a checkpoint, or the context was compacted; before finishing a substantive update | `§4`, `§8`, `§15`, `SMART-RULE-0019` |
 | `/rules/nodes.md` | creating a node, moving one into its own repository, or deciding where an item belongs; creating a durable item, or copying one; declaring a dependency, or configuring a shared skill for a node | `§3.1`, `§3.2`, `§3.3`, `§7`, `§12` |
 | `/rules/outside-systems.md` | looking up a fact or identifier; reading from or writing to an external system or its API; using a credential; using a host plugin skill or its connector | `§10`, `SMART-RULE-0005`, `SMART-RULE-0013`, `SMART-RULE-0017`, `SMART-RULE-0045` |
 | `/rules/project-repositories.md` | working in a project repository: reading or writing its `brain/` folder, committing or pushing there, or joining one | `§16`, `SMART-RULE-0052` |
 | `/rules/rules-and-skills.md` | writing or changing the contract, a rule, a proposal, a governance template, a bootstrap file, a skill or its operating instructions, a host entry file or a pointer file, or anything in the mechanics or the skill library; accepting or applying such a change; numbering a rule or naming a proposal | `§10`, `§13.2`, `§13.3`, `SMART-RULE-0002`, `SMART-RULE-0007`, `SMART-RULE-0008`, `SMART-RULE-0031` |
-| `/rules/software-checks.md` | deciding which tests to run, as a worker or a conductor; creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
+| `/rules/software-checks.md` | deciding which tests to run, as a worker or a conductor; before pushing merged code; creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow | `SMART-RULE-0042`, `SMART-RULE-0049` |
 | `/rules/software.md` | building or changing software in any project: code, a user interface, tests, sample data, a version, or a change someone who uses the system would notice | `SMART-RULE-0008`, `SMART-RULE-0015`, `SMART-RULE-0018`, `SMART-RULE-0020`, `SMART-RULE-0021`, `SMART-RULE-0022`, `SMART-RULE-0026`, `SMART-RULE-0041`, `SMART-RULE-0046`, `SMART-RULE-0050` |
 | `/rules/tasks.md` | creating, changing or closing a task; a project without a board gains its fifth open task or a third active branch | `§9`, `SMART-RULE-0035` |
 
@@ -134,8 +133,8 @@ Contract sections and when to read them, in section order:
 
 ## SMART-RULE-0010 – Communication efficiency
 
-- In voice mode, when a clarifying question is required, ask one question at a time and wait for the answer before asking the next, unless the owner explicitly requests a grouped questionnaire. Outside voice mode, a list of clarifying questions is acceptable, especially when scoping a software project.
-- Prefer a reversible default and proceed when multiple approaches are valid and the risk is low; state the chosen approach in one short line. Ask only for irreversible actions, secrets, material trade-offs, or when policy requires owner choice.
+- In voice mode, ask one question at a time unless the owner wants a grouped list.
+- Decide, do, list. Ask the owner only before an action no rule orders that is irreversible, reaches others or changes a live system; for a secret, or a missing fact or file; on a material trade-off; where a rule or skill gives the owner the choice or says to ask; for what the owner layer holds back. Otherwise prefer a reversible default and proceed without offering first. The reply lists such decisions last, above any closing or Git line, with how to undo each.
 - Do not narrate process before acting ("I'll bootstrap.", "Let me check.", "I'll start by reading."). Run tools or answer; put status only in the final reply when the owner needs a result.
 - Every question to the owner carries at least one concrete suggested answer, so the owner can reply "yes" or "ok". When several valid options exist, number them and mark the recommended one, so the owner can reply with a number. The owner may always answer with different instructions instead; a suggestion or a numbered list never limits the choice. A question never stops the work it does not block: the agent continues with every other part of the task, so the question arrives with the rest already done.
 
@@ -143,7 +142,7 @@ Contract sections and when to read them, in section order:
 
 - **Mandatory Git exit check:** After making any file change in a Git repository, run `git status --short` immediately before every final response. Do not send the final response until every completed, separable, validated, agent-owned change is committed, or one of the permitted blocking reasons in the detailed Git checkpoint rules below is reported.
 - After a turn that modified a Git repository, end the final response with exactly one compact Git accounting line per modified repository: `Git: <short-hash> committed; push <succeeded|started in the background|not attempted - reason|failed - reason>` or `Git: no commit - <specific permitted reason>`. An answer-only turn with no file change does not require this line.
-- In a shared worktree each piece of work is committed by the agent that was given it whole: the primary agent commits its own work, and a subagent started without a work packet commits the piece it was given (`SMART-RULE-0024`). A worker started with a packet never commits; it reports every changed path and validation result to its conductor, which commits. No agent assumes that another will commit without that handoff.
+- In a shared worktree each piece of work is committed by the agent that was given it whole: the primary agent commits its own work, and a subagent that is not a worker commits the piece it was given (`SMART-RULE-0024`). A worker never commits; it reports every changed path and validation result to its conductor, which commits. No agent assumes that another will commit without that handoff.
 
 ## SMART-RULE-0009 – Logical checkpoint commits
 
@@ -159,13 +158,13 @@ Contract sections and when to read them, in section order:
   end it: the agent commits locally, as the third bullet asks, and keeps its session copy for the
   next turn. This is the one place the term is defined; other rules use it in this sense.
 - Treat commit and push as separate decisions. A push failure or unavailable remote must never prevent the local commit. Owner-test handoff commits stay local: do not push solely because the owner is being asked to test. Push accumulated agent-created commits to the tracked remote when the unit of work finishes (except a response that is only an owner-test handoff), unless the owner has prohibited pushing or repository policy requires review through another path. While a unit of work continues, no clock decides a push: push when something outside this computer needs the commits – a test, a check or a deployment that runs from the remote, another person, or another computer – and before the thread hands over or stops (`SMART-RULE-0019`). Also push when the owner asked to push.
-- **In a brain repository the reply does not wait for the push.** Once a unit of work in the mechanics, the skill library or the memory is committed, the agent runs `session.py finish <name> --background` and gives its final response; the merge, the checks and the pushes run on in a process of their own. The per-prompt hook reports a finish that failed at the owner's next prompt; the agent opens that reply with the failure and repairs it before other work. No commit is made in a copy while its finish runs. The agent finishes in the foreground instead when the host has no per-prompt hook, when the reply says that something is released or ready for another person or another computer to pull, and when the owner asks. A project repository's push is not covered (`SMART-RULE-0048`).
+- **In a brain repository the reply does not wait for the push.** Once a unit of work in the mechanics, the skill library or the memory is committed, the agent runs `session.py finish <name>`, answers what it asks (`SMART-RULE-0036`), runs it again with `--answered`, and gives its final response; the merge, the checks and the pushes run on in a process of their own. The per-prompt hook reports a finish that failed at the owner's next prompt; the agent opens that reply with the failure and repairs it before other work. No commit is made in a copy while its finish runs. The agent finishes in the foreground instead when the host has no per-prompt hook, when the reply says that something is released or ready for another person or another computer to pull, and when the owner asks. A project repository's push is not covered (`SMART-RULE-0049`).
 - **The answer comes first; the records follow.** When the agent already knows its answer to the
   owner, it sends that answer as the turn's first message. Only then does it do the work that
   records it in the brain: starting a session copy; writing or updating a task, a note, a log,
   state or knowledge entry, or a rule file; rebuilding the task boards; running the checks and
-  committing; and starting the merge and push in the background (`session.py finish
-  --background`). The turn ends with one closing line naming what was recorded and where, then the
+  committing; and starting the merge and push in the background (`session.py finish`).
+  The turn ends with one closing line naming what was recorded and where, then the
   Git line of `SMART-RULE-0014`; a step that failed is named there and repaired at once. The first
   message never says the records are written. An answer that reports the outcome of work – a
   result, a check, a link to a file just made, a message sent – comes after that work, as before.
@@ -329,8 +328,8 @@ Contract sections and when to read them, in section order:
 - A checkpoint must not present unfinished work as finished. Report the actual state, including
   failures, blocked steps and anything skipped.
 - **A state file holds the position, not its history.** Under `## Handover` each live thread has one entry, and it is short: where things stand, what is in flight, what is uncommitted and where, and the next action. A new checkpoint replaces the thread's previous entry, and the entry of a thread that has ended leaves the section; what is replaced or removed moves, unchanged, to `STATE-HISTORY.md` beside the state file (`state.py history`). Before an entry moves, the agent files what in it stays true: access to an outside system and how it is used, a script or command that does a recurring job, a quirk established by experiment, a decision of the owner, a negative finding, and where a thing lives. Each goes to its canonical home (CONTRACT §5 and §6) – the owning node's knowledge, the access skill's notes (`SMART-RULE-0013`), or a proposal when it is a preference of the owner – and the entry gets a last line `Facts filed: <paths>`, or `Facts filed: none`. `state.py history` refuses to move an entry without that line. Detail that only the thread continuing the work needs goes in `HANDOVER-<thread>.md` beside the state file, named by a line in the entry (`state.py detail`). No bootstrap names either file: an agent reads the history only when it needs what happened earlier, and a handover file only when it continues that thread. What happened and why is in the commits and in `LOG.md`, and is not told again in the entry. A `STATE.md` is at most 28,000 characters, so that a host shows it whole: the repository preflight fails on a longer one in the memory and the mechanics, and `state.py check` names one in a project repository, whose own checks may adopt the limit.
-- A checkpoint ends with **one handover prompt** for the next thread, and it is a pointer, not a summary: the bootstrap files to read, the owning node's `STATE.md` whose `## Handover` section holds the position, and the single next action. Ten lines at most; nothing in it that a file already says. Everything the successor needs – runs and workers with their packets, branches and pending results, builds and where the owner loaded them, owner steps outstanding, decisions still open, the reminder that a worker's completion notice reaches only the thread that launched it – lives in the thread's entry under `## Handover` in the owning node's `STATE.md`, or in the handover file that entry names (and, for work spanning nodes, one line per other node pointing at its own `## Handover`), written before the prompt and kept current at every checkpoint. Write the prompt under `## Handover prompt` in the same `STATE.md`. Give it in the reply when the thread is handing over to a new one: after a compaction, when the host's context warning fires, at the drain threshold, or when the owner asks. A reply after a checkpoint the thread carries on from says only that the checkpoint is written. The live conductors are named in the `## Handover` of `/memory/projects/brain-development/STATE.md`, and a new thread that finds one asks the owner which thread continues (`SMART-RULE-0048`).
-- The active-conductor question is not required for at most one bounded, read-only learning or public-research worker per thread under SMART-RULE-0028, within SMART-RULE-0024’s delegation budget. Workers use no credentials, take no external side effects and write only their separate result artifacts. This exception grants no product-editing, merging or canonical-integration authority.
+- A checkpoint ends with **one handover prompt** for the next thread, and it is a pointer, not a summary: the bootstrap files to read, the owning node's `STATE.md` whose `## Handover` section holds the position, and the single next action. Ten lines at most; nothing in it that a file already says. Everything the successor needs – runs and workers with their packets, branches and pending results, builds and where the owner loaded them, owner steps outstanding, decisions still open, the reminder that a worker's completion notice reaches only the thread that launched it – lives in the thread's entry under `## Handover` in the owning node's `STATE.md`, or in the handover file that entry names (and, for work spanning nodes, one line per other node pointing at its own `## Handover`), written before the prompt and kept current at every checkpoint. Write the prompt under `## Handover prompt` in the same `STATE.md`. Give it in the reply when the thread is handing over to a new one: after a compaction, when the host's context warning fires, at the drain threshold, or when the owner asks. A reply after a checkpoint the thread carries on from says only that the checkpoint is written.
+- A read-only learning or public-research worker under SMART-RULE-0028 counts within SMART-RULE-0024’s delegation budget. It uses no credentials, takes no external side effects and writes only its separate result artifact. This grants no product-editing, merging or canonical-integration authority.
 - Finish with the Git exit check under `SMART-RULE-0014`, so the handoff and the tree agree.
 
 ## SMART-RULE-0020 – Whole-system implementation review
@@ -438,32 +437,39 @@ Contract sections and when to read them, in section order:
   goes to a worker or a team thread, however small it looks: one such detour costs more context
   than ten dispatches. A conductor that reads a source says so in the run's log entry and why;
   the context size recorded on each run shows the cost.
-- Delegate through `/shared/skills/delegate-work/`: a work packet that references canonical
-  files rather than copying prose, and a result record the worker writes back. Packets and
-  results are ephemeral instrumentation under `/temp/delegation/`, not task records. Work that
-  must outlive the session is an ordinary task record (CONTRACT §9) with `waiting_on` and
-  `next_review`.
-- A worker is an agent started with a work packet. An agent started without one – a host's
-  subagent given a piece of the session's own work – is not a worker and does not take on the
-  worker limits below: it does the whole job as the session would, including the state, log and
-  task-list updates the work needs and the commit. A session that wants work done in parallel,
-  or kept apart, uses a packet.
+- Two or more workers at once are delegated through `/shared/skills/delegate-work/`: a work
+  packet that references canonical files rather than copying prose, and a result record the
+  worker writes back. For a single worker a written packet is optional: the conductor then says
+  in the prompt that the agent is a worker, and names the paths it may write and, when code
+  changes, the check level; the skill's section *A single worker without a packet* says what
+  else the prompt holds. Every limit in this rule holds for that worker, and that prompt counts
+  as its packet, here and in CONTRACT §1. Packets and results are ephemeral instrumentation under
+  `/temp/delegation/`, not task records. Work that must outlive the session is an ordinary task
+  record (CONTRACT §9) with `waiting_on` and `next_review`.
+- A worker is an agent started with a work packet, or told in its prompt that it is a worker.
+  An agent started with neither – a host's subagent given a piece of the session's own work –
+  is not a worker and does not take on the worker limits below: it does the whole job as the
+  session would, including the state, log and task-list updates the work needs and the commit.
+  A session that wants work done in parallel uses packets; one that wants a single piece of
+  work kept apart uses a packet or such a prompt.
 - Workers start isolated by default. A packet that forks the conductor's context states why.
 - **A build starts from a card.** A packet at check level `ordinary` or `whole-build` builds
   from a development card: the surface, the contract, examples, what happens when each read or
   write fails, the sequences, the tests and what is out of scope. The conductor writes only the
-  intent; a design worker who has read the code writes the card; a model other than its author
-  checks it on paper, asking what fails if it is built exactly as written, before anything is
-  built. A card that touches stored data, logins or permissions, money, credentials or personal
-  data is built examples first: another worker turns its examples into failing tests before the
-  build starts. The delegation skill holds the card's form and the Definition of Done a build
-  result answers; its script refuses a build packet without a checked card and a build result
-  without those answers, and a packet built without a card carries the reason. A `small` packet
-  in one of those areas carries a short plan in the packet itself – what happens when each read
-  or write fails, and the test – that the conductor approves; a worker whose work reaches one of
-  them with neither a card nor a plan stops with status `blocked`. A card whose slices name each
-  packet's write paths and fix every interface between them serves as the approved build plan of
-  the budget below.
+  intent; a design worker who has read the code writes the card. A model other than its author
+  may check it on paper, asking what fails if it is built exactly as written, before anything is
+  built; that check is optional, and a packet whose card was not checked on paper carries the
+  reason. A card that touches stored data, logins or permissions, money, credentials or personal
+  data is built examples first, with or without that check: another worker turns its examples
+  into failing tests before the build starts. The delegation skill holds the card's form and the
+  Definition of Done a build result answers; its script refuses a build packet from a card that
+  has not passed the form check, and a build result without those answers, and a packet built
+  without a card carries the reason. A `small` packet in one of those areas carries a short plan
+  in the packet itself – what happens when each read or write fails, and the test – that the
+  conductor approves; a worker whose work reaches one of them with neither a card nor a plan
+  stops with status `blocked`. A single worker without a packet is held to the same: its prompt
+  names the card or carries the plan. A card whose slices name each packet's write paths and fix
+  every interface between them serves as the approved build plan of the budget below.
 - Workers do not commit, and do not write the files every task shares – logs, state, task lists,
   indexes, version fields, build output. A worker writes only the paths its packet names, in the
   conductor's copy and branch (`SMART-RULE-0038`), and returns findings, artifacts inside its run
@@ -482,7 +488,14 @@ Contract sections and when to read them, in section order:
   questions numbered, each with the answer it would choose. The conductor answers from the card,
   from the design worker or from another worker's result, and resumes the same worker. The
   conductor decides whatever it can, and puts to the owner only what stays unclear after that.
-  Nothing in this rule limits what threads working on the same or related work tell each other.
+- **Threads and the owner.** Any thread may speak to the owner and put its own questions to the
+  owner, a session that another thread started included; a worker still reports to the thread
+  that started it, in its result. A fact that another thread needs is written to the brain's
+  files (the node that owns it) first, a worker's finding by the thread that started it; a
+  message may point to the file and never replaces it. Otherwise nothing in this rule limits
+  what threads working on the same or related work tell each other. A thread starts workers
+  under this rule; no other session is started unless the owner asks for one in words, or a
+  rule names it. The thread that started a session archives it the day it hands back.
 - Budget: depth one (workers do not delegate) and at most four workers per run. A run may hold
   up to eight workers when an approved build plan splits the work first: the plan names each
   packet's write paths, no two packets share a path, and the plan fixes every interface between
@@ -611,6 +624,7 @@ Contract sections and when to read them, in section order:
 
 - When a rule blocks work that serves the owner's goals, or two rules conflict, the agent stops and puts it to the owner: the rule, what it blocks, the options and a recommendation. It never works around a rule quietly, in words or in code; changing what a validator accepts is changing a rule.
 - Rules exist to support good outcomes. A rule that hinders them is changed deliberately, through a proposal the owner accepts (CONTRACT §13.2), not bent case by case.
+- Before it merges, `session.py finish` asks a session that writes to the brain whether a rule still earns its place – did a rule cost time for no gain, did the model do unprompted what a rule demands, can a newer model or tool do better? – and stops until it is run with `--answered`. It names a model not yet rule-tested. A yes is a learning record and one line to the owner, one per reply; the weekly review lists them with evidence (`SMART-RULE-0028`). The agent never changes a rule unasked, nor suggests dropping a hard limit without a test result.
 
 ## SMART-RULE-0037 – Size parallel work to the machine and the merge
 
@@ -780,61 +794,37 @@ Contract sections and when to read them, in section order:
 - Code notes live in the project repository under `release-notes/unreleased/`. Notes for changes
   made in a no-code platform come from that platform's export where a tool provides one, or are
   written by hand in the owning node.
-- Every note starts as `visibility: undecided`. Only the owner moves a note to `announce`, `hold`
-  or `internal`. At release, only `announce` notes are published to the team; `undecided` and
-  `hold` notes carry forward to the next release; `internal` notes are recorded and never sent.
+- Every note starts as `visibility: undecided`. Only the owner – in a project repository shared
+  between brains, any member of the project (CONTRACT §16.2); a person, never an agent – moves a
+  note to `announce`, `hold` or `internal`. At release, only `announce` notes are published to the
+  team; `undecided` and `hold` notes carry forward to the next release; `internal` notes are
+  recorded and never sent.
 - **A release is recorded once.** The notes moved into `released/<version>/`, with the `release.json` beside them, are the record of what a release contained and which environment it reached when. The commit released to production carries an annotated tag `v<version>`, so Git itself shows what is in production. `STATE.md`, `LOG.md` and a handover entry name the version and do not list what it contained.
 - A production release is a merge to the repository's production branch, or the platform
   equivalent the owner layer or the project's rules name.
 
 ## SMART-RULE-0047 – Long command output is shortened before the model reads it
 
-- A shell command's long output reaches the model shortened by `/shared/skills/command-output/`:
-  its head and tail, every error line, and a last line naming the file that holds the full output.
-  Short output, and the output of a command the skill does not recognise, reach the model
-  unchanged.
-- On a host whose after-command hook is registered (the skill's *Hosts* section), the hook does
-  this and the agent does nothing. On any other host, the agent runs a test run, a build, an
-  install, or a long `git diff` or `git log` through the skill's wrapper, `run.py`.
+- A shell command's long output reaches the model shortened, with the whole of it kept in a file
+  the agent can read; what counts as long is the limit of whatever shortens it there: the host,
+  or `/shared/skills/command-output/` through its hook or its wrapper. The skill passes on the
+  head and tail, every error line, and a last line naming the file that holds the full output.
+  Output under that limit, and the output of a command the skill does not recognise, reach the
+  model unchanged.
+- What an agent does depends on the host, and the skill's *Hosts* section says which case a host
+  is:
+  - On a host that itself cuts long output and keeps the whole of it in a file, nothing more is
+    required: the agent runs commands as they are, and without the skill's hook output under the
+    host's cut reaches the model whole. The owner may still register that hook, to shorten more.
+  - On a host whose after-command hook is registered, the hook does the shortening and the agent
+    does nothing.
+  - On any other host, the agent runs a test run, a build, an install, or a long `git diff` or
+    `git log` through the skill's wrapper, `run.py`.
 - An agent that needs more than the shortened output reads the named file. It does not run the
   command again to see the rest.
 - When shortened output hid something an agent needed, the agent tells the owner in its next reply
   and records the case under `/memory/projects/brain-development/` as evidence about the filter
   (`SMART-RULE-0028`).
-
-## SMART-RULE-0048 – One conversation with the owner
-
-- The owner's work is divided into areas, each with its own lifecycle, node and data: for example
-  strategy and finance, a product, and operations in external systems. `/memory/OWNER.md` names
-  the areas in `conductor_areas`; without that field there is one area. Each area has one
-  conductor thread, the owner's one conversation for that area: it answers the owner, puts every
-  question of its area to the owner, and gets work done through workers (`SMART-RULE-0024`). At
-  most one live conductor per area, and no more areas than `conductor_areas` names. The
-  `## Handover` of `/memory/projects/brain-development/STATE.md` names every live conductor with
-  its area and the time it took over; a new thread that finds a live conductor for its area asks
-  the owner which thread continues before dispatching anything. A fact one area learns that
-  another needs is written to the brain's files (the node that owns it), never passed from one
-  thread's context to another.
-- Within an area, for a task that will take more than a day and passes several of the owner's
-  gates, the conductor may start a team session: a separate agent session that conducts that one
-  body of work with its own workers (a team thread, `SMART-RULE-0043`). At most `team_sessions_max`
-  in `/memory/OWNER.md` run at once across all areas, two when it is not set. A team session never
-  puts a question to the owner and never starts another session; it sends its questions and
-  results to its area's conductor, who asks the owner in the conversation. The conductor archives
-  a team session the day it hands back. No other session is started unless the owner asks for one
-  in words, or a rule names it.
-- The conductor routes; the owner does not have to. When the owner raises a topic that belongs to
-  another area, the conductor says so in its first reply, names the area, and offers to start or
-  hand to that area's session (the host's offer, where it has one) before doing anything beyond
-  answering a quick question. It never carries another area's work on because the owner happened
-  to raise it here, and it never leaves the owner to work out which lane a topic belongs to.
-- Every packet that changes code carries the pre-merge checklist: the tests `SMART-RULE-0049`
-  names, the code map check, the build, the version and release-note checks, unique migration
-  names, and a safe fallback when a read fails. The conductor runs the checklist again on the
-  merged tree before each push, with the tests `SMART-RULE-0049` gives the conductor. A push goes
-  only after the checks pass, and CI results are read after each push, before the next merge.
-- When the conductor's context reaches its checkpoint (`SMART-RULE-0019`), it hands over to one
-  successor conductor and stops. The successor is the only thread the owner talks to.
 
 ## SMART-RULE-0049 – Fast project checks without reduced coverage
 
@@ -869,6 +859,7 @@ Contract sections and when to read them, in section order:
 - **A failed test is rerun once, alone, and stays named.** A check that runs before integration (a pre-push hook or CI) runs each failed test once more, on its own, after every other step has finished, so nothing else competes with it for the machine. A test that passes then counts as passed and is named in the check's output; one that fails again fails the check. Only the failed tests rerun, never the whole suite, and never more than once. A step with more failures than a small limit the project sets (5 unless it chooses another) is not rerun: that many failures is a fault. Each rerun is recorded outside the repository's tracked files, and the check warns when the same test has needed a rerun in 3 of its last 20 runs; such a test is reported to the owner and fixed, never left to the rerun.
 - **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. It compares the whole working tree, committed and uncommitted, with the comparison base; a base equal to the branch's latest commit compares the uncommitted changes and is never by itself a reason for the full suite. It has a worker mode, as the bullet above says. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
 - **Test databases load from a snapshot.** Where a project's tests need a database, one shared helper gives each test a fresh database of its own, loaded from a ready-made snapshot; no test builds the schema itself. The snapshot is built once from the project's real schema and stored outside the repository under a key covering everything it was built from. It is published atomically, checked before use, and built again when missing, damaged or out of date. A new project's tests start this way; an existing project's move to it when its test setup is next changed.
+- **The pre-merge checklist.** Every packet that changes code carries the pre-merge checklist: the tests this rule names, the code map check, the build, the version and release-note checks, unique migration names, and a safe fallback when a read fails. A session that changes code without a packet runs the checklist itself. The conductor runs the checklist again on the merged tree before each push, with the tests this rule gives the conductor. A push goes only after the checks pass, and CI results are read after each push, before the next merge.
 - **Rolling push.** A conductor that merges several workers' branches pushes as soon as a merge is ready and no push is running. While a push's check runs, nothing is merged into the branch being pushed. Branches that finish during a push are merged when it returns and go out together in the next push. No push waits for a batch to be complete, and none is held back to save a check or a deployment.
 
 ## SMART-RULE-0050 – Check a fix on paper before it is built

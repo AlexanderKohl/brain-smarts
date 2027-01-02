@@ -79,6 +79,8 @@ class JobTests(unittest.TestCase):
         self.assertIn("exit code 3", told)
         self.assertIn("push refused: origin moved on", told)
         self.assertIn("Tell the owner", told)
+        self.assertIn("run it again in the foreground: ", told)
+        self.assertNotIn("--background", told)                       # the job's own command is the one to repeat
         self.assertEqual(background.report(self.root), "")          # once, not at every prompt
         self.assertTrue(path.exists())                               # kept for `list`
         self.assertIn("failed", background.listing(self.root))
@@ -110,6 +112,84 @@ class JobTests(unittest.TestCase):
         self.assertFalse(background.running(self.root, "job", "ghost"))
         self.assertIn("stopped without a result", background.report(self.root))
 
+    def running_record(self, name: str, thread: str | None) -> Path:
+        path = background.record_path(self.root, "finish", name)
+        background.write(path, {"kind": "finish", "name": name, "state": "running", "started": background.now(),
+                                "pid": os.getpid(), "command": ["x"], "log": str(path.with_suffix(".log")),
+                                "thread": thread})
+        return path
+
+    def test_a_running_job_is_named_only_to_the_thread_that_started_it(self):
+        self.running_record("mine", "thread-a")
+        self.assertIn("finish of `mine` is still running", background.report(self.root, "thread-a"))
+        self.assertEqual(background.report(self.root, "thread-b"), "")              # another thread: nothing
+        self.assertIn("still running", background.report(self.root))                # a host that names no thread
+        self.running_record("old", None)                                            # a record that names no thread
+        self.assertIn("finish of `old` is still running", background.report(self.root, "thread-b"))
+
+    def test_a_failed_job_is_told_to_whichever_thread_prompts_next(self):
+        path = self.running_record("gone", "thread-a")
+        record = background.read(path)
+        record.update(state="failed", exit=1, finished=background.now())
+        background.write(path, record)
+        self.assertIn("FINISH OF `GONE` FAILED", background.report(self.root, "thread-b"))
+        self.assertEqual(background.report(self.root, "thread-a"), "")              # once in all
+
+    def test_a_job_records_the_thread_that_started_it(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "thread-a"}):
+            path = self.job("named", "print('x')")
+        self.assertEqual(background.read(path)["thread"], "thread-a")
+        wait_for_end(self.root, "job", "named")
+
+    def test_the_report_notes_the_thread_it_is_called_for(self):
+        """The note is what tells `session.py finish` that a failed job would be reported to someone."""
+        self.assertFalse(background.prompted(self.root, "thread-a"))
+        self.assertEqual(background.report(self.root, "thread-a"), "")
+        self.assertTrue(background.prompted(self.root, "thread-a"))
+        self.assertFalse(background.prompted(self.root, "thread-b"))
+        self.assertFalse(background.prompted(self.root, None))
+        self.assertFalse(background.prompted(self.root, "../outside", note=True))      # never a path
+        self.assertEqual(background.report(self.root), "")                             # a host that names no thread
+        old = self.root / background.PROMPTED / "thread-old"
+        old.touch()
+        os.utime(old, (0, 0))
+        background.report(self.root, "thread-c")                                       # a new note clears old ones
+        self.assertFalse(old.exists())
+        self.assertTrue(background.prompted(self.root, "thread-a"))
+
+    def sync_record(self, code: int, thread: str | None, said: str) -> Path:
+        path = background.record_path(self.root, "sync", "shared-checkout")
+        log = path.with_suffix(".log")
+        background.write(path, {"kind": "sync", "name": "shared-checkout", "state": "failed" if code == 1 else "ended", "exit": code,
+                                "started": background.now(), "finished": background.now(), "pid": None,
+                                "command": ["python", "shared_sync.py"], "log": str(log), "thread": thread})
+        log.write_text(said + "\n", encoding="utf-8")
+        return path
+
+    def test_a_sync_that_needs_attention_is_told_in_its_own_words_to_whichever_thread_prompts(self):
+        self.sync_record(3, "thread-a", "mechanics: diverged – 1 local and 1 remote commits; not merged")
+        told = background.report(self.root, "thread-b")
+        self.assertIn("needs attention (SMART-RULE-0034)", told)
+        self.assertIn("Diverged: run sync.py, which merges it.", told)
+        self.assertIn("change nothing and tell the owner", told)
+        self.assertIn("work on only after the owner agrees", told)
+        self.assertIn("    mechanics: diverged", told)
+        for wrong in ("FAILED", "fix the cause", "shared_sync.py", "committed locally"):
+            self.assertNotIn(wrong, told)
+        self.assertEqual(background.report(self.root, "thread-a"), "")              # once in all
+        self.assertIn("sync shared-checkout: needs attention", background.listing(self.root))
+
+    def test_a_fast_forward_is_told_once_to_the_thread_that_started_the_sync(self):
+        self.sync_record(4, "thread-a", "mechanics: updated – fast-forwarded 2 commit(s)")
+        self.assertEqual(background.report(self.root, "thread-b"), "")              # not another thread's news
+        told = background.report(self.root, "thread-a")
+        self.assertIn("re-read any brain file you read before this prompt", told)
+        self.assertIn("    mechanics: updated – fast-forwarded 2 commit(s)", told)
+        self.assertNotIn("FAILED", told)
+        self.assertEqual(background.report(self.root, "thread-a"), "")              # once
+        self.sync_record(1, "thread-a", "Traceback: the job itself broke")
+        self.assertIn("BACKGROUND SYNC OF `SHARED-CHECKOUT` FAILED", background.report(self.root, "thread-b"))
+
     def test_a_name_that_could_leave_the_folder_is_refused(self):
         with self.assertRaises(ValueError):
             background.record_path(self.root, "job", "../outside")
@@ -125,7 +205,7 @@ class BackgroundFinishTests(unittest.TestCase):
 
     def background_finish(self, name: str) -> tuple[int, str]:
         return cli("--root", str(self.shared), "finish", name, "--sessions", str(self.sessions),
-                   "--background", "--keep")
+                   "--background", "--keep", "--answered")
 
     def test_the_command_returns_at_once_and_the_work_reaches_origin_on_its_own(self):
         copy = self.start("later")
@@ -140,6 +220,62 @@ class BackgroundFinishTests(unittest.TestCase):
         self.assertEqual((self.shared / "memory" / "later.md").read_text(encoding="utf-8"),
                          "committed before the reply\n")                 # the shared checkout follows
         self.assertEqual(background.report(self.shared), "")
+
+    def finish_with(self, name: str, *flags: str) -> tuple[int, str]:
+        return cli("--root", str(self.shared), "finish", name, "--sessions", str(self.sessions), "--keep",
+                   "--no-preflight", "--answered", *flags)
+
+    def test_in_a_thread_the_prompt_hook_runs_for_a_finish_without_a_flag_is_a_background_job(self):
+        copy = self.start("plain")
+        write(copy / "memory" / "plain.md", "committed before the reply\n")
+        commit_all(copy / "memory", "work of the turn")
+        background.report(self.shared, "thread-a")                       # what the per-prompt hook does
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "thread-a"}):
+            code, out = self.finish_with("plain")
+        self.assertEqual(code, 0, out)
+        self.assertIn("started in the background", out)
+        self.assertIn("released or ready to pull, this is not enough", out)
+        started = background.read(background.record_path(self.shared, "finish", "plain"))
+        self.assertIn("--foreground", started["command"])                # or the job would start a job again
+        self.assertIn("--answered", started["command"])                  # the questions were asked before the job
+        self.assertIn("--no-preflight", started["command"])              # what was asked is what the job runs
+        self.assertEqual(started["thread"], "thread-a")
+        record = wait_for_end(self.shared, "finish", "plain")
+        self.assertEqual(record["state"], "done", Path(record["log"]).read_text(encoding="utf-8"))
+        self.assertEqual(self.on_origin("memory", "plain.md").strip(), "committed before the reply")
+
+    def test_where_no_prompt_hook_runs_for_the_thread_a_finish_without_a_flag_waits_and_says_why(self):
+        """A terminal (no thread), and a host thread the per-prompt hook never ran for: one opened outside
+        the brain folder where no user-level settings hold the hook, or on a host the brain does not wire."""
+        for name, thread in (("terminal", None), ("elsewhere", "thread-x")):
+            with self.subTest(name=name):
+                copy = self.start(name)
+                write(copy / "memory" / f"{name}.md", "typed by hand\n")
+                commit_all(copy / "memory", "by hand")
+                with mock.patch.dict(os.environ):
+                    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+                    if thread:
+                        os.environ["CLAUDE_CODE_SESSION_ID"] = thread
+                    code, out = self.finish_with(name)
+                self.assertEqual(code, 0, out)
+                self.assertIn("finishing in the foreground: the per-prompt hook has not run for a thread here", out)
+                self.assertIn("memory: pushed to main", out)             # done when the command returns
+                self.assertFalse(background.record_path(self.shared, "finish", name).exists())
+
+    def test_foreground_waits_in_a_host_thread_and_a_job_never_starts_a_job(self):
+        background.report(self.shared, "thread-a")                       # the per-prompt hook runs for this thread
+        for name, env, flags in (("asked", {"CLAUDE_CODE_SESSION_ID": "thread-a"}, ("--foreground",)),
+                                 ("inside", {"CLAUDE_CODE_SESSION_ID": "thread-a", background.JOB_ENV: "a-record"}, ())):
+            with self.subTest(name=name):
+                copy = self.start(name)
+                write(copy / "memory" / f"{name}.md", "x\n")
+                commit_all(copy / "memory", name)
+                with mock.patch.dict(os.environ, env):
+                    code, out = self.finish_with(name, *flags)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("started in the background", out)
+                self.assertIn("memory: pushed to main", out)
+        self.assertEqual(self.finish_with("asked", "--foreground", "--background")[0], 1)
 
     def test_uncommitted_work_is_refused_at_once_and_nothing_starts(self):
         copy = self.start("dirty")

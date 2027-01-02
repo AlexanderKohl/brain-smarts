@@ -1,0 +1,322 @@
+diff --git a/CONTRACT.md b/CONTRACT.md
+index bf752be..bb00a80 100644
+--- a/CONTRACT.md
++++ b/CONTRACT.md
+@@ -178,7 +178,7 @@ default_host: the host and tool the owner usually works in
+ 
+ In mechanics files, the metadata value `owner: brain-owner` means the person named in `/memory/OWNER.md`, and prose says "the owner". Where a concrete value is needed (a local path, a timezone, an account), mechanics text says "see `/memory/OWNER.md`" instead of repeating it. Memory files may name the owner directly.
+ 
+-Every decision in a brain is its owner's: what to build, what to merge, which rules to accept and which skills to switch on. In a brain set up from someone else's original, the upstream maintainer (whoever maintains the original repositories) decides only two things: whether a contribution offered upstream as a pull request is taken, and who may read a private original. An agent never infers the owner from a repository's GitHub account, a remote URL or the Git authors in its history, and never sends the owner to the upstream maintainer for a decision about their own brain. When `/memory/OWNER.md` is missing, or its front matter has no `owner_name`, the agent says so and resumes `/SETUP.md` at the first step not done, instead of guessing who the owner is.
++Every decision in a brain is its owner's: what to build, what to merge, which rules to accept and which skills to switch on. One exception: in a project repository shared between brains, the project's own decisions belong to its members alike (section 16.2). In a brain set up from someone else's original, the upstream maintainer (whoever maintains the original repositories) decides only two things: whether a contribution offered upstream as a pull request is taken, and who may read a private original. An agent never infers the owner from a repository's GitHub account, a remote URL or the Git authors in its history, and never sends the owner to the upstream maintainer for a decision about their own brain. When `/memory/OWNER.md` is missing, or its front matter has no `owner_name`, the agent says so and resumes `/SETUP.md` at the first step not done, instead of guessing who the owner is.
+ 
+ ## 4. Standard node files
+ 
+@@ -864,7 +864,7 @@ Protected governance is rule and contract wording:
+ 
+ The validator's code, tests and fixtures, the rest of its skill, and README files are not protected governance; they change as ordinary persistent changes (section 13.1). Code that changes what the validator accepts or refuses changes the rule it enforces, so the *Failure behaviour* section changes with it, under this section.
+ 
+-A substantive or semantic change to protected governance must not become active until the owner explicitly accepts an identified proposal or the exact displayed diff. Acceptance covers that change, not later changes to the same file: each substantive change needs its own. One standing acceptance is allowed: an owner who turns `follow_upstream` on (`SMART-RULE-0032`) accepts each protected-governance change to the mechanics and the skill library that the upstream maintainer has already accepted on upstream `main`, for each upstream merge made while the setting is on. It covers nothing made locally, on another branch or offered upstream, and ends when the owner turns the setting off. Every change it admits is recorded in `/memory/governance/upstream-merges.md` and reported to the owner in the first reply. A change that only rewrites the `updated` stamp, line endings or the dash style is not substantive.
++A substantive or semantic change to protected governance must not become active until the owner explicitly accepts an identified proposal or the exact displayed diff. Acceptance covers that change, not later changes to the same file: each substantive change needs its own. For protected governance inside a project repository shared between brains – its `brain/RULES.md` and the pointer files that tools read at their start – a member of the project (section 16.2) accepts in the owner's place: a person, never an agent, shown the exact text, and named in the proposal with the time of acceptance. A pointer file written unchanged from an accepted template needs no acceptance of its own. One standing acceptance is allowed: an owner who turns `follow_upstream` on (`SMART-RULE-0032`) accepts each protected-governance change to the mechanics and the skill library that the upstream maintainer has already accepted on upstream `main`, for each upstream merge made while the setting is on. It covers nothing made locally, on another branch or offered upstream, and ends when the owner turns the setting off. Every change it admits is recorded in `/memory/governance/upstream-merges.md` and reported to the owner in the first reply. A change that only rewrites the `updated` stamp, line endings or the dash style is not substantive.
+ 
+ Before requesting acceptance, present:
+ 
+@@ -985,10 +985,10 @@ Tasks about the project, open and completed alike, are kept in the repository's
+ 
+ ### 16.2 The project's own node files
+ 
+-The project's node files – `README.md`, `RULES.md`, `STATE.md`, `LOG.md` and `KNOWLEDGE.md`, and its `tasks/`, `sources/`, `raw/` and `data/` in the layout of section 3.1 – live inside the project repository in a `brain/` folder, so a collaborator who clones the repository receives them. They follow this contract: YAML front matter with `contract: /CONTRACT.md`, the standard file meanings of section 4, and the timestamp rules of section 8.2. Their `RULES.md` inherits `/CONTRACT.md`, `/RULES.md` and `/memory/RULES.md` for the owner's agents; a collaborator without the brain reads it as the project's own rules. A board the owner-board skill keeps for the project lives there too, in `brain/status/`, when more than one brain works on it. A project shared between brains also carries `brain/JOINING.md`, a joining manifest that names the repository, the working branch, the contract and skill versions it assumes, its shared boards, the vault entries each person creates for themselves (names only) and the records to read first; a brain joins from it with `/shared/skills/join-project/`, in its own memory, and never by copying another brain's memory. Every such brain is a peer: its records carry its author and are rewritten by no other author, a task record excepted as below, and its generated pages are not committed. Any brain that works on the project may change a task record in `brain/tasks/`; every change adds a History entry `- <timestamp> – <author>: <what changed>`, so each edit names the brain that made it, and a Git conflict in a record is resolved by hand, keeping the History entries of both sides in time order. A task whose `owner` has left the project is reassigned by the repository's maintainer, with a History entry. Each owner's private tasks, notes and sources about the project stay in that owner's memory (section 16.1) and are never drawn into the repository.
++The project's node files – `README.md`, `RULES.md`, `STATE.md`, `LOG.md` and `KNOWLEDGE.md`, and its `tasks/`, `sources/`, `raw/` and `data/` in the layout of section 3.1 – live inside the project repository in a `brain/` folder, so a collaborator who clones the repository receives them. They follow this contract: YAML front matter with `contract: /CONTRACT.md`, the standard file meanings of section 4, and the timestamp rules of section 8.2. Their `RULES.md` inherits `/CONTRACT.md`, `/RULES.md` and `/memory/RULES.md` for the owner's agents; a collaborator without the brain reads it as the project's own rules. A board the owner-board skill keeps for the project lives there too, in `brain/status/`, when more than one brain works on it. A project shared between brains also carries `brain/JOINING.md`, a joining manifest that names the repository, the working branch, the contract and skill versions it assumes, its shared boards, the vault entries each person creates for themselves (names only) and the records to read first; a brain joins from it with `/shared/skills/join-project/`, in its own memory, and never by copying another brain's memory. Such a repository leads every agent and every person to that manifest, whatever the tool: it carries one pointer file for each entry-file convention for a project repository that `/shared/templates/host-pointers/README.md` lists, at the place that list names, each a pointer only (`SMART-RULE-0007`) that names `brain/JOINING.md`; and one of the first ten lines of its root `README.md` names `brain/JOINING.md` too, for a tool that reads no entry file. The manifest has a section `Before you change anything` that a reader without a brain can follow. `/shared/skills/join-project/` holds the command that writes these files from the templates and the check that tests them; a new tool is served by adding one template and running the command in each such repository. No file that a tool reads at its start names a `/memory/` path, a path on one person's computer, or a branch to start from other than the manifest's working branch. Every such brain is a peer: its records carry its author and are rewritten by no other author, a task record excepted as below, and its generated pages are not committed. Any brain that works on the project may change a task record in `brain/tasks/`; every change adds a History entry `- <timestamp> – <author>: <what changed>`, so each edit names the brain that made it, and a Git conflict in a record is resolved by hand, keeping the History entries of both sides in time order. A task whose `owner` has left the project is reassigned by any member of the project, with a History entry. The members of a project repository shared between brains are the people who have write access to it, and they have the same rights in the project: each decides what is built and merged there, and any one of them accepts a change to its protected governance (section 13.2). Where the project's `brain/RULES.md` asks the owner for a decision, a confirmation or a report, the member whose agent is working gives or receives it. Elsewhere in `brain/`, and in a record of something already decided, "the owner" keeps the meaning it had when it was written. One decision is a named person's: a project that releases to production names in its `brain/RULES.md` the one person who signs a release off. An agent never uses an escape that skips a project's checks, whoever asks, except where one of the project's own commands does so itself; a member uses it by hand. A brain's own layers – its mechanics, its skill library and its memory – remain its owner's (section 3.6). Each owner's private tasks, notes and sources about the project stay in that owner's memory (section 16.1) and are never drawn into the repository.
+ 
+ References from a project repository's `brain/` files to its own files use paths relative to the repository root, prefixed with the repository name and a colon when a reader outside the repository needs them (for example `example-repo:brain/STATE.md`). References into the brain use repository-root paths such as `/shared/skills/<skill>/`. A project repository never references `/memory/` paths, because a collaborator cannot resolve them.
+ 
+ ### 16.3 Validation and commits
+ 
+-The repository preflight validator validates the mechanics repository and, when present, `/library/` and `/memory/`. A project repository runs its own checks; its `brain/` folder follows section 15 where it applies. Commits and pushes in a project repository follow the inherited Git rules and are reported separately from the brain's own repositories. A brain that shares a project repository with another pulls before it builds and before it pushes, and derives shared state from the repository's records rather than carrying its own copy.
++The repository preflight validator validates the mechanics repository and, when present, `/library/` and `/memory/`. A project repository runs its own checks; its `brain/` folder follows section 15 where it applies. Commits and pushes in a project repository follow the inherited Git rules and are reported separately from the brain's own repositories. A brain that shares a project repository with another pulls before it builds and before it pushes, and derives shared state from the repository's records rather than carrying its own copy. Before an agent changes anything there, it looks at what reached the working branch from other people in the last 24 hours in the area it is about to work in, and says so in its reply when that bears on the request. In a session opened in that repository on a host where the brain's hooks run, `/shared/skills/repository-preflight/` shows it, in at most five lines; in every other session the agent follows the steps in the joining manifest.
+diff --git a/RULES.md b/RULES.md
+index a4b8a36..ce1d820 100644
+--- a/RULES.md
++++ b/RULES.md
+@@ -794,9 +794,11 @@ Contract sections and when to read them, in section order:
+ - Code notes live in the project repository under `release-notes/unreleased/`. Notes for changes
+   made in a no-code platform come from that platform's export where a tool provides one, or are
+   written by hand in the owning node.
+-- Every note starts as `visibility: undecided`. Only the owner moves a note to `announce`, `hold`
+-  or `internal`. At release, only `announce` notes are published to the team; `undecided` and
+-  `hold` notes carry forward to the next release; `internal` notes are recorded and never sent.
++- Every note starts as `visibility: undecided`. Only the owner – in a project repository shared
++  between brains, any member of the project (CONTRACT §16.2); a person, never an agent – moves a
++  note to `announce`, `hold` or `internal`. At release, only `announce` notes are published to the
++  team; `undecided` and `hold` notes carry forward to the next release; `internal` notes are
++  recorded and never sent.
+ - **A release is recorded once.** The notes moved into `released/<version>/`, with the `release.json` beside them, are the record of what a release contained and which environment it reached when. The commit released to production carries an annotated tag `v<version>`, so Git itself shows what is in production. `STATE.md`, `LOG.md` and a handover entry name the version and do not list what it contained.
+ - A production release is a merge to the repository's production branch, or the platform
+   equivalent the owner layer or the project's rules name.
+diff --git a/SETUP.md b/SETUP.md
+index 8056fe0..859aee2 100644
+--- a/SETUP.md
++++ b/SETUP.md
+@@ -1350,16 +1350,17 @@ Rows are grouped by host, then in the order a session looks for them.
+ | Claude Code | `<brain_root>/CLAUDE.md` | already in the smarts | Sessions in the brain or in `memory/` (Claude Code also reads parent folders) |
+ | Claude Code | `~/.claude/CLAUDE.md` | `claude-code-user.CLAUDE.template.md` | Sessions opened in a sibling project repository or elsewhere |
+ | Claude Code | `~/.claude/agents/worker-*.md` | copies of `<brain_root>/.claude/agents/worker-*.md`, unchanged | The worker types of `/shared/skills/delegate-work/` in sessions opened in a project repository or elsewhere: Claude Code loads a folder's own definitions only inside that folder |
+-| Claude Code | `<project repo>/CLAUDE.md` | `project-repo.CLAUDE.template.md` | A project repository's own pointer, useful to collaborators too |
++| Claude Code | `<project repo>/CLAUDE.md` | `project-repo.CLAUDE.template.md` | A project repository's own pointer; required in a project repository shared between brains (CONTRACT §16.2), where `start_files.py write` installs it |
+ | Codex | `<brain_root>/AGENTS.md` | already in the smarts | Sessions in the brain root |
+ | Codex | `<brain_root>/memory/AGENTS.md` | `memory-root.AGENTS.template.md` | Codex stops at the Git root, and `memory/` is its own repository (installed in B4) |
+ | Codex | `~/.codex/AGENTS.md` | `codex-user.AGENTS.template.md` | Every Codex session, any folder |
+-| Codex, Cursor and others | `<project repo>/AGENTS.md` | `project-repo.AGENTS.template.md` | A project repository's own pointer |
++| Codex, Cursor and others | `<project repo>/AGENTS.md` | `project-repo.AGENTS.template.md` | A project repository's own pointer; required in a shared one, as above |
+ | Cursor | `<brain_root>/AGENTS.md` | already in the smarts | Cursor reads `AGENTS.md` |
+-| Cursor | `<project repo>/.cursor/rules/brain-contract.mdc` | `cursor-project-repo.brain-contract.mdc.template` | Only when the project's Cursor does not pick up `AGENTS.md` (`verify`) |
++| Cursor | `<project repo>/.cursor/rules/brain-contract.mdc` | `cursor-project-repo.brain-contract.mdc.template` | Cursor's own rule file; required in a shared one, so the start does not depend on whether Cursor picks up `AGENTS.md` |
+ | Codex | `~/.codex/agents/worker-*.toml` | copies of `<brain_root>/.codex/agents/*.toml`, unchanged | The worker types of `/shared/skills/delegate-work/` (`hosts/codex.md`) in every Codex session; a file of the person's own, or one defining an agent of the same name, is kept |
+ | Cursor | Cursor Settings (Ctrl+Shift+J, not the editor settings) → Rules → User Rules | the pointer text | Every Cursor project, including ones opened on their own |
+ | Cursor | `~/.cursor/agents/worker-*.md` | copies of `<brain_root>/.cursor/agents/*.md`, unchanged | The worker types of `hosts/cursor.md` in every Cursor project; kept as above. Two rungs have no file, because Cursor documents no id for their models |
++| GitHub Copilot | `<project repo>/.github/copilot-instructions.md` | `project-repo.copilot-instructions.template.md` | Copilot's repository instructions (`verify`); required in a project repository shared between brains (CONTRACT §16.2), as for Claude Code above |
+ | ChatGPT | the project's instructions (a ChatGPT project, not a file) | the pointer text | Chat and Work are not documented to read an `AGENTS.md`; the project's instructions apply inside that project only. No worker types and no hooks: ChatGPT has neither for the brain (`/shared/skills/delegate-work/hosts/chatgpt.md`). Brain work on a ChatGPT plan goes through Codex, rows above |
+ 
+ Two kinds of file, two owners:
+diff --git a/shared/schemas/task-schema.md b/shared/schemas/task-schema.md
+index f4f7260..fe8d888 100644
+--- a/shared/schemas/task-schema.md
++++ b/shared/schemas/task-schema.md
+@@ -47,8 +47,8 @@ still parses.
+   first project reference names (`brain/tasks/` for a project in its own repository), or
+   `/memory/tasks/` for a task with no project. Every store has the folders `inbox/`, `open/`,
+   `completed/` and, when needed, `recurring/`, and a `STATE.md` the tasks skill generates.
+-- Use one owner. A task whose owner has left a shared project is reassigned by the repository's
+-  maintainer, with a History entry.
++- Use one owner. A task whose owner has left a shared project is reassigned by any member of the
++  project (CONTRACT §16.2), with a History entry.
+ - `id`: a new task is `TASK-<author>-YYYY-NNNN`, where `<author>` is the creating brain's
+   `owner_short_name` in lower case (every run of other characters one hyphen) and `NNNN` the next
+   number in that author's one sequence across every store. A legacy `TASK-YYYY-NNNN` keeps its
+diff --git a/shared/skills/join-project/SKILL.md b/shared/skills/join-project/SKILL.md
+index 21e5ce3..5405a69 100644
+--- a/shared/skills/join-project/SKILL.md
++++ b/shared/skills/join-project/SKILL.md
+@@ -61,6 +61,33 @@ The manifest holds nothing personal to one owner and no secret: every value in i
+ project's own. The parser reads this subset of YAML only: scalars, lists of scalars (block or
+ `[a, b]`), lists of one-level mappings, and nested mappings.
+ 
++## The section for every reader
++
++`start_files.py write <repository>` puts the section below into the manifest, directly under its
++first heading, with the manifest's own working branch in place of `<working branch>`. It is a
++procedure for a reader with any tool, with or without a brain; the rule it serves is CONTRACT
++section 16. The same command writes the pointer files and the `README.md` line that lead there
++(`/shared/templates/host-pointers/README.md`, *Installing*).
++
++```markdown
++## Before you change anything
++
++Whatever tool you use, with or without a brain (CONTRACT section 16):
++
++- **No brain?** Skip the join command further down. Read `brain/README.md`, `brain/RULES.md`
++  and `brain/STATE.md`, work on `<working branch>`, and follow the steps here.
++
++1. Fetch: `git fetch origin`.
++2. Find where the branch stood a day ago:
++   `git rev-list -1 --first-parent --before="24 hours ago" origin/<working branch>`
++3. See what arrived since, where you are about to work:
++   `git log <that commit>..origin/<working branch> --no-merges --format="%an, %ar: %s" -- <folder or file>`
++   Leave the path out to see the whole repository. Ignore your own commits.
++4. When a change by someone else bears on what you were asked, say so before you start.
++
++Who decides what in this project: `brain/RULES.md`.
++```
++
+ ## Allowed operations
+ 
+ - read the manifest, this brain's `/memory/OWNER.md`, the pointer nodes under `/memory/projects/` at any
+@@ -122,8 +149,10 @@ in its own memory and asks the project to raise it in `brain/JOINING.md`.
+ 
+ ## Permissions
+ 
+-- writes only inside this brain's own memory and the clone; never another owner's memory, never
+-  the project's `brain/` files, never a push
++- `join.py` writes only inside this brain's own memory and the clone; never another owner's
++  memory, never the project's `brain/` files. `start_files.py write` writes the pointer files,
++  one line in the root `README.md` and one section of `brain/JOINING.md`, and nothing else.
++  Neither ever pushes
+ - never reads or prints a secret value, a vault field, a `.env` file or the vault file; a vault
+   entry is checked by name through `vault_credentials.py list`
+ - never commits (the person reviews the pointer node and the board entry, then commits their memory)
+diff --git a/shared/skills/release-notes/SKILL.md b/shared/skills/release-notes/SKILL.md
+index d6127b4..796c602 100644
+--- a/shared/skills/release-notes/SKILL.md
++++ b/shared/skills/release-notes/SKILL.md
+@@ -86,7 +86,7 @@ decides; a later choice by the same author replaces their own; a later different
+ another author does not change the value but is shown on the board as a conflict, so both see
+ it. At release the chosen wording and visibility are baked into the released copy.
+ 
+-**Visibility.** Every note starts `undecided`. Only the owner moves it: `announce` goes to the
++**Visibility.** Every note starts `undecided`; `SMART-RULE-0046` says who moves it. `announce` goes to the
+ team at the next release; `hold` is kept back and carried forward; `internal` is recorded in
+ the release and never shown to the team. `undecided` carries forward, so nothing is ever
+ released by default.
+diff --git a/shared/skills/repository-preflight/SKILL.md b/shared/skills/repository-preflight/SKILL.md
+index 0549ffc..22ad6e4 100644
+--- a/shared/skills/repository-preflight/SKILL.md
++++ b/shared/skills/repository-preflight/SKILL.md
+@@ -551,6 +551,7 @@ working in are never removed without the owner's word.
+   many there are. A line of equals signs alone is not one, since it underlines a Markdown heading.
+   Raw evidence is not checked
+ - **task stores (CONTRACT §9):** check `/memory/tasks/`, the `tasks/` folder of every node under `/memory/projects/`, and the `brain/tasks/` of every pointer node's repository that is checked out – with `--project <repository>`, that repository's store alone. Fail on a record with missing required metadata or no `author`, an invalid status or one its folder does not hold, an identifier used twice across the stores checked, a record whose first project reference does not name the node that holds it (or, in `/memory/tasks/`, any project reference), a record outside a `completed/` folder whose project references name more than one node (work for several projects is split, CONTRACT §9), a `/memory/` path anywhere in a repository's `brain/tasks/`, a Git conflict marker (a line beginning `<<<<<<< ` or `>>>>>>> `) in a store or a path in one that Git reports as unmerged, a record whose `updated` is later than its newest History entry of the form `- <timestamp> – <author>: <what changed>` (an edit nobody is named for), or a store's `STATE.md` that differs from the one the tasks skill generates. Run from the brain root, a failure in a repository's store is reported as a warning, because that repository runs its own check, except an identifier also used in another store, which fails from the brain root as well; with `--project`, the repository's identifiers are compared with those of every other store the brain can reach
++- **the starting point of a project repository shared between brains (CONTRACT §16.2):** with `--project <repository>`, in a repository that carries `brain/JOINING.md`: fail when a file that a row of kind `Pointer – project repository` in `/shared/templates/host-pointers/README.md` installs is missing, does not name `brain/JOINING.md`, names a `/memory/` path or a path on one person's computer (a drive letter, `~/`, `/Users/` or `/home/`), or is longer than a pointer (60 lines, the limit kept for the brain's own pointer files); when none of the first ten lines of the root `README.md` names `brain/JOINING.md`; and when the manifest has no section `Before you change anything`. A pointer or a section whose text differs from this brain's template is a warning, not a failure, because brains on different versions share one repository. Each message names the file and `start_files.py write`. A repository without a manifest is not checked
+ - treat a file under a `templates/` folder, or named `_TEMPLATE.md` (a CRM node's contact and persona templates), as a template: its `YYYY-...` timestamps and placeholder references are not errors
+ - never repair content silently
+ 
+diff --git a/shared/templates/host-pointers/README.md b/shared/templates/host-pointers/README.md
+index 9bea4a4..77c6755 100644
+--- a/shared/templates/host-pointers/README.md
++++ b/shared/templates/host-pointers/README.md
+@@ -31,7 +31,6 @@ Alphabetical. Fill them from `/memory/OWNER.md`.
+ 
+ | Placeholder | Value |
+ |---|---|
+-| `<BRAIN_FOLDER>` | The brain root's folder name as seen from a sibling project repository (for example `brain`) |
+ | `<BRAIN_ROOT>` | `brain_root`, absolute |
+ | `<PROJECT_REPOS_ROOT>` | `project_repos_root`, absolute |
+ 
+@@ -56,6 +55,16 @@ stale when rules are renumbered.
+   only for a hook the file does not already run under the same matcher. `/SETUP.md` step F gives the merge command for JSON and the placement rule for
+   TOML. JSON has no comments, so the reasons for each entry are in `/SETUP.md` step F. The allow
+   list names `python -m unittest`, the runner every shared skill's tests use.
++- **Pointers in a project repository shared between brains** (CONTRACT §16.2): every row of kind
++  `Pointer – project repository` is written by
++  `python shared/skills/join-project/scripts/start_files.py write <repository>`. A Markdown
++  pointer under `.github/` is written as its body only; the others keep their front matter, as
++  the second bullet says. The command also puts the line
++  `Agents and new colleagues: start at brain/JOINING.md.` (the path in backticks) under the
++  first heading of the root `README.md`, and the section `Before you change anything` into the
++  manifest. A new tool: add its template and its row here, then run the command in each such
++  repository. Which tool reads which file is `verify against current host docs` before a row is
++  added.
+ 
+ ## Files
+ 
+@@ -69,10 +78,11 @@ Alphabetical by file name.
+ | `codex-user.AGENTS.template.md` | `~/.codex/AGENTS.md` | Pointer |
+ | `codex.config.template.toml` | merged into `~/.codex/config.toml` | Settings – approval and sandbox, at most four worker threads (`[agents]`), hooks kept on (`[features]`); `host_wiring.py` adds the brain's `PreCompact` and `SessionStart` hooks from the repository-preflight skill's `hooks/events.json`, each by its absolute path |
+ | `cursor-cli.cli-config.template.json` | merged into `~/.cursor/cli-config.json` | Settings – Cursor CLI allow and deny lists |
+-| `cursor-project-repo.brain-contract.mdc.template` | `<project repo>/.cursor/rules/brain-contract.mdc` | Pointer, only when Cursor does not read the project's `AGENTS.md` |
++| `cursor-project-repo.brain-contract.mdc.template` | `<project repo>/.cursor/rules/brain-contract.mdc` | Pointer – project repository |
+ | `memory-root.AGENTS.template.md` | `<BRAIN_ROOT>/memory/AGENTS.md` | Pointer – hosts that stop at the Git root otherwise miss the contract |
+-| `project-repo.AGENTS.template.md` | `<project repo>/AGENTS.md` | Pointer |
+-| `project-repo.CLAUDE.template.md` | `<project repo>/CLAUDE.md` | Pointer |
++| `project-repo.AGENTS.template.md` | `<project repo>/AGENTS.md` | Pointer – project repository |
++| `project-repo.CLAUDE.template.md` | `<project repo>/CLAUDE.md` | Pointer – project repository |
++| `project-repo.copilot-instructions.template.md` | `<project repo>/.github/copilot-instructions.md` | Pointer – project repository |
+ 
+ ## What is confirmed and what is not
+ 
+diff --git a/shared/templates/host-pointers/cursor-project-repo.brain-contract.mdc.template b/shared/templates/host-pointers/cursor-project-repo.brain-contract.mdc.template
+index e1e94fd..f74ca76 100644
+--- a/shared/templates/host-pointers/cursor-project-repo.brain-contract.mdc.template
++++ b/shared/templates/host-pointers/cursor-project-repo.brain-contract.mdc.template
+@@ -3,10 +3,12 @@ description: Start every agent session from the brain contract
+ alwaysApply: true
+ ---
+ 
+-This repository is part of a brain whose contract lives outside it. With the brain checked
+-out, read `CONTRACT.md` in the brain root first (on the usual layout
+-`../<BRAIN_FOLDER>/CONTRACT.md`) and follow its bootstrap, then read `brain/README.md` and
+-`brain/STATE.md` here. Without the brain, read `brain/README.md` and `brain/RULES.md`.
++This repository keeps its project records in `brain/`, under a contract that lives outside it.
++Start at `brain/JOINING.md` when this repository has one: the working branch, the records to
++read first, and what to look at before a change. With a brain checked out, read `CONTRACT.md`
++in your brain root first (on the usual layout a sibling folder of this repository) and follow
++its bootstrap, with `brain/README.md` and `brain/STATE.md` here as the active node. Without a
++brain, read `brain/README.md` and `brain/RULES.md`.
+ 
+ This rule is a pointer only. Do not add behaviour here; it belongs in the brain's `RULES.md`
+ files.
+diff --git a/shared/templates/host-pointers/project-repo.AGENTS.template.md b/shared/templates/host-pointers/project-repo.AGENTS.template.md
+index c799e49..c71dbe6 100644
+--- a/shared/templates/host-pointers/project-repo.AGENTS.template.md
++++ b/shared/templates/host-pointers/project-repo.AGENTS.template.md
+@@ -13,13 +13,15 @@ install_to: <project repository root>/AGENTS.md
+ 
+ # Agent entry point
+ 
+-This repository is part of a brain whose contract lives outside it.
++This repository keeps its project records in `brain/`, under a contract that lives outside it.
+ 
+-- **With the brain checked out:** read `CONTRACT.md` in the brain root first – on the usual
+-  layout the brain is a sibling folder, so `../<BRAIN_FOLDER>/CONTRACT.md` – and follow the
+-  bootstrap it defines. Then read this repository's `brain/README.md` and `brain/STATE.md` as the
+-  active node.
+-- **Without the brain** (for example a collaborator): read `brain/README.md` and
+-  `brain/RULES.md` in this repository; they are the project's own rules.
++- **Start at `brain/JOINING.md`** when this repository has one. It is the same starting point
++  for every tool and every person, with or without a brain: the working branch, the records to
++  read first, and what to look at before a change.
++- **With a brain checked out:** read `CONTRACT.md` in your brain root first – on the usual
++  layout a sibling folder of this repository – and follow the bootstrap it defines, with this
++  repository's `brain/README.md` and `brain/STATE.md` as the active node.
++- **Without a brain:** read `brain/README.md` and `brain/RULES.md` in this repository; they are
++  the project's own rules.
+ 
+ This file is a pointer only.
+diff --git a/shared/templates/host-pointers/project-repo.CLAUDE.template.md b/shared/templates/host-pointers/project-repo.CLAUDE.template.md
+index c3413bd..6800cb8 100644
+--- a/shared/templates/host-pointers/project-repo.CLAUDE.template.md
++++ b/shared/templates/host-pointers/project-repo.CLAUDE.template.md
+@@ -13,13 +13,15 @@ install_to: <project repository root>/CLAUDE.md
+ 
+ # CLAUDE.md
+ 
+-This repository is part of a brain whose contract lives outside it.
++This repository keeps its project records in `brain/`, under a contract that lives outside it.
+ 
+-- **With the brain checked out:** read `CONTRACT.md` in the brain root first – on the usual
+-  layout the brain is a sibling folder, so `../<BRAIN_FOLDER>/CONTRACT.md` – and follow the
+-  bootstrap it defines. Then read this repository's `brain/README.md` and `brain/STATE.md` as the
+-  active node.
+-- **Without the brain** (for example a collaborator): read `brain/README.md` and
+-  `brain/RULES.md` in this repository; they are the project's own rules.
++- **Start at `brain/JOINING.md`** when this repository has one. It is the same starting point
++  for every tool and every person, with or without a brain: the working branch, the records to
++  read first, and what to look at before a change.
++- **With a brain checked out:** read `CONTRACT.md` in your brain root first – on the usual
++  layout a sibling folder of this repository – and follow the bootstrap it defines, with this
++  repository's `brain/README.md` and `brain/STATE.md` as the active node.
++- **Without a brain:** read `brain/README.md` and `brain/RULES.md` in this repository; they are
++  the project's own rules.
+ 
+ This file is a pointer only. Do not add rules here.
+diff --git a/shared/templates/host-pointers/project-repo.copilot-instructions.template.md b/shared/templates/host-pointers/project-repo.copilot-instructions.template.md
+new file mode 100644
+index 0000000..9d39d67
+--- /dev/null
++++ b/shared/templates/host-pointers/project-repo.copilot-instructions.template.md
+@@ -0,0 +1,27 @@
++---
++id: template-project-repo-copilot-entry
++title: Project Repository Copilot Entry Point
++type: guide
++schema_version: 0.2
++contract: /CONTRACT.md
++status: active
++created: {{now}}
++updated: {{now}}
++owner: brain-owner
++install_to: <project repository root>/.github/copilot-instructions.md
++---
++
++# Copilot instructions
++
++This repository keeps its project records in `brain/`, under a contract that lives outside it.
++
++- **Start at `brain/JOINING.md`** when this repository has one. It is the same starting point
++  for every tool and every person, with or without a brain: the working branch, the records to
++  read first, and what to look at before a change.
++- **With a brain checked out:** read `CONTRACT.md` in your brain root first – on the usual
++  layout a sibling folder of this repository – and follow the bootstrap it defines, with this
++  repository's `brain/README.md` and `brain/STATE.md` as the active node.
++- **Without a brain:** read `brain/README.md` and `brain/RULES.md` in this repository; they are
++  the project's own rules.
++
++This file is a pointer only.

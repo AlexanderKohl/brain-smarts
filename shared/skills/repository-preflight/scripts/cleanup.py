@@ -279,7 +279,7 @@ def session_copies(root: Path, now: float, known: dict | None) -> list[str]:
         if idle < IDLE_DAYS and word != "its thread is archived":
             continue
         if not ahead and not dirty:
-            lines.append(f"{copy.name}: all of it is on main, idle {idle} days, {word}; remove with: {TOOL}session.py finish {copy.name}")
+            lines.append(f"{copy.name}: all of it is on main, idle {idle} days, {word}; remove with: {TOOL}session.py finish {copy.name} --answered")
         else:
             lines.append(f"{copy.name}: {ahead} commit(s) not on main and {dirty} uncommitted file(s), idle {idle} days, {word}; "
                          "look at what it holds before finishing or removing it")

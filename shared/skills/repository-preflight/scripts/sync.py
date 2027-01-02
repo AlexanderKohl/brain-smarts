@@ -44,21 +44,47 @@ Last, after its repository lines, it prints one line per reminder task that has 
 `reminder: <title> – <ID>, due <date>; when done: python shared/skills/tasks/scripts/tasks.py done <ID>`,
 read through `tasks.py reminders` (the tasks skill), and includes them in `--json`. A reminder read
 that fails prints `reminder: could not be read (<reason>)` and never changes the exit code.
+
+After the reminders it prints one line, also beginning `reminder:`, for each date-bound field of
+the owner profile whose date has passed (`lapsed_profile_dates`): a front-matter field of
+`/memory/OWNER.md` whose name ends in `_until`. The session-start hook prints the same lines.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
 def git(repo: Path, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8",
                           timeout=timeout)
+
+
+LOCKED = ("cannot lock ref", "index.lock", "Unable to create")   # git's words when another git holds a lock
+
+
+def fetch(repo: Path, timeout: float | None = None, tries: int = 3, pause: float = 1.0) -> subprocess.CompletedProcess:
+    """`git fetch --quiet origin`, tried again when another fetch of the same repository held a lock.
+
+    Two fetches of one repository that both find something new collide: the loser ends with
+    "cannot lock ref". The session start's sync runs beside a thread's own first commands
+    (shared_sync.py), so every fetch of `origin` in this skill goes through here. `timeout` bounds
+    all the tries together and raises subprocess.TimeoutExpired, as git() does."""
+    end = None if timeout is None else time.monotonic() + timeout
+    for attempt in range(1, tries + 1):
+        done = git(repo, "fetch", "--quiet", "origin", timeout=None if end is None else max(end - time.monotonic(), 0.1))
+        if done.returncode == 0 or attempt == tries or not any(word in (done.stderr or "") for word in LOCKED):
+            return done
+        time.sleep(pause)
+    return done
 
 
 def brain_root(start: Path) -> Path | None:
@@ -101,7 +127,7 @@ def sync_one(name: str, repo: Path, merge_from: Path | None = None, project: boo
     if git(repo, "remote", "get-url", "origin").returncode:
         return result("no origin", "nothing to fetch from", False)
     try:
-        fetched = git(repo, "fetch", "--quiet", "origin", timeout=fetch_timeout)
+        fetched = fetch(repo, timeout=fetch_timeout)
     except subprocess.TimeoutExpired:
         return result("unreachable", f"fetching origin took longer than {fetch_timeout:.0f} s", False)
     if fetched.returncode:
@@ -222,6 +248,40 @@ def reminders(root: Path) -> list[dict]:
     return [result(line, "due" if line in paths else "could not be read", paths.get(line, "")) for line in lines]
 
 
+DATE_BOUND = re.compile(r"^([A-Za-z][A-Za-z0-9_]*_until):\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?\s*$")
+
+
+def lapsed_profile_dates(root: Path, today: datetime.date | None = None) -> list[str]:
+    """One line per date-bound field of the owner profile whose date has passed.
+
+    A front-matter field of `/memory/OWNER.md` whose name ends in `_until` and whose value is a
+    date says that something holds until that day. A rule that says the field is cleared afterwards
+    is kept by this line at every session start, not by anyone's memory. An empty field, a missing
+    profile and a value that is not a date say nothing."""
+    try:
+        lines = (root / "memory" / "OWNER.md").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    if not lines or lines[0].strip() != "---":
+        return []
+    today = today or datetime.date.today()
+    found = []
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        field = DATE_BOUND.match(line)
+        if not field:
+            continue
+        try:
+            until = datetime.date.fromisoformat(field.group(2))
+        except ValueError:
+            continue
+        if until < today:
+            found.append(f"reminder: `{field.group(1)}` in /memory/OWNER.md was {until.isoformat()} and has passed; "
+                         "clear or renew it and the fields it bounds, as the rule that defines it says")
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=None, help="the brain root (default: found from here)")
@@ -247,6 +307,8 @@ def main(argv: list[str] | None = None) -> int:
     results += not_joined(root)
     results += held_by_others(root)
     results += reminders(root)
+    results += [{"name": "reminder", "path": "memory/OWNER.md", "state": "date passed", "detail": line, "line": line,
+                 "ok": True} for line in lapsed_profile_dates(root)]
     if args.json:
         print(json.dumps(results, indent=2))
     else:

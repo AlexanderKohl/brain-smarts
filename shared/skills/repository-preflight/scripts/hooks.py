@@ -2,9 +2,10 @@
 
   python shared/skills/repository-preflight/scripts/hooks.py install        git hooks in every brain repository,
                                     and the host settings (.claude/settings.json)
-  python shared/skills/repository-preflight/scripts/hooks.py session-start [--root <brain>]
-                                    sync origin (no merge), hear upstream on its cadence and
-                                    name a failed latest CI run (ci_status.py)
+  python shared/skills/repository-preflight/scripts/hooks.py session-start [--root <brain>] [--background-sync]
+                                    sync origin (no merge; with the flag as a job of its own,
+                                    shared_sync.py), hear upstream on its cadence and name a
+                                    failed latest CI run (ci_status.py)
   python shared/skills/repository-preflight/scripts/hooks.py pre-commit     run by Git before each commit
   python shared/skills/repository-preflight/scripts/hooks.py post-commit    run by Git after each commit
   python shared/skills/repository-preflight/scripts/hooks.py pre-compact    the handover reminder; marks the compaction
@@ -35,7 +36,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from check_output import errors_first  # noqa: E402
+from check_output import errors_first, shown_at_a_pass  # noqa: E402
 from project_hook import PROJECT_MARK, project_hook  # noqa: E402,F401  (used from here since P25)
 
 EVENTS = HERE.parent / "hooks" / "events.json"
@@ -96,11 +97,12 @@ def layer_of(repo: Path, root: Path) -> str:
         "library" if repo.name == "library" and repo.parent == root else "mechanics")
 
 
-# Session start (SMART-RULE-0034, SMART-RULE-0032): sync origin without merging and hear upstream
-# on the skill-exchange cadence, or merge it when the owner follows upstream (upstream_merge.py),
-# within a time budget, and name a failed latest CI run (ci_status.py); the host shows the message
-# to the agent.
+# Session start (SMART-RULE-0034, SMART-RULE-0032): sync origin without merging – in a job of its own
+# on a host that also runs the per-prompt hook, so that the start does not wait for the fetch
+# (shared_sync.py) – hear upstream on the skill-exchange cadence, or merge it when the owner follows
+# upstream (upstream_merge.py), within a time budget; and name a failed latest CI run (ci_status.py).
 BUDGET_SECONDS = 20.0
+BACKGROUND_SYNC = "--background-sync"    # host_settings() adds it where a later prompt reports the job
 PROTECTED = ("CONTRACT.md", "RULES.md", "BOOTSTRAP.md", "CONTRACT-CORE.md", "RULES-CORE.md", "AGENTS.md", "CLAUDE.md",
              "governance/", "shared/skills/repository-preflight/")
 HEADER = "Session start (brain hook): pass this to the owner in your first reply."
@@ -169,26 +171,24 @@ def upstream_lines(root: Path, now: str | None, deadline: float) -> list[str]:
 
 
 def session_start(root: Path = ROOT, now: str | None = None, budget: float = BUDGET_SECONDS,
-                  source: str = "startup", cwd: str | None = None) -> str:
-    """What the agent must tell the owner at session start, or "" when everything is current.
+                  source: str = "startup", cwd: str | None = None, background_sync: str | None = None) -> str:
+    """What the agent must tell the owner at session start, or "" when there is nothing to say.
     Sync is sync.py's with --no-merge semantics: fast-forward when only behind, report the rest.
+    With `background_sync` (the thread that starts, "" when the host names none) it runs as a job
+    of its own (shared_sync.py), so the start does not wait for the fetch and the per-prompt hook
+    passes on what the job finds; not when the owner follows upstream: that merge needs the
+    repositories current first.
     The CI check (ci_status.py) runs alongside, within the same budget: one line per repository
     whose latest completed GitHub Actions run failed, for the brain repositories and the project
     repository of the session's working folder `cwd`; silent otherwise."""
     import ci_status
+    import shared_sync
     import sync
+    import upstream_merge
     deadline = time.monotonic() + budget
     ci = ci_status.Check(ci_status.repositories(sync.repositories(root, []), cwd), deadline)
     install(root)
-    lines = []
-    for name, repo in sync.repositories(root, []):
-        left = deadline - time.monotonic()
-        if left <= 1:
-            lines.append(f"{name}: not synced; the session-start time budget is used up")
-            continue
-        r = sync.sync_one(name, repo, merge_from=None, fetch_timeout=left)
-        if r["state"] != "up to date":
-            lines.append(f"{name}: {r['state']}" + (f" – {r['detail']}" if r["detail"] else ""))
+    lines = shared_sync.at_session_start(root, deadline, None if upstream_merge.following(root) else background_sync)
     # The untracked snapshot marks what was already there when a session began, so the pre-commit
     # guard refuses it. Only a new session takes it: a resumed one keeps its own snapshot, or the
     # files it made before the resume would count as someone else's. The guard enforces it, so the
@@ -198,7 +198,6 @@ def session_start(root: Path = ROOT, now: str | None = None, budget: float = BUD
             untracked = [l[3:] for l in git(repo, "status", "--porcelain", "--untracked-files=all").splitlines()
                          if l.startswith("??")]
             (git_dir(repo) / UNTRACKED).write_text("\n".join(untracked), encoding="utf-8")
-    import upstream_merge
     if upstream_merge.following(root):
         # SMART-RULE-0032: following upstream, the merge replaces the report and the cadence question
         for r in upstream_merge.merge_all(root, deadline, time.monotonic):
@@ -223,23 +222,28 @@ def session_start_output(message: str) -> str:
 
 def session_start_hook(argv: list[str]) -> str:
     """Never fails: an error becomes one line of the message (a hook must not block a session). The
-    reminders that have come due follow the hook's own text; a failed reminder read adds nothing."""
+    reminders that have come due follow the hook's own text, then one line for each date-bound field
+    of the owner profile whose date has passed (`profile_lines`); a failed read of either adds nothing."""
     root = ROOT
     try:
         root = Path(argv[argv.index("--root") + 1]).resolve() if "--root" in argv else ROOT
         if not (root / "CONTRACT.md").is_file():
             raise FileNotFoundError(f"no CONTRACT.md in {root}")
         data, _note = hook_input()
-        message = session_start(root, source=str(data.get("source") or "startup"), cwd=data.get("cwd") or None)
+        message = session_start(root, source=str(data.get("source") or "startup"), cwd=data.get("cwd") or None,
+                                background_sync=str(data.get("session_id") or "") if BACKGROUND_SYNC in argv else None)
     except Exception as error:  # noqa: BLE001 – any failure is reported, never raised
         reason = f"{type(error).__name__}: {error}".replace("\n", " ")
-        message = f"{HEADER}\nThe sync and upstream check could not run: {reason}"
-    try:
-        reminders = reminder_lines(root)
-    except Exception:  # noqa: BLE001 – a failed reminder read prints nothing for it
-        reminders = ""
-    if reminders:
-        message = "\n".join([message or HEADER, reminders])
+        message = __import__("hook_errors").shown(lambda: marker_root(root), "session-start", error,
+                                                  f"{HEADER}\nThe sync and upstream check could not run: {reason}")
+    said = []
+    for read in (reminder_lines, profile_lines):
+        try:
+            said.append(read(root))
+        except Exception as error:  # noqa: BLE001 – a failed read prints nothing for it, and is counted
+            __import__("hook_errors").first_today(lambda: marker_root(root), f"session-start {read.__name__}", error)
+    if any(said):
+        message = "\n".join([message or HEADER] + [part for part in said if part])
     return session_start_output(message)
 
 
@@ -288,6 +292,8 @@ def pre_commit(repo: Path) -> int:
         print(f"pre-commit: the repository preflight fails for {layer}; fix it before committing:\n"
               + "\n".join(errors_first(check.stdout + check.stderr)), file=sys.stderr)
         return 1
+    for line in shown_at_a_pass(check.stdout):
+        print(f"pre-commit: the commit is not refused. {line}", file=sys.stderr)
     return 0
 
 
@@ -437,6 +443,7 @@ def host_settings(events: list[dict] | None = None, root: Path = ROOT) -> dict:
     The matcher is emitted only when the event has one (SessionStart's "compact", for example)."""
     if events is None:
         events = brain_events()
+    prompted = any(e.get("claude_code") == CONTEXT_CHECK_EVENT["claude_code"] for e in events)
     hooks: dict[str, list[dict]] = {}
     for event in events:
         if not event.get("claude_code"):
@@ -450,6 +457,8 @@ def host_settings(events: list[dict] | None = None, root: Path = ROOT) -> dict:
         # which works in every shell; the settings file is local and never committed. A script that
         # is not there all the same is skipped with a warning (host_command), never a block.
         script, _sep, args = event["command"].partition(" ")
+        if prompted and args == "session-start":
+            args += " " + BACKGROUND_SYNC                   # this host's per-prompt hook reports the job
         entry["hooks"] = [{"type": "command", "command": host_command(root / script, args)}]
         hooks.setdefault(event["claude_code"], []).append(entry)
     return {"hooks": hooks}
@@ -666,6 +675,8 @@ def context_check(payload: dict, root: Path | None = None, state_root: Path | No
     transcript = payload.get("transcript_path")
     if not transcript:
         return ""   # the host names no transcript: there is nothing to measure
+    if not Path(transcript).is_file():
+        return ""   # a thread's first prompt: the host has not written the transcript yet
     session = str(payload.get("session_id") or "unknown")
     records = transcript_tail(Path(transcript))
     tokens = context_size(records)
@@ -716,13 +727,21 @@ def reminder_lines(root: Path, timeout: float = 10.0) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def profile_lines(root: Path) -> str:
+    """One line per date-bound field of the owner profile whose date has passed (sync.py)."""
+    return "\n".join(__import__("sync").lapsed_profile_dates(root))
+
+
 def guarded(name: str, produce) -> int:
-    """Run one host hook: print what it returns, and on any failure one line naming it. Always 0:
-    a hook that exits non-zero can block a compaction and end the thread (27 October 2026)."""
+    """Run one host hook: print what it returns, and on any failure one line naming it. Every
+    failure is counted; the context check's is printed once a day only, and one that repeats asks
+    for a task (hook_errors.py). Always 0: a hook that exits non-zero can block a compaction and
+    end the thread (27 October 2026)."""
     try:
         output = produce()
     except Exception as error:  # noqa: BLE001 – any failure is reported, never raised
         output = f"{name}: could not run ({type(error).__name__}: {error})".replace("\n", " ")
+        output = __import__("hook_errors").shown(marker_root, name, error, output)
     if output:
         print(output)
     return 0
@@ -753,9 +772,13 @@ def main(argv: list[str]) -> int:
         return guarded("post-compact", lambda: post_compact(*hook_input()))
     elif command == "context-check":
         # The per-prompt hook carries two things, each guarded on its own: the context warning, and
-        # what became of work left running after an earlier reply (background.py).
-        guarded("context-check", lambda: context_check(hook_input()[0]))
-        return guarded("background-report", lambda: __import__("background").report(ROOT))
+        # what became of work left running after an earlier reply (background.py). The thread that
+        # prompts is named, so a job still running is told only to the thread that started it, and
+        # background.py notes the thread as one that a later failure will be reported to.
+        payload = hook_input()[0]
+        guarded("context-check", lambda: context_check(payload))
+        thread = str(payload.get("session_id") or "") or None
+        return guarded("background-report", lambda: __import__("background").report(ROOT, thread))
     else:
         print(__doc__)
         return 2

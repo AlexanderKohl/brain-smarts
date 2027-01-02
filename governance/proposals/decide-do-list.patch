@@ -1,0 +1,15 @@
+diff --git a/RULES.md b/RULES.md
+index 2e2775f..0fb0a96 100644
+--- a/RULES.md
++++ b/RULES.md
+@@ -134,8 +134,8 @@ Contract sections and when to read them, in section order:
+ 
+ ## SMART-RULE-0010 – Communication efficiency
+ 
+-- In voice mode, when a clarifying question is required, ask one question at a time and wait for the answer before asking the next, unless the owner explicitly requests a grouped questionnaire. Outside voice mode, a list of clarifying questions is acceptable, especially when scoping a software project.
+-- Prefer a reversible default and proceed when multiple approaches are valid and the risk is low; state the chosen approach in one short line. Ask only for irreversible actions, secrets, material trade-offs, or when policy requires owner choice.
++- In voice mode, ask one question at a time unless the owner wants a grouped list.
++- Decide, do, list. Ask the owner only before an action no rule orders that is irreversible, reaches others or changes a live system; for a secret, or a missing fact or file; on a material trade-off; where a rule or skill gives the owner the choice or says to ask; for what the owner layer holds back. Otherwise prefer a reversible default and proceed without offering first. The reply lists such decisions last, above any closing or Git line, with how to undo each.
+ - Do not narrate process before acting ("I'll bootstrap.", "Let me check.", "I'll start by reading."). Run tools or answer; put status only in the final reply when the owner needs a result.
+ - Every question to the owner carries at least one concrete suggested answer, so the owner can reply "yes" or "ok". When several valid options exist, number them and mark the recommended one, so the owner can reply with a number. The owner may always answer with different instructions instead; a suggestion or a numbered list never limits the choice. A question never stops the work it does not block: the agent continues with every other part of the task, so the question arrives with the rest already done.
+ 

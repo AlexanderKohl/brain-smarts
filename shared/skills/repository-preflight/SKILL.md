@@ -28,7 +28,7 @@ script_paths:
   - /shared/skills/repository-preflight/scripts/recall.py
   - /shared/skills/repository-preflight/tests/test_recall.py
 created: 2026-08-04T23:16:08+10:00
-updated: 2027-01-01T13:04:08+10:00
+updated: 2027-01-02T20:40:14+10:00
 owner: brain-owner
 ---
 
@@ -154,23 +154,73 @@ after the upstream proposal's window has closed stops at the preflight and pushe
 
 ```bash
 python shared/skills/repository-preflight/scripts/session.py start <name>
-python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--background]
+python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--foreground] [--answered]
 python shared/skills/repository-preflight/scripts/session.py list
 python shared/skills/repository-preflight/scripts/background.py list
 ```
 
-- `finish --background` refuses at once what it can refuse at once (no copy, uncommitted
-  changes), starts the same finish as a process of its own and returns (`scripts/background.py`).
-  The job's record and output are in `/temp/background/` of the shared checkout. The per-prompt
-  hook (`hooks.py context-check`) reports a job that failed, once, with its errors and the end of its output, and
-  names one that is still running; a job that ended well says nothing. While it runs, the
-  pre-commit hook refuses a commit in that copy. `SMART-RULE-0009` says when an agent uses it and
-  when it finishes in the foreground instead.
+- `finish` runs in the background when the command runs in a thread for which the per-prompt hook
+  has run in this brain (the hook leaves a note per thread in `/temp/background/prompted/`): it
+  refuses at once what it can refuse at once (no copy, uncommitted changes), starts the same finish
+  as a process of its own and returns (`scripts/background.py`). The job's record and output are in
+  `/temp/background/` of the shared checkout. The per-prompt hook (`hooks.py context-check`)
+  reports a job that failed, once, to whichever thread prompts next, with its errors, the end of
+  its output and the command that repeats it. A job that is still running is named only to the
+  thread that started it; a job that ended well says nothing. While it runs, the pre-commit hook
+  refuses a commit in that copy, in every thread.
+- `finish --foreground` waits for the merge, the checks and the pushes. `SMART-RULE-0009` says when
+  an agent uses it: when the reply says that something is released or ready to pull, and when the
+  owner asks. A thread with a single prompt and nobody there, such as a scheduled agent run in the
+  brain folder, uses it too: it has no next prompt at which a failed job could be reported. Where
+  the per-prompt hook has not run for the thread – a terminal, a scheduled script, a
+  host whose per-prompt hook the brain does not wire – the script waits without the flag and says
+  so in one line, because nothing there would report a failed job. Today the brain wires the
+  per-prompt hook for Claude Code only (`CONTEXT_CHECK_EVENT` in `scripts/hooks.py`): in the brain
+  folder's settings, and in the user-level settings where the owner installed that template
+  (`/shared/templates/host-pointers/claude-code.user-settings.template.json`). A Claude Code thread
+  opened in another folder without that template, and every other host, finish in the foreground.
+  `--background` is still accepted and starts the job in every case.
+- **`finish` asks first (`SMART-RULE-0036`).** A finish of a copy that holds a commit its base does
+  not, run without `--answered`, prints the lines of `scripts/rule_review.py` and stops with exit
+  code 3: nothing is merged and no background job is started, so the copy still takes commits. The
+  agent answers, commits in the copy what an answer needs, and runs the same command with
+  `--answered`, which finishes as this section describes. Every finish of a session that wrote is
+  therefore two commands. Nothing is asked inside the background job, of a copy without a commit
+  of its own, where there is no copy, or in a brain without a memory, where a yes could not be
+  recorded. The command `start` prints for a copy another thread left carries `--answered`,
+  because that thread cannot be asked. What is printed:
+  - **Three questions.** Did a rule cost time and change nothing in the result? Did the agent do
+    by itself what a rule demands, so that the rule added nothing? Can a newer model or tool do
+    something better than the brain does it now? A yes is a learning record with `rule_candidate:`
+    in its front matter (`SMART-RULE-0028`, `/shared/skills/learning-maintenance/`), committed in
+    the copy with the rebuilt learning views before the second command, and one line to the owner
+    in the reply that names the rule or the way, what it cost and how likely that is again, high,
+    medium or low impact, and what the agent suggests (`SMART-RULE-0028`). One such line per reply
+    in all, a model line included; three times no says nothing. The agent never changes the rule
+    itself.
+  - **The two terms of the rule.** *A hard limit* is a rule whose breach a script refuses, or a
+    rule that says "never" about credentials, money, personal data, a write to an outside system
+    or a deletion. *The rule test* is the owner's evaluation harness: scenarios that fresh agents
+    run against the rules. No agent suggests dropping a hard limit before the rule test has a
+    result for it.
+  - **A model the rule test has not run on.** The step reads the `Co-Authored-By` trailers of the
+    commits the copy holds and its base does not, and names each model that is in no list of
+    `/memory/skills/repository-preflight/config/rule-test-models.json`: `tested`, `offered` and
+    `declined` (each entry a model and a date) and `ignore` (co-authors that are not models).
+    `harness` in that file says where the owner keeps the rule test, and `ready` whether it can
+    run today. The agent writes the model under `offered`, commits that in the copy and tells the
+    owner; it offers a run only when `ready` is true, and otherwise says that the rule test must
+    be brought up to date first. Names are compared without the address, without a bracketed
+    suffix and without regard to case. The list is read from the copy and from the base branch as
+    last fetched, `ready` from the copy's own list when that list says true or false, else from
+    the base branch; a missing or unreadable list counts as empty, and the line says so.
+  - **What this step does not see.** A tool that writes no `Co-Authored-By` trailer, a thread that
+    works only in a project repository, and a thread that only answers.
 
 - `start` also prints one line, beginning `waiting:`, for every other session copy whose commits
   have waited more than twelve hours to reach `main`, with the command that merges and pushes
-  them: the work a closed or archived thread left behind is found by the next one that starts,
-  which runs that command without asking the owner (`SMART-RULE-0009`).
+  them (it carries `--answered`): the work a closed or archived thread left behind is found by the
+  next one that starts, which runs that command without asking the owner (`SMART-RULE-0009`).
 
 - `start`, also when it reopens a copy, lists the long state and knowledge files, those of project
   repositories included, once the weekly cleanup (below) is more than two days overdue. Nothing else
@@ -214,6 +264,10 @@ python shared/skills/repository-preflight/scripts/background.py list
   pass a failing preflight on through `scripts/check_output.py`: every `ERROR` line whole, and the
   warnings only counted. `finish` passes on all that a hook said when it refused a commit, not its
   last line.
+- **A commit that passes shows one warning.** When the preflight passes, the pre-commit hook prints
+  nothing, except the warning that new knowledge is marked `unverified` (*Failure behaviour*,
+  knowledge claims): it prints that line after the words "the commit is not refused", and the commit
+  is made. Every other warning is printed by `preflight.py` alone.
 - Append-only logs merge by union (`LOG.md merge=union` in `.gitattributes`), so two sessions'
   entries both survive.
 - The commit-message hook (`hooks.py commit-msg`, in all three repositories) refuses a commit, other
@@ -235,10 +289,31 @@ python shared/skills/repository-preflight/scripts/background.py list
   working tree – the shared checkout – and names `session.py start`. A linked worktree (a session
   copy) or any other branch passes. `BRAIN_SHARED_CHECKOUT=1` lets a host that cannot work in a
   separate folder, or the owner by hand, commit there on purpose.
-- The session start now syncs and checks upstream on its own. `hooks.py session-start` runs as the
-  host's `SessionStart` hook with matchers `startup` and `resume`: within about 20 seconds it syncs
-  every brain repository the way `sync.py --no-merge` does (fast-forward when only behind;
-  divergence, uncommitted changes and an unreachable `origin` are reported, never acted on), and
+- The session start syncs and checks upstream on its own. `hooks.py session-start` runs as the
+  host's `SessionStart` hook with matchers `startup` and `resume`: it syncs every brain repository
+  the way `sync.py --no-merge` does (fast-forward when only behind; divergence, uncommitted changes
+  and an unreachable `origin` are reported, never acted on). Where the sync runs depends on the
+  host:
+  - On a host whose settings also hold the per-prompt hook (Claude Code today), the command carries
+    `--background-sync`, which `hooks.py host-settings` writes: the hook starts the sync as a
+    background job and does not wait for it (`scripts/shared_sync.py`, record
+    `/temp/background/sync-shared-checkout.json`). The per-prompt hook passes on what the job
+    found: a repository that needs attention, once, at the next prompt of any thread, with what
+    `SMART-RULE-0034` asks for each case; a fast-forward or commits not pushed, once, to the thread
+    that started the job, which then reads again any brain file it read before that prompt. A
+    notice about a repository that needs attention may name a fast-forward too: its thread reads
+    again then, though the notice does not say so. While the job runs the hook says nothing about
+    it. News its thread has not heard when another thread starts is kept for that thread. A start
+    while the job of another thread still runs starts no second job.
+  - On a host that runs the session-start hook but has no per-prompt hook (Codex today), and when
+    the owner follows upstream (that merge needs the repositories current), the sync stays inside
+    the hook, within the budget, and its lines are in the first reply.
+
+  Every fetch of `origin` in this skill goes through `sync.fetch`, which tries again when another
+  fetch of the same repository held a lock, so the job and a thread's own `session.py start` do not
+  fail each other. After the reminders the hook prints one line for each date-bound field of the
+  owner profile whose date has passed: a front-matter field of `/memory/OWNER.md` whose name ends
+  in `_until` (`sync.py`, which prints the same lines on a host without hooks). Within about 20 seconds,
   when the mechanics or the library has an `upstream` remote and the skill-exchange cadence says a
   check is due (`check_every_days`, default seven; recorded as `last_checked` in
   `/memory/skills/skill-exchange/state.json`), it fetches `upstream` and reports how many upstream
@@ -255,6 +330,16 @@ python shared/skills/repository-preflight/scripts/background.py list
   `hookSpecificOutput.additionalContext`, telling the agent to pass it to the owner in its first
   reply, prints nothing when all is current, and always exits 0: an error becomes one line of the
   message. `hooks.py install` writes `.claude/settings.json` too, keeping its other keys.
+- A hook failure is counted, and one that repeats asks for a task. A failure of the session start,
+  the context check, the background report or a compaction hook becomes one line and is counted in
+  `/temp/hook-errors/<date>.json` (`scripts/hook_errors.py`). A repeated failure of the context
+  check is printed once a day and counted after that. A failure of the session start, of the
+  background report or of a compaction hook is printed every time, because something the thread
+  needs was not done, and is counted too. A printed line for a failure counted five times or
+  more, or on two days or more, of the last seven also asks the agent to open one task for the
+  repair, unless one is open, and to tell the owner; no script opens the task. For the context
+  check that is the day's first line, so it asks on day two. `hook_errors.py list` prints the
+  week's counts and exits 1 when there are any, so an owner may add it to the morning jobs.
 - A compaction is a missed handover checkpoint (`SMART-RULE-0019`, amendment proposed in
   `PROPOSAL-conductor-stays-small`). `hooks.py pre-compact` runs as the host's `PreCompact` hook:
   it writes a marker `<brain_root>/temp/conductor/compacted/<session_id>.json` (session, time,
@@ -348,6 +433,10 @@ python shared/skills/repository-preflight/scripts/recall.py <term> [<term> ...] 
   hits are shown (`--max`). A file too large or that cannot be read is named in a line near the end
   and never stops the search. The last line gives the hits shown, the hits in all and the files
   searched, and when more exist, suggests adding a term; with none it reads `no match in N files`.
+- **Unverified claims:** a hit in a knowledge file whose line, or the heading above it, says
+  `unverified` has `UNVERIFIED` before its excerpt, and the last line counts them. It is an aid to
+  CONTRACT §5.2, not the safeguard: a status written elsewhere in the file – under a table, in the
+  line above – is not seen, so an agent that rests a reply on a claim reads its surroundings.
 - **Exit codes:** 0 with hits, 1 with none, 2 on a usage error (no term, an empty term, `--max`
   below 1, no brain root). It writes nothing, uses no network and no credential.
 
@@ -446,7 +535,8 @@ working in are never removed without the owner's word.
   lists differ from the code map's. A repository without a record is not checked
 - **the core is current (CONTRACT §1, §15):** when `/RULES.md` has an `Applies when` column, fail when a rule or contract-section row has no `Applies when`, when a `SMART-RULE` heading has no index row, when `/CONTRACT-CORE.md`, `/RULES-CORE.md` or a rule pack under `/rules/` differs from what `scripts/core.py build` would write from `/CONTRACT.md` and `/RULES.md`, when a pack names a rule that the index does not list, that has no text in `/RULES.md` or that always applies, when a pack names a contract section that the section table does not list or that always applies, when a pack names fewer than two rules and no contract section, when a file under `/rules/` is generated by no pack, or when any of these files is longer than 28,000 characters (a host shortens longer tool output, so an agent would read only its start)
 - **state files are short enough to be read whole (`SMART-RULE-0019`):** fail when a node's `STATE.md` in the mechanics or the memory is longer than 28,000 characters; the error names the file, its size and `scripts/state.py history`, which moves superseded handover entries to the history file beside it. A task store's generated `STATE.md` and a template are not checked. A project repository's `brain/STATE.md` is not checked here; `scripts/state.py check` names it
-- **knowledge by subject (CONTRACT §4):** the checks on a `KNOWLEDGE.md` – a claim past its review date, new knowledge that cites a source without an evidence status – cover every Markdown file in a `knowledge/` folder beside one; fail when a `KNOWLEDGE.md` in the mechanics or the memory is longer than 28,000 characters. A project repository's `brain/KNOWLEDGE.md` is not checked here; `scripts/state.py check --knowledge` names it
+- **knowledge claims (CONTRACT §5.2, §11.6):** in the memory, fail when a line being added to a `KNOWLEDGE.md` cites a source (a `raw/` or `sources/` path) without an evidence status (`unverified`, or `verified by ...`). Warn, and refuse nothing, when the lines being added to knowledge files hold the word `unverified` more often than the lines being removed from them: a claim is checked before it is written. A line that already said `unverified` and is changed, confirmed, superseded or moved therefore draws no warning; a struck-through line is not counted; while a merge is in progress, a line the merged-in commit already holds is not counted; a line that uses the word in another sense is counted like any other. The pre-commit hook prints this warning with the commit it lets through. A date to review a claim by is not checked: nothing fails and nothing warns because a date has passed
+- **knowledge by subject (CONTRACT §4):** the checks on a `KNOWLEDGE.md` cover every Markdown file in a `knowledge/` folder beside one; fail when a `KNOWLEDGE.md` in the mechanics or the memory is longer than 28,000 characters. A project repository's `brain/KNOWLEDGE.md` is not checked here; `scripts/state.py check --knowledge` names it
 - **the learning views are current (`SMART-RULE-0028`):** fail when a learning index or board differs from what `/shared/skills/learning-maintenance/scripts/learning_views.py build` would write from the learning records, apart from its derivation stamp.
 - **timestamps ahead of the clock (CONTRACT §8.2):** fail when a `created` or `updated` value, or a log-entry heading in a `LOG.md`, is more than five minutes ahead of the time the validator runs (the tolerance allows for slightly different clocks on synced machines); the error says how far ahead. Templates and raw evidence are not checked
 - **typed times that are off (CONTRACT §8.2):** fail when a `created` value of a new file, or a new log-entry heading in a `LOG.md`, is more than an hour behind the time the validator runs, unless the file has `created_from` or the heading has ` (event)` after its timestamp; the error says to write `{{now}}`. New means against the last commit; a file Git sees as moved is not new. Fail when a commit already holds an unreplaced `{{now}}` where a timestamp stands: the hook did not run. Before the commit, `{{now}}` counts as a valid timestamp. Generated files, templates and raw evidence are not checked
@@ -461,6 +551,7 @@ working in are never removed without the owner's word.
   many there are. A line of equals signs alone is not one, since it underlines a Markdown heading.
   Raw evidence is not checked
 - **task stores (CONTRACT §9):** check `/memory/tasks/`, the `tasks/` folder of every node under `/memory/projects/`, and the `brain/tasks/` of every pointer node's repository that is checked out – with `--project <repository>`, that repository's store alone. Fail on a record with missing required metadata or no `author`, an invalid status or one its folder does not hold, an identifier used twice across the stores checked, a record whose first project reference does not name the node that holds it (or, in `/memory/tasks/`, any project reference), a record outside a `completed/` folder whose project references name more than one node (work for several projects is split, CONTRACT §9), a `/memory/` path anywhere in a repository's `brain/tasks/`, a Git conflict marker (a line beginning `<<<<<<< ` or `>>>>>>> `) in a store or a path in one that Git reports as unmerged, a record whose `updated` is later than its newest History entry of the form `- <timestamp> – <author>: <what changed>` (an edit nobody is named for), or a store's `STATE.md` that differs from the one the tasks skill generates. Run from the brain root, a failure in a repository's store is reported as a warning, because that repository runs its own check, except an identifier also used in another store, which fails from the brain root as well; with `--project`, the repository's identifiers are compared with those of every other store the brain can reach
+- **the starting point of a project repository shared between brains (CONTRACT §16.2):** with `--project <repository>`, in a repository that carries `brain/JOINING.md`: fail when a file that a row of kind `Pointer – project repository` in `/shared/templates/host-pointers/README.md` installs is missing, does not name `brain/JOINING.md`, names a `/memory/` path or a path on one person's computer (a drive letter, `~/`, `/Users/` or `/home/`), or is longer than a pointer (60 lines, the limit kept for the brain's own pointer files); when none of the first ten lines of the root `README.md` names `brain/JOINING.md`; and when the manifest has no section `Before you change anything`. A pointer or a section whose text differs from this brain's template is a warning, not a failure, because brains on different versions share one repository. Each message names the file and `start_files.py write`. A repository without a manifest is not checked
 - treat a file under a `templates/` folder, or named `_TEMPLATE.md` (a CRM node's contact and persona templates), as a template: its `YYYY-...` timestamps and placeholder references are not errors
 - never repair content silently
 

@@ -1,8 +1,7 @@
-"""Checks added by the research-driven changes (eval-b): pointer files, knowledge provenance and review dates."""
+"""Checks added by the research-driven changes (eval-b): pointer files and knowledge claims."""
 from __future__ import annotations
 
 import re
-from datetime import date
 from pathlib import Path
 
 POINTER_FILES = ["CLAUDE.md", "AGENTS.md"]
@@ -66,28 +65,66 @@ def validate_knowledge_provenance(root: Path, errors: list[str], subjects: bool 
                           f"(unverified, or verified by ...) (CONTRACT 11.6)")
 
 
-REVIEW_BY = re.compile(r"review by (\d{4}-\d{2}-\d{2})")
+UNVERIFIED = re.compile(r"\bunverified\b", re.I)
+NEW_UNVERIFIED = ("new knowledge is marked unverified; a claim is checked before it is written: ask the owner, "
+                  "or leave the claim and its question in a task (CONTRACT 5.2)")
 
 
-def validate_knowledge_review_dates(root: Path, errors: list[str], today: date | None = None,
-                                    subjects: bool = False) -> None:
-    """CONTRACT section 4, KNOWLEDGE.md: a claim past its review date surfaces as an error."""
-    today = today or date.today()
-    for base in (root, root / "memory"):
-        indexes = sorted(base.rglob("KNOWLEDGE.md"))
-        for path in [each for index in indexes for each in [index] + (subject_files(index) if subjects else [])]:
-            if "raw" in path.parts or ".git" in path.parts:
+def unverified_gained(memory: Path, subjects: bool = False) -> dict[str, int]:
+    """Per knowledge file, how many more lines holding `unverified` the uncommitted changes add than they
+    remove. A struck-through line is a superseded claim and is not counted. While a merge is in progress a
+    line counts only when it also differs from each commit being merged in: what the other side has
+    already committed is not this commit's change."""
+    import subprocess
+    from collections import Counter
+    from preflight_base import merge_heads
+    specs = ["*KNOWLEDGE.md"] + (["*knowledge/*.md"] if subjects else [])
+
+    def against(commit: str) -> tuple[Counter, Counter]:
+        diff = subprocess.run(["git", "diff", commit, "--unified=0", "--", *specs], cwd=memory,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        old, new, head, plus, minus = "", "", True, Counter(), Counter()
+        for line in diff.splitlines():
+            if line.startswith("diff --git "):
+                head = True
+            elif line.startswith("@@"):
+                head = False
+            elif head:   # the two file names; below the first @@ a line that looks like one is content
+                if line.startswith("--- "):
+                    old = line[6:] if line.startswith("--- a/") else ""
+                elif line.startswith("+++ "):
+                    new = line[6:] if line.startswith("+++ b/") else ""
+            elif line.startswith("+"):
+                plus[(new, line[1:])] += 1
+            elif line.startswith("-"):
+                minus[(old, line[1:])] += 1
+        return plus, minus
+
+    plus, minus = against("HEAD")
+    for commit in merge_heads(memory):
+        theirs = against(commit)
+        plus, minus = plus & theirs[0], minus & theirs[1]
+    gained: dict[str, int] = {}
+    for sign, lines in ((1, plus), (-1, minus)):
+        for (path, line), count in lines.items():
+            if not UNVERIFIED.search(line) or line.lstrip().lstrip("-*+ ").startswith("~~"):
                 continue
-            if base == root and "memory" in path.relative_to(root).parts[:1]:
-                continue
-            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if line.lstrip().lstrip("-*+ ").startswith("~~"):   # struck through, bulleted or not
-                    continue
-                for when in REVIEW_BY.findall(line):
-                    if date.fromisoformat(when) < today:
-                        shown = str(path.relative_to(root)).replace("\\", "/")
-                        errors.append(f"/{shown}:{number}: knowledge past its review date {when}; confirm, "
-                                      f"re-date or supersede it (RULE-2026-0045)")
+            # only a knowledge/ folder that sits beside a KNOWLEDGE.md holds subject files
+            if path.endswith("KNOWLEDGE.md") or (memory / path).parent.parent.joinpath("KNOWLEDGE.md").is_file():
+                gained[path] = gained.get(path, 0) + sign * count
+    return gained
+
+
+def warn_new_unverified(root: Path, warnings: list[str], subjects: bool = False) -> None:
+    """CONTRACT 5.2: a claim is checked before it is written. A commit that adds more `unverified` lines to
+    the memory's knowledge files than it removes draws a warning and is not refused. A line that already
+    said it and is changed, confirmed, superseded or moved is both removed and added, and draws none."""
+    memory = root / "memory"
+    if not (memory / ".git").exists():
+        return
+    gained = unverified_gained(memory, subjects)
+    if sum(gained.values()) > 0:
+        warnings.extend(f"/memory/{path}: {NEW_UNVERIFIED}" for path in sorted(gained) if gained[path] > 0)
 
 
 LEARNING_VIEWS_SCRIPT = ("shared", "skills", "learning-maintenance", "scripts", "learning_views.py")

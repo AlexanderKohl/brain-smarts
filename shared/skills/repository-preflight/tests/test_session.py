@@ -117,8 +117,10 @@ class SessionTests(unittest.TestCase):
         return self.sessions / name
 
     def finish(self, name: str, *extra: str) -> tuple[int, str]:
+        """The finish itself, waited for: the background default is test_background's subject, and
+        the questions a finish asks first are test_finish_questions'."""
         return cli("--root", str(self.shared), "finish", name, "--sessions", str(self.sessions),
-                   "--no-preflight", *extra)
+                   "--no-preflight", "--foreground", "--answered", *extra)
 
     def on_origin(self, repo: str, path: str) -> str:
         return git(self.base / f"{repo}.git", "show", f"main:{path}")

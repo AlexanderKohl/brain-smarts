@@ -7,7 +7,7 @@
    "matcher": "startup",
    "git": null,
    "command": "shared/skills/repository-preflight/scripts/hooks.py session-start",
-   "note": "syncs origin without merging and hears upstream on the skill-exchange cadence (SMART-RULE-0034, SMART-RULE-0032), within about 20 seconds; says nothing when all is current, so a light session pays no tokens (the reason it was held back on 28 September 2026)"
+   "note": "syncs origin without merging (as a background job on a host that also runs the per-prompt hook, which reports it) and hears upstream on the skill-exchange cadence (SMART-RULE-0034, SMART-RULE-0032), within about 20 seconds, except a sync that runs as a background job; says nothing when all is current, so a light session pays no tokens (the reason it was held back on 28 September 2026)"
   },
   {
    "event": "session resume",

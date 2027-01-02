@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / "scripts"))
@@ -237,11 +238,14 @@ class HookFailuresExitZeroTest(unittest.TestCase):
                 setattr(hooks, name, value)
         return code, raw.getvalue().decode("utf-8")
 
-    def test_a_missing_transcript_exits_0_with_one_line(self):
-        code, printed = self.run_hook("context-check", json.dumps({"session_id": "s-1", "transcript_path": "/no/such.jsonl"}))
-        self.assertEqual(code, 0)
-        self.assertEqual(len(printed.strip().splitlines()), 1)
-        self.assertIn("context-check: could not run (FileNotFoundError", printed)
+    def test_a_missing_transcript_is_a_first_prompt_and_says_nothing(self):
+        """At a thread's first prompt the host has not written the transcript yet: that is not an error."""
+        self.assertEqual(hooks.context_check({"session_id": "s-1", "transcript_path": "/no/such.jsonl"}), "")
+        with tempfile.TemporaryDirectory() as d:
+            code, printed = self.run_hook("context-check", json.dumps({"session_id": "s-1", "transcript_path": "/no/such.jsonl"}),
+                                          marker_root=lambda *_a, root=Path(d): root)
+            self.assertEqual((code, printed), (0, ""))
+            self.assertFalse((Path(d) / "temp" / "hook-errors").exists())      # nothing failed, nothing counted
 
     def test_no_hook_input_and_an_unreadable_line_exit_0_silently(self):
         self.assertEqual(self.run_hook("context-check", ""), (0, ""))
@@ -290,9 +294,101 @@ class HookFailuresExitZeroTest(unittest.TestCase):
             raise RuntimeError("example failure")
         for command, name in (("post-compact", "post_compact"), ("pre-compact", "pre_compact"),
                               ("context-check", "context_check"), ("session-start", "session_start_hook")):
-            code, printed = self.run_hook(command, "{}", **{name: broken})
+            with tempfile.TemporaryDirectory() as d:
+                code, printed = self.run_hook(command, "{}", marker_root=lambda *_a, root=Path(d): root, **{name: broken})
             self.assertEqual(code, 0, command)
             self.assertEqual(printed.strip(), f"{command}: could not run (RuntimeError: example failure)")
+
+    def test_a_repeated_failure_of_the_context_check_is_printed_once_a_day_and_counted_after_that(self):
+        def broken(*_args, **_kwargs):
+            raise RuntimeError("example failure")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            said = [self.run_hook("context-check", "{}", marker_root=lambda *_a: root, context_check=broken) for _ in range(3)]
+            self.assertEqual([code for code, _ in said], [0, 0, 0])
+            self.assertEqual([printed.strip() for _, printed in said],
+                             ["context-check: could not run (RuntimeError: example failure)", "", ""])
+            record = json.loads(next((root / "temp" / "hook-errors").glob("*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(record["context-check: RuntimeError"]["count"], 3)
+            self.assertEqual(record["context-check: RuntimeError"]["example"], "example failure")
+            # another kind of failure of the same hook is a line of its own
+            def other(*_args, **_kwargs):
+                raise ValueError("another")
+            self.assertIn("ValueError", self.run_hook("context-check", "{}", marker_root=lambda *_a: root, context_check=other)[1])
+
+    def test_a_failure_that_leaves_something_undone_is_printed_every_time_and_counted(self):
+        """The background report, the compaction hooks and the session start: a thread that is not
+        told would not know that a failed job, a marker or a sync is missing."""
+        import background
+        import hook_errors
+
+        def broken(*_args, **_kwargs):
+            raise RuntimeError("example failure")
+        for command, patch in (("pre-compact", {"pre_compact": broken}), ("post-compact", {"post_compact": broken}),
+                               ("session-start", {"session_start_hook": broken})):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                said = [self.run_hook(command, "{}", marker_root=lambda *_a: root, **patch)[1].strip() for _ in range(3)]
+                self.assertEqual(said, [f"{command}: could not run (RuntimeError: example failure)"] * 3)
+                self.assertEqual(hook_errors.repeated(root)[0]["count"], 3)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(background, "report", broken):
+            root = Path(d)
+            said = [self.run_hook("context-check", "{}", marker_root=lambda *_a: root)[1].strip() for _ in range(5)]
+            self.assertEqual(said[:4], ["background-report: could not run (RuntimeError: example failure)"] * 4)
+            self.assertIn("counted 5 time(s) on 1 day(s)", said[4])          # the fifth asks for a task
+            self.assertIn("open one task for its repair unless one is open", said[4])
+
+    def test_a_session_start_that_could_not_run_is_counted_and_said_every_time(self):
+        def broken(*_args, **_kwargs):
+            raise RuntimeError("example failure")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "CONTRACT.md").write_text("fictional contract\n", encoding="utf-8")
+            original = (hooks.session_start, hooks.hook_input)
+            hooks.session_start, hooks.hook_input = broken, (lambda: ({}, None))
+            try:
+                said = [json.loads(hooks.session_start_hook(["--root", str(root)]))["hookSpecificOutput"]["additionalContext"]
+                        for _ in range(2)]
+            finally:
+                hooks.session_start, hooks.hook_input = original
+            for message in said:
+                self.assertIn("The sync and upstream check could not run: RuntimeError: example failure", message)
+            import hook_errors
+            self.assertEqual([(row["kind"], row["count"]) for row in hook_errors.repeated(root)],
+                             [("session-start: RuntimeError", 2)])
+
+    def test_a_failure_that_repeats_over_days_asks_for_one_task(self):
+        import hook_errors
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            today = hook_errors.now().date()
+            (root / hook_errors.FOLDER).mkdir(parents=True)
+            for back, count in ((1, 4), (3, 2), (9, 50)):                       # nine days ago no longer counts
+                day = today.fromordinal(today.toordinal() - back)
+                (root / hook_errors.FOLDER / f"{day:%Y-%m-%d}.json").write_text(json.dumps(
+                    {"context-check: OSError": {"count": count, "last": f"{day}T09:00:00+10:00", "example": "older"}}),
+                    encoding="utf-8")
+            line = hook_errors.shown(root, "context-check", OSError("example"), "context-check: could not run")
+            self.assertIn("counted 7 time(s) on 3 day(s) of the last 7", line)
+            self.assertIn("open one task for its repair unless one is open", line)
+            self.assertEqual(hook_errors.shown(root, "context-check", OSError("example"), "the line"), "")
+            self.assertEqual(hook_errors.repeated(root)[0]["count"], 8)
+            listed = io.StringIO()
+            with contextlib.redirect_stdout(listed):
+                self.assertEqual(hook_errors.main(["list", "--root", str(root)]), 1)
+            self.assertIn("context-check: OSError – 8 time(s) on 3 day(s)", listed.getvalue())
+            first = hook_errors.shown(root, "pre-compact", OSError("example"), "pre-compact: could not run")
+            self.assertEqual(first, "pre-compact: could not run")                # once is not a repeat
+
+    def test_a_record_that_cannot_be_kept_never_hides_the_failure(self):
+        import hook_errors
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "temp").write_text("a file where the folder would go", encoding="utf-8")
+            for _ in range(2):
+                self.assertEqual(hook_errors.shown(Path(d), "context-check", OSError("x"), "the line"), "the line")
+            missing = Path(d) / "no-such-brain"
+            self.assertEqual(hook_errors.shown(missing, "context-check", OSError("x"), "the line"), "the line")
+            self.assertFalse(missing.exists())                                    # a root is never made
 
 
 class SessionStartRemindersTest(unittest.TestCase):
@@ -318,18 +414,40 @@ class SessionStartRemindersTest(unittest.TestCase):
         self.assertEqual(hooks.reminder_lines(self.fake_brain("import sys\nprint('partial')\nsys.exit(3)\n")), "")
 
     def test_reminders_follow_the_session_start_text(self):
-        original = (hooks.session_start, hooks.reminder_lines, hooks.hook_input)
+        original = (hooks.session_start, hooks.reminder_lines, hooks.hook_input, hooks.profile_lines)
         hooks.hook_input = lambda: ({}, None)
         hooks.reminder_lines = lambda root: "reminder: Example – TASK-0000-0002, due 2026-01-06"
+        hooks.profile_lines = lambda root: ""
         try:
             hooks.session_start = lambda *a, **k: ""
             quiet = json.loads(hooks.session_start_hook([]))["hookSpecificOutput"]["additionalContext"]
             hooks.session_start = lambda *a, **k: hooks.HEADER + "\nmechanics: behind"
             busy = json.loads(hooks.session_start_hook([]))["hookSpecificOutput"]["additionalContext"]
         finally:
-            hooks.session_start, hooks.reminder_lines, hooks.hook_input = original
+            hooks.session_start, hooks.reminder_lines, hooks.hook_input, hooks.profile_lines = original
         self.assertEqual(quiet, hooks.HEADER + "\nreminder: Example – TASK-0000-0002, due 2026-01-06")
         self.assertEqual(busy.splitlines(), [hooks.HEADER, "mechanics: behind", "reminder: Example – TASK-0000-0002, due 2026-01-06"])
+
+    def test_a_profile_date_that_has_passed_follows_the_reminders(self):
+        """A fictional owner profile (SMART-RULE-0008): the field was due to be cleared and was not."""
+        root = self.fake_brain("print('reminder: Example – TASK-0000-0003, due 2026-01-07')\n")
+        (root / "CONTRACT.md").write_text("fictional contract\n", encoding="utf-8")
+        (root / "memory").mkdir()
+        (root / "memory" / "OWNER.md").write_text(
+            "---\nowner_name: Example Owner\naway_zone: Example/Zone\naway_until: 2020-02-03\nhold_until:\n"
+            "lease_until: 2999-01-01\n---\n\naway_until: 2001-01-01 in the text is not a field\n", encoding="utf-8")
+        original = (hooks.session_start, hooks.hook_input)
+        hooks.hook_input, hooks.session_start = (lambda: ({}, None)), (lambda *a, **k: "")
+        try:
+            said = json.loads(hooks.session_start_hook(["--root", str(root)]))["hookSpecificOutput"]["additionalContext"]
+        finally:
+            hooks.session_start, hooks.hook_input = original
+        self.assertEqual(said.splitlines(), [
+            hooks.HEADER, "reminder: Example – TASK-0000-0003, due 2026-01-07",
+            "reminder: `away_until` in /memory/OWNER.md was 2020-02-03 and has passed; clear or renew it and the "
+            "fields it bounds, as the rule that defines it says"])
+        (root / "memory" / "OWNER.md").write_text("---\nowner_name: Example Owner\naway_until:\n---\n", encoding="utf-8")
+        self.assertEqual(hooks.profile_lines(root), "")                           # cleared: nothing to say
 
 
 if __name__ == "__main__":

@@ -411,11 +411,11 @@ def run(root: Path, writing: bool) -> Result:
     validate_personal_data(root, result)
     from conflict_markers import validate_conflict_markers
     validate_conflict_markers(root, result)
-    from checks_b import validate_knowledge_provenance, validate_knowledge_review_dates, validate_pointer_files
+    from checks_b import validate_knowledge_provenance, validate_pointer_files, warn_new_unverified
     from checks_b import validate_learning_views
     validate_pointer_files(root, result.errors)
     validate_knowledge_provenance(root, result.errors, subjects=True)
-    validate_knowledge_review_dates(root, result.errors, subjects=True)
+    warn_new_unverified(root, result.warnings, subjects=True)
     from state import validate_knowledge_sizes
     validate_knowledge_sizes(root, result.errors)
     validate_learning_views(root, result.errors)

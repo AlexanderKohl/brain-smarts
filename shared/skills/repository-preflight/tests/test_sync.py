@@ -7,6 +7,7 @@ Run from the brain root:
 
 from __future__ import annotations
 
+import datetime
 import shutil
 import subprocess
 import sys
@@ -116,6 +117,47 @@ class SyncTests(unittest.TestCase):
         self.push_from_other()
         (self.here / "scratch.txt").write_text("not tracked\n", encoding="utf-8")
         self.assertEqual(sync.sync_one("memory", self.here)["state"], "updated")
+
+    def test_a_date_bound_profile_field_that_has_passed_is_one_reminder_line(self):
+        """A fictional owner profile (SMART-RULE-0008). The field name ends in `_until`."""
+        profile = self.base / "memory" / "OWNER.md"
+        profile.parent.mkdir(exist_ok=True)
+        day = datetime.date(2026, 3, 10)
+        profile.write_text("---\nowner_name: Example Owner\naway_until: 2026-03-09\nhold_until: '2026-03-10'\n"
+                           "lease_until: 2026-03-11\nempty_until:\nnote_until: next spring\nuntil_now: 2020-01-01\n"
+                           "---\n\npast_until: 2020-01-01\n", encoding="utf-8")
+        self.assertEqual(sync.lapsed_profile_dates(self.base, day), [
+            "reminder: `away_until` in /memory/OWNER.md was 2026-03-09 and has passed; clear or renew it and the "
+            "fields it bounds, as the rule that defines it says"])
+        self.assertEqual(len(sync.lapsed_profile_dates(self.base, datetime.date(2026, 3, 12))), 3)   # in file order
+        profile.unlink()
+        self.assertEqual(sync.lapsed_profile_dates(self.base, day), [])           # no profile: nothing to say
+
+    def test_two_fetches_at_once_both_succeed(self):
+        """The session start's background sync runs beside a thread's own first fetch. With something
+        new on origin, the loser of two plain fetches ends with "cannot lock ref"; sync.fetch tries again."""
+        import threading
+        for round_ in range(3):
+            self.push_from_other(f"new-{round_}.md")
+            done: list = []
+            both = [threading.Thread(target=lambda: done.append(sync.fetch(self.here, pause=0.2))) for _ in range(2)]
+            for one in both:
+                one.start()
+            for one in both:
+                one.join()
+            self.assertEqual([d.returncode for d in done], [0, 0], [d.stderr for d in done])
+        self.assertEqual(git(self.here, "rev-parse", "origin/main"), git(self.other, "rev-parse", "HEAD"))
+
+    def test_a_fetch_that_fails_for_another_reason_is_not_repeated(self):
+        git(self.here, "remote", "set-url", "origin", str(self.base / "missing.git"))
+        calls: list = []
+        real = sync.git
+        sync.git = lambda *a, **k: (calls.append(a), real(*a, **k))[1]
+        try:
+            self.assertNotEqual(sync.fetch(self.here, pause=0).returncode, 0)
+        finally:
+            sync.git = real
+        self.assertEqual(len(calls), 1)
 
     def test_the_brain_repositories_are_found_from_the_root(self):
         root = self.base / "brain"

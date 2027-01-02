@@ -1,0 +1,1971 @@
+diff --git a/RULES.md b/RULES.md
+index af43ffa..2e2775f 100644
+--- a/RULES.md
++++ b/RULES.md
+@@ -789,13 +789,21 @@ Contract sections and when to read them, in section order:
+ 
+ ## SMART-RULE-0047 – Long command output is shortened before the model reads it
+ 
+-- A shell command's long output reaches the model shortened by `/shared/skills/command-output/`:
+-  its head and tail, every error line, and a last line naming the file that holds the full output.
+-  Short output, and the output of a command the skill does not recognise, reach the model
+-  unchanged.
+-- On a host whose after-command hook is registered (the skill's *Hosts* section), the hook does
+-  this and the agent does nothing. On any other host, the agent runs a test run, a build, an
+-  install, or a long `git diff` or `git log` through the skill's wrapper, `run.py`.
++- A shell command's long output reaches the model shortened, with the whole of it kept in a file
++  the agent can read; what counts as long is the limit of whatever shortens it there: the host,
++  or `/shared/skills/command-output/` through its hook or its wrapper. The skill passes on the
++  head and tail, every error line, and a last line naming the file that holds the full output.
++  Output under that limit, and the output of a command the skill does not recognise, reach the
++  model unchanged.
++- What an agent does depends on the host, and the skill's *Hosts* section says which case a host
++  is:
++  - On a host that itself cuts long output and keeps the whole of it in a file, nothing more is
++    required: the agent runs commands as they are, and without the skill's hook output under the
++    host's cut reaches the model whole. The owner may still register that hook, to shorten more.
++  - On a host whose after-command hook is registered, the hook does the shortening and the agent
++    does nothing.
++  - On any other host, the agent runs a test run, a build, an install, or a long `git diff` or
++    `git log` through the skill's wrapper, `run.py`.
+ - An agent that needs more than the shortened output reads the named file. It does not run the
+   command again to see the rest.
+ - When shortened output hid something an agent needed, the agent tells the owner in its next reply
+diff --git a/shared/skills/command-output/SKILL.md b/shared/skills/command-output/SKILL.md
+index f350a1a..2a10961 100644
+--- a/shared/skills/command-output/SKILL.md
++++ b/shared/skills/command-output/SKILL.md
+@@ -88,6 +88,27 @@ What the live Claude Code test established (7 October 2026, version 2.1.288):
+   (`persistedOutputPath`) and shown to the model as a short preview of its head; a replacement does
+   not change that, so the hook leaves such output to Claude Code.
+ 
++### Hosts that cut long output themselves
++
++`SMART-RULE-0047` requires neither the hook nor the wrapper on a host that itself cuts a long
++command output and keeps the whole of it in a file the agent can read. A host is such a host only
++when a live run has shown it and it has a row here.
++
++| Host | Cuts output above | Keeps the whole output | Verified |
++|---|---|---|---|
++| Claude Code | about 30 000 characters | in a file the shortened output names (`persistedOutputPath`) | live, version 2.1.288, 7 October 2026 |
++
++On such a host the hook is the owner's choice. Without it, output between this skill's limits (80
++lines or 8 000 characters, and each family's own limit) and the host's cut reaches the model whole:
++that is output under the limit in the sense of `SMART-RULE-0047`, not a breach of it, and the
++session carries more. In one owner's December 2026 that was 46 outputs of about 44 900 shell
++commands, all of them `git diff`, `git log` or test runs, about 115 000 tokens in the month.
++
++Above its cut the host shows only the head. A long test run or build ends with its summary and its
++failures, so after one the agent reads the end of the named file before it reports the result; the
++whole output is in that file. A host without a row in this subsection's table still needs its
++hook or the wrapper.
++
+ ### Registering the hooks
+ 
+ Each hook is registered once, in the host's **user** settings, so it covers the brain, every
+diff --git a/shared/skills/repository-preflight/SKILL.md b/shared/skills/repository-preflight/SKILL.md
+index d44d19d..f9748ce 100644
+--- a/shared/skills/repository-preflight/SKILL.md
++++ b/shared/skills/repository-preflight/SKILL.md
+@@ -154,18 +154,32 @@ after the upstream proposal's window has closed stops at the preflight and pushe
+ 
+ ```bash
+ python shared/skills/repository-preflight/scripts/session.py start <name>
+-python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--background]
++python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--foreground]
+ python shared/skills/repository-preflight/scripts/session.py list
+ python shared/skills/repository-preflight/scripts/background.py list
+ ```
+ 
+-- `finish --background` refuses at once what it can refuse at once (no copy, uncommitted
+-  changes), starts the same finish as a process of its own and returns (`scripts/background.py`).
+-  The job's record and output are in `/temp/background/` of the shared checkout. The per-prompt
+-  hook (`hooks.py context-check`) reports a job that failed, once, with its errors and the end of its output, and
+-  names one that is still running; a job that ended well says nothing. While it runs, the
+-  pre-commit hook refuses a commit in that copy. `SMART-RULE-0009` says when an agent uses it and
+-  when it finishes in the foreground instead.
++- `finish` runs in the background when the command runs in a thread for which the per-prompt hook
++  has run in this brain (the hook leaves a note per thread in `/temp/background/prompted/`): it
++  refuses at once what it can refuse at once (no copy, uncommitted changes), starts the same finish
++  as a process of its own and returns (`scripts/background.py`). The job's record and output are in
++  `/temp/background/` of the shared checkout. The per-prompt hook (`hooks.py context-check`)
++  reports a job that failed, once, to whichever thread prompts next, with its errors, the end of
++  its output and the command that repeats it. A job that is still running is named only to the
++  thread that started it; a job that ended well says nothing. While it runs, the pre-commit hook
++  refuses a commit in that copy, in every thread.
++- `finish --foreground` waits for the merge, the checks and the pushes. `SMART-RULE-0009` says when
++  an agent uses it: when the reply says that something is released or ready to pull, and when the
++  owner asks. A thread with a single prompt and nobody there, such as a scheduled agent run in the
++  brain folder, uses it too: it has no next prompt at which a failed job could be reported. Where
++  the per-prompt hook has not run for the thread – a terminal, a scheduled script, a
++  host whose per-prompt hook the brain does not wire – the script waits without the flag and says
++  so in one line, because nothing there would report a failed job. Today the brain wires the
++  per-prompt hook for Claude Code only (`CONTEXT_CHECK_EVENT` in `scripts/hooks.py`): in the brain
++  folder's settings, and in the user-level settings where the owner installed that template
++  (`/shared/templates/host-pointers/claude-code.user-settings.template.json`). A Claude Code thread
++  opened in another folder without that template, and every other host, finish in the foreground.
++  `--background` is still accepted and starts the job in every case.
+ 
+ - `start` also prints one line, beginning `waiting:`, for every other session copy whose commits
+   have waited more than twelve hours to reach `main`, with the command that merges and pushes
+@@ -239,10 +253,31 @@ python shared/skills/repository-preflight/scripts/background.py list
+   working tree – the shared checkout – and names `session.py start`. A linked worktree (a session
+   copy) or any other branch passes. `BRAIN_SHARED_CHECKOUT=1` lets a host that cannot work in a
+   separate folder, or the owner by hand, commit there on purpose.
+-- The session start now syncs and checks upstream on its own. `hooks.py session-start` runs as the
+-  host's `SessionStart` hook with matchers `startup` and `resume`: within about 20 seconds it syncs
+-  every brain repository the way `sync.py --no-merge` does (fast-forward when only behind;
+-  divergence, uncommitted changes and an unreachable `origin` are reported, never acted on), and
++- The session start syncs and checks upstream on its own. `hooks.py session-start` runs as the
++  host's `SessionStart` hook with matchers `startup` and `resume`: it syncs every brain repository
++  the way `sync.py --no-merge` does (fast-forward when only behind; divergence, uncommitted changes
++  and an unreachable `origin` are reported, never acted on). Where the sync runs depends on the
++  host:
++  - On a host whose settings also hold the per-prompt hook (Claude Code today), the command carries
++    `--background-sync`, which `hooks.py host-settings` writes: the hook starts the sync as a
++    background job and does not wait for it (`scripts/shared_sync.py`, record
++    `/temp/background/sync-shared-checkout.json`). The per-prompt hook passes on what the job
++    found: a repository that needs attention, once, at the next prompt of any thread, with what
++    `SMART-RULE-0034` asks for each case; a fast-forward or commits not pushed, once, to the thread
++    that started the job, which then reads again any brain file it read before that prompt. A
++    notice about a repository that needs attention may name a fast-forward too: its thread reads
++    again then, though the notice does not say so. While the job runs the hook says nothing about
++    it. News its thread has not heard when another thread starts is kept for that thread. A start
++    while the job of another thread still runs starts no second job.
++  - On a host that runs the session-start hook but has no per-prompt hook (Codex today), and when
++    the owner follows upstream (that merge needs the repositories current), the sync stays inside
++    the hook, within the budget, and its lines are in the first reply.
++
++  Every fetch of `origin` in this skill goes through `sync.fetch`, which tries again when another
++  fetch of the same repository held a lock, so the job and a thread's own `session.py start` do not
++  fail each other. After the reminders the hook prints one line for each date-bound field of the
++  owner profile whose date has passed: a front-matter field of `/memory/OWNER.md` whose name ends
++  in `_until` (`sync.py`, which prints the same lines on a host without hooks). Within about 20 seconds,
+   when the mechanics or the library has an `upstream` remote and the skill-exchange cadence says a
+   check is due (`check_every_days`, default seven; recorded as `last_checked` in
+   `/memory/skills/skill-exchange/state.json`), it fetches `upstream` and reports how many upstream
+@@ -259,6 +294,16 @@ python shared/skills/repository-preflight/scripts/background.py list
+   `hookSpecificOutput.additionalContext`, telling the agent to pass it to the owner in its first
+   reply, prints nothing when all is current, and always exits 0: an error becomes one line of the
+   message. `hooks.py install` writes `.claude/settings.json` too, keeping its other keys.
++- A hook failure is counted, and one that repeats asks for a task. A failure of the session start,
++  the context check, the background report or a compaction hook becomes one line and is counted in
++  `/temp/hook-errors/<date>.json` (`scripts/hook_errors.py`). A repeated failure of the context
++  check is printed once a day and counted after that. A failure of the session start, of the
++  background report or of a compaction hook is printed every time, because something the thread
++  needs was not done, and is counted too. A printed line for a failure counted five times or
++  more, or on two days or more, of the last seven also asks the agent to open one task for the
++  repair, unless one is open, and to tell the owner; no script opens the task. For the context
++  check that is the day's first line, so it asks on day two. `hook_errors.py list` prints the
++  week's counts and exits 1 when there are any, so an owner may add it to the morning jobs.
+ - A compaction is a missed handover checkpoint (`SMART-RULE-0019`, amendment proposed in
+   `PROPOSAL-conductor-stays-small`). `hooks.py pre-compact` runs as the host's `PreCompact` hook:
+   it writes a marker `<brain_root>/temp/conductor/compacted/<session_id>.json` (session, time,
+diff --git a/shared/skills/repository-preflight/hooks/events.json b/shared/skills/repository-preflight/hooks/events.json
+index 47913a0..c5b8d04 100644
+--- a/shared/skills/repository-preflight/hooks/events.json
++++ b/shared/skills/repository-preflight/hooks/events.json
+@@ -7,7 +7,7 @@
+    "matcher": "startup",
+    "git": null,
+    "command": "shared/skills/repository-preflight/scripts/hooks.py session-start",
+-   "note": "syncs origin without merging and hears upstream on the skill-exchange cadence (SMART-RULE-0034, SMART-RULE-0032), within about 20 seconds; says nothing when all is current, so a light session pays no tokens (the reason it was held back on 28 September 2026)"
++   "note": "syncs origin without merging (as a background job on a host that also runs the per-prompt hook, which reports it) and hears upstream on the skill-exchange cadence (SMART-RULE-0034, SMART-RULE-0032), within about 20 seconds, except a sync that runs as a background job; says nothing when all is current, so a light session pays no tokens (the reason it was held back on 28 September 2026)"
+   },
+   {
+    "event": "session resume",
+diff --git a/shared/skills/repository-preflight/scripts/background.py b/shared/skills/repository-preflight/scripts/background.py
+index 48cf49e..7acbf8c 100644
+--- a/shared/skills/repository-preflight/scripts/background.py
++++ b/shared/skills/repository-preflight/scripts/background.py
+@@ -3,15 +3,25 @@
+     python shared/skills/repository-preflight/scripts/background.py list
+     python shared/skills/repository-preflight/scripts/background.py run <record>     (internal)
+ 
+-`session.py finish <name> --background` starts the ordinary finish through `start` and returns at
+-once, so the reply to the owner does not wait for the merge, the checks and the pushes. Each job
+-has a record, `/temp/background/<kind>-<name>.json` in the shared checkout, and its output in a
+-`.log` beside it (local scratch, CONTRACT §3.5). `hooks.py background-report`, which the host runs
+-on every prompt, reads the records through `report`:
+-
+-- a job that failed is reported once, with its errors, the end of its log and the command that repeats it;
+-- a job still running is named, so no session writes into a copy that is being merged;
+-- a job that ended well says nothing, and its record is removed.
++`session.py finish <name>` starts the ordinary finish through `start` and returns at once, so the
++reply to the owner does not wait for the merge, the checks and the pushes; the session start's
++sync of the shared checkout runs the same way (`shared_sync.py`, `in_background`). Each job has a
++record, `/temp/background/<kind>-<name>.json` in the shared checkout, and its output in a `.log`
++beside it (local scratch, CONTRACT §3.5). `hooks.py context-check`, which the host runs on every
++prompt, reads the records through `report`:
++
++- a job that failed is reported once, to whichever thread prompts next, with its errors, the end of
++  its log and the command that repeats it;
++- a job still running is named to the thread that started it, so that it does not write into a copy
++  that is being merged; another thread hears nothing, and a job whose thread is not known is named
++  to every thread, as before; the sync is never named while it runs, because nothing waits for it;
++- a job that ended well says nothing, and its record is removed;
++- the sync says what it found in words of its own (`OUTCOMES`): a repository that needs attention,
++  once, to whichever thread prompts next; a fast-forward, once, to the thread that started it.
++
++`report` also notes, under `/temp/background/prompted/`, each thread it is called for: a thread
++with a note is one whose host runs the per-prompt hook in this brain, so a failed job will be
++reported to someone. `session.py finish` goes to the background by itself only for such a thread.
+ 
+ A job whose process is gone without a result counts as failed. The pre-commit hook refuses a
+ commit in a session copy whose finish is running (`running`); the job's own commits pass, because
+@@ -33,6 +43,25 @@ JOB_ENV = "BRAIN_BACKGROUND_JOB"     # set in a job's own process and inherited
+ TAIL_LINES = 15                      # of a failed job's log, shown in the report
+ STALE_HOURS = 2                      # a "running" record older than this is not believed
+ SAFE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
++# What a failed job of each kind leaves behind, said in its failure notice; a finish is the default.
++LEFT_BEHIND = {"sync": "The shared checkout may not be current."}
++FINISH_LEFT_BEHIND = "Its work is committed locally and may not be merged or pushed."
++# An end that is not a failure, by kind and exit code: the word for `list`, the notice, and whether
++# only the thread that started the job is told. Such a record's state is `ended`, not `failed`, so
++# the weekly report (cleanup.py) does not count it as a failed job. The sync of the shared checkout
++# (shared_sync.py) ends with 3 when a repository needs attention and with 4 when it only has news.
++OUTCOMES = {
++    ("sync", 3): ("needs attention", "The background sync of the shared checkout found something that needs "
++                  "attention (SMART-RULE-0034); the lines below say which repository and why. Diverged: run "
++                  "sync.py, which merges it. Changed files that are not yours: change nothing and tell the owner. "
++                  "Unreachable: tell the owner, and work on only after the owner agrees.", False),
++    ("sync", 4): ("updated", "The shared checkout changed after this thread started; the lines below say which "
++                  "repository. Where one was fast-forwarded, re-read any brain file you read before this prompt.",
++                  True),
++}
++PROMPTED = FOLDER / "prompted"       # one empty file per thread the per-prompt hook has run for
++THREAD_NAME = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
++PROMPTED_DAYS = 30                   # a thread's note older than this is removed when a new one is made
+ 
+ 
+ def now() -> str:
+@@ -97,7 +126,8 @@ def alive(pid: object) -> bool:
+ 
+ 
+ def state(record: dict) -> str:
+-    """`running`, `done` or `failed`; a record that says running without a live process has failed."""
++    """`running`, `done` or `failed`; a record that says running without a live process has failed.
++    An end that OUTCOMES names (`ended` in the record) is `failed` here too: something to tell."""
+     if record.get("state") != "running":
+         return "done" if record.get("state") == "done" else "failed"
+     try:
+@@ -120,14 +150,16 @@ def running(root: Path, kind: str, name: str) -> bool:
+     return record is not None and state(record) == "running"
+ 
+ 
+-def start(root: Path, kind: str, name: str, command: list[str], cwd: Path) -> Path:
+-    """Start `command` as a job of its own and return its record. Refuses while the same job runs."""
++def start(root: Path, kind: str, name: str, command: list[str], cwd: Path, thread: str | None = None) -> Path:
++    """Start `command` as a job of its own and return its record. Refuses while the same job runs.
++    `thread` names the thread that starts it when the caller knows it better than the environment."""
+     path = record_path(root, kind, name)
+     if running(root, kind, name):
+         raise RuntimeError(f"{kind} of {name} is already running in the background")
+     log = path.with_suffix(".log")
++    import threads                                          # which thread started it, when the host says
+     write(path, {"kind": kind, "name": name, "state": "running", "started": now(), "pid": None,
+-                 "command": command, "cwd": str(cwd), "log": str(log)})
++                 "command": command, "cwd": str(cwd), "log": str(log), "thread": thread or threads.current()})
+     options: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                      "cwd": str(root), "close_fds": True}
+     if os.name == "nt":
+@@ -154,11 +186,36 @@ def run(path: Path) -> int:
+     except OSError as error:
+         code = 1
+         Path(record["log"]).write_text(f"could not run: {error}\n", encoding="utf-8")
+-    record.update(state="done" if code == 0 else "failed", exit=code, finished=now())
++    ended = "done" if code == 0 else "ended" if (record.get("kind"), code) in OUTCOMES else "failed"
++    record.update(state=ended, exit=code, finished=now())
+     write(path, record)
+     return code
+ 
+ 
++def outcome(record: dict) -> tuple[str, str, bool] | None:
++    """The row of OUTCOMES for a job that ended with one of its kind's own exit codes, else None."""
++    return OUTCOMES.get((str(record.get("kind")), record.get("exit"))) if record.get("state") == "ended" else None
++
++
++def prompted(root: Path, thread: str | None, note: bool = False) -> bool:
++    """Whether the per-prompt hook has run for `thread` in this brain; with `note`, record that it has.
++    Never raises: a note that cannot be kept means the answer no, and a finish then waits."""
++    if not thread or not THREAD_NAME.match(thread):
++        return False
++    path = root / PROMPTED / thread
++    try:
++        if note and not path.exists():
++            path.parent.mkdir(parents=True, exist_ok=True)
++            limit = datetime.datetime.now().timestamp() - PROMPTED_DAYS * 86400
++            for old in path.parent.iterdir():
++                if old.stat().st_mtime < limit:
++                    old.unlink(missing_ok=True)
++            path.touch()
++        return path.exists()
++    except OSError:
++        return False
++
++
+ def tail(log: str) -> list[str]:
+     """The end of a failed job's log, after any ERROR line that stands above it."""
+     try:
+@@ -169,9 +226,14 @@ def tail(log: str) -> list[str]:
+     return [line for line in lines[:-TAIL_LINES] if line.lstrip().startswith("ERROR:")] + lines[-TAIL_LINES:]
+ 
+ 
+-def report(root: Path) -> str:
++def report(root: Path, thread: str | None = None) -> str:
+     """What the next reply must carry about background jobs, or "" when there is nothing to say.
+-    Jobs are listed by name. A failure is told once: its record is marked, and kept for `list`."""
++    Jobs are listed by name. A failure is told once: its record is marked, and kept for `list`.
++    `thread` is the thread that prompts, as its host names it: a job still running is named only to
++    the thread that started it, when both are known, and so is an end that OUTCOMES keeps for that
++    thread. A sync that is still running is not named at all. The pre-commit hook refuses a commit beside a running finish in every thread, whether
++    or not the thread was told. The thread is noted as one the per-prompt hook runs for (`prompted`)."""
++    prompted(root, thread, note=True)
+     folder = root / FOLDER
+     lines: list[str] = []
+     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+@@ -183,15 +245,27 @@ def report(root: Path) -> str:
+         if found == "done":
+             path.unlink(missing_ok=True)
+         elif found == "running":
++            if record.get("kind") == "sync":
++                continue                                    # nothing waits for it; its end is told
++            if thread and record.get("thread") and record.get("thread") != thread:
++                continue                                    # another thread's job: nothing to do here
+             lines.append(f"Background {what} is still running (started {record.get('started')}): "
+                          "do not write or commit in that session copy until it has ended.")
++        elif outcome(record):
++            _word, notice, starter_only = outcome(record)
++            if starter_only and thread and record.get("thread") and record.get("thread") != thread:
++                continue                                    # kept for the thread that started it
++            lines += [notice] + ["    " + line for line in tail(str(record.get("log")))]
++            record["reported"] = True
++            write(path, record)
+         else:
+             ended = (f"failed with exit code {record.get('exit')} at {record.get('finished')}"
+                      if record.get("state") == "failed" else "stopped without a result (its process is gone)")
+-            lines.append(f"BACKGROUND {what.upper()} FAILED: it {ended}. Its work is committed locally and may "
+-                         "not be merged or pushed. Tell the owner in this reply, fix the cause, and run it "
+-                         f"again in the foreground: {subprocess.list2cmdline(record.get('command') or [])} "
+-                         f"(without --background). Full output: {record.get('log')}. Its errors and last lines:")
++            left = LEFT_BEHIND.get(str(record.get("kind")), FINISH_LEFT_BEHIND)
++            lines.append(f"BACKGROUND {what.upper()} FAILED: it {ended}. {left} Tell the owner in this reply, "
++                         "fix the cause, and run it again in the foreground: "
++                         f"{subprocess.list2cmdline(record.get('command') or [])}. "
++                         f"Full output: {record.get('log')}. Its errors and last lines:")
+             lines += ["    " + line for line in tail(str(record.get("log")))]
+             record["reported"] = True
+             write(path, record)
+@@ -204,7 +278,7 @@ def listing(root: Path) -> str:
+     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+         record = read(path)
+         if record is not None:
+-            rows.append(f"{record.get('kind')} {record.get('name')}: {state(record)}, started "
++            rows.append(f"{record.get('kind')} {record.get('name')}: {(outcome(record) or [state(record)])[0]}, started "
+                         f"{record.get('started')}, log {record.get('log')}")
+     return "\n".join(rows) or "no background jobs on record"
+ 
+diff --git a/shared/skills/repository-preflight/scripts/hook_errors.py b/shared/skills/repository-preflight/scripts/hook_errors.py
+new file mode 100644
+index 0000000..0987d74
+--- /dev/null
++++ b/shared/skills/repository-preflight/scripts/hook_errors.py
+@@ -0,0 +1,135 @@
++"""Hook failures, counted by day, so that one that repeats is seen and repaired, not only printed.
++
++    python shared/skills/repository-preflight/scripts/hook_errors.py list [--days N] [--root <brain>]
++
++A hook the host runs never fails a session: `hooks.py` turns any failure into one line. In December
++2026 one such line was printed at the first prompt of 106 threads of one owner and nobody acted on
++it. So every failure is counted here: `/temp/hook-errors/<date>.json` under the shared checkout
++(local scratch, CONTRACT §3.5), one entry per kind (hook and error type) with `count`, `first`,
++`last` and `example`.
++
++- A repeated failure of the context check is printed once a day and counted after that: a thread
++  loses nothing but a warning about its size.
++- A failure of the session start, of the background report or of a compaction hook is printed every
++  time, because something the thread needs was not done, and is counted too.
++- A printed line for a failure that repeats – five times or more, or on two days or more, of the
++  last seven – also asks the agent that reads it to open one task for the repair, unless one is
++  open, and to tell the owner. No script opens the task: a scheduled job cannot commit one.
++
++`list` prints one line per kind for the last N days (default 7), most frequent first:
++`<hook>: <ErrorType> – <count> time(s) on <days> day(s), last <time>: <example>`. Exit code 0 when
++there is nothing, 1 when there is, so a scheduled job that runs it is shown as failed in its report.
++"""
++
++from __future__ import annotations
++
++import datetime
++import json
++import os
++import sys
++from pathlib import Path
++
++FOLDER = Path("temp") / "hook-errors"
++DAYS = 7              # how far back a failure counts as the same trouble
++REPEATS = (5, 2)      # it repeats from this many times, or on this many days, within DAYS
++ONCE_A_DAY = ("context-check",)   # hooks whose repeated failure costs the thread nothing: shown once a day
++
++
++def now() -> datetime.datetime:
++    return datetime.datetime.now().astimezone().replace(microsecond=0)
++
++
++def first_today(root, name: str, error: BaseException) -> bool:
++    """Count one failure of hook `name` in today's record under `root` (a folder, or a function
++    that gives it) and say whether it is the first of its kind there today. A record that cannot
++    be kept answers True: a failure is never hidden because of a second one. A root that is not
++    a folder is never made: nothing is counted there."""
++    try:
++        base = root() if callable(root) else root
++        if not base.is_dir():
++            return True
++        folder = base / FOLDER
++        at = now()
++        path = folder / f"{at:%Y-%m-%d}.json"
++        try:
++            record = json.loads(path.read_text(encoding="utf-8"))
++        except (OSError, ValueError):
++            record = {}
++        record = record if isinstance(record, dict) else {}
++        key = f"{name}: {type(error).__name__}"
++        entry = record.get(key) if isinstance(record.get(key), dict) else {}
++        count = int(entry.get("count") or 0) + 1
++        record[key] = {"count": count, "first": entry.get("first") or at.isoformat(), "last": at.isoformat(),
++                       "example": " ".join(str(error).split())[:300]}
++        folder.mkdir(parents=True, exist_ok=True)
++        scratch = path.with_suffix(f".{os.getpid()}.tmp")
++        scratch.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
++        os.replace(scratch, path)
++        return count == 1
++    except Exception:  # noqa: BLE001 – see the docstring
++        return True
++
++
++def shown(root, name: str, error: BaseException, line: str) -> str:
++    """Count one failure of hook `name` and return what to print for it: `line`, or "" for a hook in
++    ONCE_A_DAY whose failure of this kind was already shown today. A failure that repeats gets a
++    sentence asking for one task, so that it is repaired and not only shown."""
++    if not first_today(root, name, error) and name in ONCE_A_DAY:
++        return ""
++    try:
++        kind = f"{name}: {type(error).__name__}"
++        row = next((r for r in repeated((root() if callable(root) else root), DAYS) if r["kind"] == kind), None)
++    except Exception:  # noqa: BLE001 – the line is shown whatever the record says
++        row = None
++    if row and (row["count"] >= REPEATS[0] or row["days"] >= REPEATS[1]):
++        line += (f" This failure was counted {row['count']} time(s) on {row['days']} day(s) of the last {DAYS} on "
++                 "this computer: open one task for its repair unless one is open, and tell the owner.")
++    return line
++
++
++def repeated(root: Path, days: int = DAYS, today: datetime.date | None = None) -> list[dict]:
++    """Each kind of failure recorded in the last `days` days: kind, count, days, last, example.
++    Ordered for the reader (SMART-RULE-0027): most frequent first, then by kind."""
++    today = today or now().date()
++    found: dict[str, dict] = {}
++    for back in range(days):
++        path = root / FOLDER / f"{today - datetime.timedelta(days=back):%Y-%m-%d}.json"
++        try:
++            record = json.loads(path.read_text(encoding="utf-8"))
++        except (OSError, ValueError):
++            continue
++        for kind, entry in (record.items() if isinstance(record, dict) else []):
++            if not isinstance(entry, dict):
++                continue
++            row = found.setdefault(kind, {"kind": kind, "count": 0, "days": 0, "last": "", "example": ""})
++            row["count"] += int(entry.get("count") or 0)
++            row["days"] += 1
++            if str(entry.get("last") or "") > row["last"]:
++                row["last"], row["example"] = str(entry.get("last") or ""), str(entry.get("example") or "")
++    return sorted(found.values(), key=lambda row: (-row["count"], row["kind"]))
++
++
++def main(argv: list[str]) -> int:
++    if not argv or argv[0] != "list":
++        print(__doc__)
++        return 2
++    try:
++        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
++    except (AttributeError, ValueError):
++        pass
++    days = int(argv[argv.index("--days") + 1]) if "--days" in argv else DAYS
++    root = Path(argv[argv.index("--root") + 1]) if "--root" in argv else next(
++        (folder for folder in [Path.cwd(), *Path.cwd().parents] if (folder / "CONTRACT.md").is_file()), None)
++    if root is None:
++        print("CONTRACT.md not found; run inside the brain or name it with --root")
++        return 2
++    rows = repeated(root, days)
++    for row in rows:
++        print(f"{row['kind']} – {row['count']} time(s) on {row['days']} day(s), last {row['last']}: {row['example']}")
++    if not rows:
++        print(f"no hook failure recorded in the last {days} day(s)")
++    return 1 if rows else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/shared/skills/repository-preflight/scripts/hooks.py b/shared/skills/repository-preflight/scripts/hooks.py
+index 111d2ad..c970971 100644
+--- a/shared/skills/repository-preflight/scripts/hooks.py
++++ b/shared/skills/repository-preflight/scripts/hooks.py
+@@ -2,9 +2,10 @@
+ 
+   python shared/skills/repository-preflight/scripts/hooks.py install        git hooks in every brain repository,
+                                     and the host settings (.claude/settings.json)
+-  python shared/skills/repository-preflight/scripts/hooks.py session-start [--root <brain>]
+-                                    sync origin (no merge), hear upstream on its cadence and
+-                                    name a failed latest CI run (ci_status.py)
++  python shared/skills/repository-preflight/scripts/hooks.py session-start [--root <brain>] [--background-sync]
++                                    sync origin (no merge; with the flag as a job of its own,
++                                    shared_sync.py), hear upstream on its cadence and name a
++                                    failed latest CI run (ci_status.py)
+   python shared/skills/repository-preflight/scripts/hooks.py pre-commit     run by Git before each commit
+   python shared/skills/repository-preflight/scripts/hooks.py post-commit    run by Git after each commit
+   python shared/skills/repository-preflight/scripts/hooks.py pre-compact    the handover reminder; marks the compaction
+@@ -96,11 +97,12 @@ def layer_of(repo: Path, root: Path) -> str:
+         "library" if repo.name == "library" and repo.parent == root else "mechanics")
+ 
+ 
+-# Session start (SMART-RULE-0034, SMART-RULE-0032): sync origin without merging and hear upstream
+-# on the skill-exchange cadence, or merge it when the owner follows upstream (upstream_merge.py),
+-# within a time budget, and name a failed latest CI run (ci_status.py); the host shows the message
+-# to the agent.
++# Session start (SMART-RULE-0034, SMART-RULE-0032): sync origin without merging – in a job of its own
++# on a host that also runs the per-prompt hook, so that the start does not wait for the fetch
++# (shared_sync.py) – hear upstream on the skill-exchange cadence, or merge it when the owner follows
++# upstream (upstream_merge.py), within a time budget; and name a failed latest CI run (ci_status.py).
+ BUDGET_SECONDS = 20.0
++BACKGROUND_SYNC = "--background-sync"    # host_settings() adds it where a later prompt reports the job
+ PROTECTED = ("CONTRACT.md", "RULES.md", "BOOTSTRAP.md", "CONTRACT-CORE.md", "RULES-CORE.md", "AGENTS.md", "CLAUDE.md",
+              "governance/", "shared/skills/repository-preflight/")
+ HEADER = "Session start (brain hook): pass this to the owner in your first reply."
+@@ -169,26 +171,24 @@ def upstream_lines(root: Path, now: str | None, deadline: float) -> list[str]:
+ 
+ 
+ def session_start(root: Path = ROOT, now: str | None = None, budget: float = BUDGET_SECONDS,
+-                  source: str = "startup", cwd: str | None = None) -> str:
+-    """What the agent must tell the owner at session start, or "" when everything is current.
++                  source: str = "startup", cwd: str | None = None, background_sync: str | None = None) -> str:
++    """What the agent must tell the owner at session start, or "" when there is nothing to say.
+     Sync is sync.py's with --no-merge semantics: fast-forward when only behind, report the rest.
++    With `background_sync` (the thread that starts, "" when the host names none) it runs as a job
++    of its own (shared_sync.py), so the start does not wait for the fetch and the per-prompt hook
++    passes on what the job finds; not when the owner follows upstream: that merge needs the
++    repositories current first.
+     The CI check (ci_status.py) runs alongside, within the same budget: one line per repository
+     whose latest completed GitHub Actions run failed, for the brain repositories and the project
+     repository of the session's working folder `cwd`; silent otherwise."""
+     import ci_status
++    import shared_sync
+     import sync
++    import upstream_merge
+     deadline = time.monotonic() + budget
+     ci = ci_status.Check(ci_status.repositories(sync.repositories(root, []), cwd), deadline)
+     install(root)
+-    lines = []
+-    for name, repo in sync.repositories(root, []):
+-        left = deadline - time.monotonic()
+-        if left <= 1:
+-            lines.append(f"{name}: not synced; the session-start time budget is used up")
+-            continue
+-        r = sync.sync_one(name, repo, merge_from=None, fetch_timeout=left)
+-        if r["state"] != "up to date":
+-            lines.append(f"{name}: {r['state']}" + (f" – {r['detail']}" if r["detail"] else ""))
++    lines = shared_sync.at_session_start(root, deadline, None if upstream_merge.following(root) else background_sync)
+     # The untracked snapshot marks what was already there when a session began, so the pre-commit
+     # guard refuses it. Only a new session takes it: a resumed one keeps its own snapshot, or the
+     # files it made before the resume would count as someone else's. The guard enforces it, so the
+@@ -198,7 +198,6 @@ def session_start(root: Path = ROOT, now: str | None = None, budget: float = BUD
+             untracked = [l[3:] for l in git(repo, "status", "--porcelain", "--untracked-files=all").splitlines()
+                          if l.startswith("??")]
+             (git_dir(repo) / UNTRACKED).write_text("\n".join(untracked), encoding="utf-8")
+-    import upstream_merge
+     if upstream_merge.following(root):
+         # SMART-RULE-0032: following upstream, the merge replaces the report and the cadence question
+         for r in upstream_merge.merge_all(root, deadline, time.monotonic):
+@@ -223,23 +222,28 @@ def session_start_output(message: str) -> str:
+ 
+ def session_start_hook(argv: list[str]) -> str:
+     """Never fails: an error becomes one line of the message (a hook must not block a session). The
+-    reminders that have come due follow the hook's own text; a failed reminder read adds nothing."""
++    reminders that have come due follow the hook's own text, then one line for each date-bound field
++    of the owner profile whose date has passed (`profile_lines`); a failed read of either adds nothing."""
+     root = ROOT
+     try:
+         root = Path(argv[argv.index("--root") + 1]).resolve() if "--root" in argv else ROOT
+         if not (root / "CONTRACT.md").is_file():
+             raise FileNotFoundError(f"no CONTRACT.md in {root}")
+         data, _note = hook_input()
+-        message = session_start(root, source=str(data.get("source") or "startup"), cwd=data.get("cwd") or None)
++        message = session_start(root, source=str(data.get("source") or "startup"), cwd=data.get("cwd") or None,
++                                background_sync=str(data.get("session_id") or "") if BACKGROUND_SYNC in argv else None)
+     except Exception as error:  # noqa: BLE001 – any failure is reported, never raised
+         reason = f"{type(error).__name__}: {error}".replace("\n", " ")
+-        message = f"{HEADER}\nThe sync and upstream check could not run: {reason}"
+-    try:
+-        reminders = reminder_lines(root)
+-    except Exception:  # noqa: BLE001 – a failed reminder read prints nothing for it
+-        reminders = ""
+-    if reminders:
+-        message = "\n".join([message or HEADER, reminders])
++        message = __import__("hook_errors").shown(lambda: marker_root(root), "session-start", error,
++                                                  f"{HEADER}\nThe sync and upstream check could not run: {reason}")
++    said = []
++    for read in (reminder_lines, profile_lines):
++        try:
++            said.append(read(root))
++        except Exception as error:  # noqa: BLE001 – a failed read prints nothing for it, and is counted
++            __import__("hook_errors").first_today(lambda: marker_root(root), f"session-start {read.__name__}", error)
++    if any(said):
++        message = "\n".join([message or HEADER] + [part for part in said if part])
+     return session_start_output(message)
+ 
+ 
+@@ -439,6 +443,7 @@ def host_settings(events: list[dict] | None = None, root: Path = ROOT) -> dict:
+     The matcher is emitted only when the event has one (SessionStart's "compact", for example)."""
+     if events is None:
+         events = brain_events()
++    prompted = any(e.get("claude_code") == CONTEXT_CHECK_EVENT["claude_code"] for e in events)
+     hooks: dict[str, list[dict]] = {}
+     for event in events:
+         if not event.get("claude_code"):
+@@ -452,6 +457,8 @@ def host_settings(events: list[dict] | None = None, root: Path = ROOT) -> dict:
+         # which works in every shell; the settings file is local and never committed. A script that
+         # is not there all the same is skipped with a warning (host_command), never a block.
+         script, _sep, args = event["command"].partition(" ")
++        if prompted and args == "session-start":
++            args += " " + BACKGROUND_SYNC                   # this host's per-prompt hook reports the job
+         entry["hooks"] = [{"type": "command", "command": host_command(root / script, args)}]
+         hooks.setdefault(event["claude_code"], []).append(entry)
+     return {"hooks": hooks}
+@@ -668,6 +675,8 @@ def context_check(payload: dict, root: Path | None = None, state_root: Path | No
+     transcript = payload.get("transcript_path")
+     if not transcript:
+         return ""   # the host names no transcript: there is nothing to measure
++    if not Path(transcript).is_file():
++        return ""   # a thread's first prompt: the host has not written the transcript yet
+     session = str(payload.get("session_id") or "unknown")
+     records = transcript_tail(Path(transcript))
+     tokens = context_size(records)
+@@ -718,13 +727,21 @@ def reminder_lines(root: Path, timeout: float = 10.0) -> str:
+     return result.stdout.strip() if result.returncode == 0 else ""
+ 
+ 
++def profile_lines(root: Path) -> str:
++    """One line per date-bound field of the owner profile whose date has passed (sync.py)."""
++    return "\n".join(__import__("sync").lapsed_profile_dates(root))
++
++
+ def guarded(name: str, produce) -> int:
+-    """Run one host hook: print what it returns, and on any failure one line naming it. Always 0:
+-    a hook that exits non-zero can block a compaction and end the thread (27 October 2026)."""
++    """Run one host hook: print what it returns, and on any failure one line naming it. Every
++    failure is counted; the context check's is printed once a day only, and one that repeats asks
++    for a task (hook_errors.py). Always 0: a hook that exits non-zero can block a compaction and
++    end the thread (27 October 2026)."""
+     try:
+         output = produce()
+     except Exception as error:  # noqa: BLE001 – any failure is reported, never raised
+         output = f"{name}: could not run ({type(error).__name__}: {error})".replace("\n", " ")
++        output = __import__("hook_errors").shown(marker_root, name, error, output)
+     if output:
+         print(output)
+     return 0
+@@ -755,9 +772,13 @@ def main(argv: list[str]) -> int:
+         return guarded("post-compact", lambda: post_compact(*hook_input()))
+     elif command == "context-check":
+         # The per-prompt hook carries two things, each guarded on its own: the context warning, and
+-        # what became of work left running after an earlier reply (background.py).
+-        guarded("context-check", lambda: context_check(hook_input()[0]))
+-        return guarded("background-report", lambda: __import__("background").report(ROOT))
++        # what became of work left running after an earlier reply (background.py). The thread that
++        # prompts is named, so a job still running is told only to the thread that started it, and
++        # background.py notes the thread as one that a later failure will be reported to.
++        payload = hook_input()[0]
++        guarded("context-check", lambda: context_check(payload))
++        thread = str(payload.get("session_id") or "") or None
++        return guarded("background-report", lambda: __import__("background").report(ROOT, thread))
+     else:
+         print(__doc__)
+         return 2
+diff --git a/shared/skills/repository-preflight/scripts/session.py b/shared/skills/repository-preflight/scripts/session.py
+index 85d5ba3..c55ff7d 100644
+--- a/shared/skills/repository-preflight/scripts/session.py
++++ b/shared/skills/repository-preflight/scripts/session.py
+@@ -2,7 +2,7 @@
+ """One working copy per session (SMART-RULE-0038): start, finish and list a session's own copy.
+ 
+     python shared/skills/repository-preflight/scripts/session.py start <name> [--sessions <folder>]
+-    python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--no-preflight]
++    python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--foreground]
+     python shared/skills/repository-preflight/scripts/session.py list
+ 
+ `start` makes `<sessions folder>/<name>/`: a Git worktree of the mechanics on branch
+@@ -24,6 +24,13 @@ worktrees and branches once `main` contains them. A push refused because `origin
+ merged, checked and pushed again, up to three attempts in all (SMART-RULE-0034). `--keep` keeps the
+ copy for the next unit of work.
+ 
++`finish` runs as a background job (background.py) and returns at once when the command runs in a
++thread for which the per-prompt hook has run in this brain: that hook reports a failed job at the
++next prompt (SMART-RULE-0009). The hook runs from the brain folder's settings, and from the user-level
++settings where the owner installed that template. Anywhere else – a terminal, a scheduled script, a host
++without that hook – it runs in the foreground and says so, because nothing would report a failure.
++`--foreground` makes it wait in every case; `--background` starts the job in every case.
++
+ `merge_diverged` is how `sync.py` merges a shared-checkout branch whose history has diverged from
+ `origin` (SMART-RULE-0034): it starts a copy whose branch begins at that local commit and finishes it
+ as above, so the merge happens in the copy and the shared checkout only fast-forwards.
+@@ -62,12 +69,20 @@ REFUSED = ("[rejected]", "non-fast-forward", "fetch first")   # git's words for
+ WAITING_HOURS = 12               # committed work older than this and not in main is named by `start`
+ 
+ # Generated files a merge may conflict on, per repository: the pattern and the command that
+-# rebuilds them, run from the session root. A conflict in any other file stops `finish`. Every
+-# file the refresh below regenerates is listed. Patterns follow `Path.match`, which matches from
+-# the right one part per part (`*` never crosses a `/`): the owner's pages of repository boards
+-# sit one folder down, and a board in memory may sit at any depth.
++# rebuilds them, run from the session root. A conflict in any other file stops `finish`. The table
++# is kept by hand, and twice a generated file was missing from it (7 November 2026, 31 December
++# 2026): tests/test_session_generated.py runs the task generator and reads the memory's own files,
++# and fails when a file that says it is generated matches no pattern here. Patterns follow
++# `Path.match`, which matches from the right one part per part (`*` never crosses a `/`): the
++# owner's pages of repository boards sit one folder down, and a board or a task store in memory
++# may sit at any depth. `{folder}` in a command is the folder of the conflicted file inside its
++# repository, so that a generator with many outputs rebuilds only the one that conflicted: a plain
++# `tasks.py state` would also write the task indexes of project repositories, in their own checkouts.
+ GENERATED = {
+     "memory": [
++        ("data/learning/board.md", ["python", "shared/skills/learning-maintenance/scripts/learning_views.py", "build"]),
++        ("data/learning/index.md", ["python", "shared/skills/learning-maintenance/scripts/learning_views.py", "build"]),
++        ("tasks/STATE.md", ["python", "shared/skills/tasks/scripts/tasks.py", "state", "--store", "/memory/{folder}"]),
+         ("boards/*.html", ["python", "shared/skills/owner-board/scripts/build_boards.py", "--no-fetch"]),
+         ("boards/*/*.html", ["python", "shared/skills/owner-board/scripts/build_boards.py", "--no-fetch"]),
+         ("status/status.html", ["python", "shared/skills/owner-board/scripts/build_status.py", "--all", "--no-fetch"]),
+@@ -75,6 +90,9 @@ GENERATED = {
+         ("skills/release-notes/pages/*.html", ["python", "shared/skills/release-notes/scripts/release_notes.py", "build"]),
+     ],
+ }
++# A generator that exits 0 without having written: its output must hold one of these, or the
++# rebuild has failed. `tasks.py state` exits 0 for a store it could not regenerate.
++CONFIRMED_BY = {"tasks/STATE.md": ("STATE.md: regenerated for", "already matches its records")}
+ 
+ 
+ # The generated views every finish refreshes before it merges, each relative to the copy.
+@@ -205,7 +223,7 @@ def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | No
+         return reopen(root, name, copy)
+     repos = repositories(root)
+     for repo_name, repo in repos:
+-        fetched = git(repo, "fetch", "--quiet", "origin")
++        fetched = sync.fetch(repo)
+         if fetched.returncode:
+             print(f"{repo_name}: could not fetch origin – {last_line(fetched)}")
+             return 1
+@@ -266,26 +284,40 @@ def later_time_kept(repo: Path, path: str) -> bool:
+     return git(repo, "add", "--", path).returncode == 0
+ 
+ 
++def says_generated(repo: Path, path: str) -> bool:
++    """Whether main's version of a conflicted file says in its front matter that it is generated
++    (stamp.py's own test: `generated_by`, or `type: generated`)."""
++    import stamp
++    theirs = (git(repo, "show", f":3:{path}").stdout or "").replace("\r\n", "\n")
++    if not theirs.startswith("---\n"):
++        return False
++    return any(stamp.GENERATED_RE.match(line) for line in theirs.split("\n---", 1)[0].splitlines())
++
++
+ def rebuild(copy: Path, repo_name: str, repo: Path, files: list[str]) -> list[str]:
+     """Settle what needs no judgement: the later time where only `updated` conflicts, and main's version of
+     a generated file, rebuilt. Returns the rest."""
+     left: list[str] = []
+-    commands: list[list[str]] = []
++    commands: list[tuple[str, list[str]]] = []
+     for path in files:
+-        match = next((cmd for pattern, cmd in GENERATED.get(repo_name, []) if Path(path).match(pattern)), None)
++        match = next(((pattern, cmd) for pattern, cmd in GENERATED.get(repo_name, []) if Path(path).match(pattern)), None)
+         if match is None:
+             if not later_time_kept(repo, path):
+-                left.append(path)
++                left.append(path + (" (a generated file that session.py's GENERATED table does not list: rebuild "
++                                    "it with its generator, and add it to the table)" if says_generated(repo, path) else ""))
+             continue
+         git(repo, "checkout", "--theirs", "--", path)
+-        if match not in commands:
+-            commands.append(match)
++        command = [part.replace("{folder}", Path(path).parent.as_posix()) for part in match[1]]
++        if (match[0], command) not in commands:
++            commands.append((match[0], command))
+     if left:
+         return left
+-    for command in commands:
++    for pattern, command in commands:
+         done = run_child([sys.executable if command[0] == "python" else command[0], *command[1:]], copy)
+         if done.returncode:
+             return [f"{' '.join(command)} failed: {last_line(done)}"]
++        if pattern in CONFIRMED_BY and not any(said in (done.stdout or "") for said in CONFIRMED_BY[pattern]):
++            return [f"{' '.join(command)} did not rebuild: {last_line(done)}"]
+     # A generator may rewrite more than the conflicted file (every board, say); stage all it made.
+     patterns = [pattern for pattern, _ in GENERATED.get(repo_name, [])]
+     changed = [line[3:] for line in git(repo, "status", "--porcelain").stdout.splitlines() if len(line) > 3]
+@@ -296,7 +328,7 @@ def rebuild(copy: Path, repo_name: str, repo: Path, files: list[str]) -> list[st
+ 
+ def merge_main(copy: Path, repo_name: str, repo: Path, base: str) -> tuple[bool, str]:
+     """Bring the session branch up to date with `base` (origin's main); (ok, what happened)."""
+-    fetched = git(repo, "fetch", "--quiet", "origin")
++    fetched = sync.fetch(repo)
+     if fetched.returncode:
+         return False, f"could not fetch origin – {last_line(fetched)}"
+     if git(repo, "merge-base", "--is-ancestor", base, "HEAD").returncode == 0:
+@@ -509,27 +541,48 @@ def not_ready(root: Path, copy: Path) -> str | None:
+     return None
+ 
+ 
+-def finish_in_background(root: Path, name: str, folder: Path, keep: bool) -> int:
+-    """`finish --background`: refuse at once what can be refused at once, then start the ordinary
++def finish_in_background(root: Path, name: str, folder: Path, keep: bool, preflight: bool = True) -> int:
++    """The finish as a job: refuse at once what can be refused at once, then start the ordinary
+     finish as a job of its own (background.py) and return, so the reply does not wait for the
+-    merge, the checks and the pushes. A failure is reported by the per-prompt hook."""
++    merge, the checks and the pushes. A failure is reported by the per-prompt hook. The job's own
++    command carries `--foreground`: without it the job would start a job again."""
+     import background
+     problem = not_ready(root, folder / name)
+     if problem:
+         print(problem)
+         return 1
+     command = [sys.executable, str(Path(__file__).resolve()), "--root", str(root), "finish", name,
+-               "--sessions", str(folder)] + (["--keep"] if keep else [])
++               "--sessions", str(folder), "--foreground"] + (["--keep"] if keep else []) + (
++                   [] if preflight else ["--no-preflight"])
+     try:
+         record = background.start(root, "finish", name, command, root)
+     except (OSError, RuntimeError, ValueError) as error:
+         print(f"finish not started: {error}")
+         return 1
+     print(f"finish of {name} started in the background: merge, checks and pushes run on; a failure is "
+-          f"reported at the next prompt. Do not commit in the copy until it has ended. Record: {record}")
++          "reported at the next prompt. Do not write or commit in the copy until it has ended. If your reply "
++          "says that something is released or ready to pull, this is not enough: wait until the job has ended "
++          f"(background.py list), or finish with --foreground (SMART-RULE-0009). Record: {record}")
+     return 0
+ 
+ 
++def in_the_foreground(root: Path, foreground: bool, background_asked: bool) -> tuple[bool, str | None]:
++    """Whether this finish waits, and a line to print when the script chose that itself.
++
++    `--foreground` waits and `--background` does not. With neither, the finish runs in the
++    background only where a failure would be reported: in a thread for which the per-prompt hook
++    has run in this brain (background.prompted; threads.py names the thread), and never inside a
++    background job."""
++    import background
++    import threads
++    if foreground or os.environ.get(background.JOB_ENV):
++        return True, None
++    if background_asked or background.prompted(root, threads.current()):
++        return False, None
++    return True, ("finishing in the foreground: the per-prompt hook has not run for a thread here, so nothing "
++                  "would report a failed background finish (SMART-RULE-0009); --background starts the job all the same")
++
++
+ def tidy_after_finish(root: Path, name: str) -> None:
+     """Clear what is certainly no longer needed (cleanup.py, `tidy`), so that leftovers do not pile up
+     between the weekly reports. It runs after the pushes and never fails a finish."""
+@@ -570,7 +623,7 @@ def cmd_finish(root: Path, name: str, folder: Path, keep: bool, preflight: bool)
+         return 0
+     status = 0
+     for repo_name, repo, path in reversed(repos):          # nested worktrees before the mechanics
+-        git(path, "fetch", "--quiet", "origin")
++        sync.fetch(path)
+         if git(path, "merge-base", "--is-ancestor", "HEAD", base[repo_name]).returncode != 0:
+             print(f"{repo_name}: {branch} is not in main yet; worktree kept")
+             status = 1
+@@ -688,8 +741,12 @@ def main(argv: list[str] | None = None) -> int:
+     p.add_argument("--sessions", type=Path, default=None)
+     p.add_argument("--keep", action="store_true", help="merge and push, but keep the copy for more work")
+     p.add_argument("--no-preflight", action="store_true", help=argparse.SUPPRESS)
++    p.add_argument("--foreground", action="store_true",
++                   help="wait for the merge, the checks and the pushes: when the reply says something is released "
++                        "or ready to pull, when the owner asks, and where no per-prompt hook runs for the thread")
+     p.add_argument("--background", action="store_true",
+-                   help="start the finish as a job of its own and return at once (background.py)")
++                   help="start the finish as a job of its own and return at once (background.py); the default in "
++                        "a thread for which the per-prompt hook has run in this brain")
+     sub.add_parser("list")
+     args = parser.parse_args(argv)
+     try:
+@@ -703,8 +760,15 @@ def main(argv: list[str] | None = None) -> int:
+     if args.command == "start":
+         return cmd_start(root, args.name, sessions_folder(root, args.sessions))
+     if args.command == "finish":
+-        if args.background:
+-            return finish_in_background(root, args.name, sessions_folder(root, args.sessions), args.keep)
++        if args.foreground and args.background:
++            print("--foreground and --background exclude each other")
++            return 1
++        waits, why = in_the_foreground(root, args.foreground, args.background)
++        if not waits:
++            return finish_in_background(root, args.name, sessions_folder(root, args.sessions), args.keep,
++                                        not args.no_preflight)
++        if why:
++            print(why)
+         return cmd_finish(root, args.name, sessions_folder(root, args.sessions), args.keep, not args.no_preflight)
+     return cmd_list(root)
+ 
+diff --git a/shared/skills/repository-preflight/scripts/shared_sync.py b/shared/skills/repository-preflight/scripts/shared_sync.py
+new file mode 100644
+index 0000000..b0bf489
+--- /dev/null
++++ b/shared/skills/repository-preflight/scripts/shared_sync.py
+@@ -0,0 +1,123 @@
++"""The session start's sync of the brain repositories, as a job of its own (SMART-RULE-0034).
++
++    python shared/skills/repository-preflight/scripts/shared_sync.py [--root <brain>]
++
++The session-start hook (`hooks.py session-start --background-sync`) starts this through
++`in_background` and does not wait for it: a fetch takes seconds, and in one month of one owner's
++threads only 3 of 149 starts had anything to fast-forward. The job syncs the mechanics, the skill
++library and the memory the way `sync.py --no-merge` does: it fast-forwards a branch that is only
++behind and changes nothing else.
++
++The hook carries `--background-sync` only in the settings of a host that also runs the per-prompt
++hook (`hooks.py host_settings`), because that hook is what passes the job's result on. On any other
++host the sync stays inside the session-start hook and its lines are in the first reply, as before.
++
++It prints one line per repository that is not up to date. Exit code 0 when every repository is up
++to date; 3 when one needs attention (diverged, changed files, unreachable); 4 when there is only
++news (fast-forwarded, or commits not pushed yet). The job's record is
++`/temp/background/sync-shared-checkout.json` (background.py, whose `OUTCOMES` holds the words for 3
++and 4): the per-prompt hook passes on a 3 once, at the next prompt of any thread, and a 4 once, to
++the thread that started the job. While the job runs the hook says nothing about it. A 4 that its
++thread has not been told of when the next job starts is kept under a record of its own
++(`keep_news`), so the next job does not wipe it. A host without hooks runs `sync.py` itself, as
++SMART-RULE-0034 says.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import os
++import sys
++import time
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++
++import sync  # noqa: E402
++
++JOB = ("sync", "shared-checkout")     # background.py's kind and name
++FETCH_TIMEOUT = 120.0                 # seconds one fetch may take when nothing waits for it
++ATTENTION, NEWS = 3, 4                # exit codes; background.OUTCOMES says what each tells the thread
++
++
++def sync_shared(root: Path, deadline: float | None = None) -> tuple[list[str], bool]:
++    """Sync every brain repository without merging. Returns one line per repository that is not up
++    to date, and whether one of them needs attention (sync.py's `ok` is false). `deadline` (on
++    time.monotonic's clock) bounds it for a caller that waits."""
++    lines, attention = [], False
++    for name, repo in sync.repositories(root, []):
++        left = FETCH_TIMEOUT if deadline is None else deadline - time.monotonic()
++        if left <= 1:
++            lines.append(f"{name}: not synced; the session-start time budget is used up")
++            attention = True
++            continue
++        r = sync.sync_one(name, repo, merge_from=None, fetch_timeout=left)
++        if r["state"] != "up to date":
++            lines.append(f"{name}: {r['state']}" + (f" – {r['detail']}" if r["detail"] else ""))
++        attention = attention or not r["ok"]
++    return lines, attention
++
++
++def keep_news(root: Path) -> None:
++    """Before a new job replaces the record: news (exit 4) that its thread has not been told of yet
++    is moved to a record of its own, named after that thread, with its log, so that the thread still
++    hears of it at its next prompt (background.report). Kept records that have been told go."""
++    import background
++    for old in (root / background.FOLDER).glob(f"{JOB[0]}-{JOB[1]}-*.json"):
++        if (background.read(old) or {"reported": True}).get("reported"):
++            old.unlink(missing_ok=True)
++            old.with_suffix(".log").unlink(missing_ok=True)
++    record = background.read(background.record_path(root, *JOB))
++    news = background.outcome(record) if record else None
++    if not news or not news[2] or record.get("reported"):
++        return
++    name = f"{JOB[1]}-{hashlib.sha256(str(record.get('thread')).encode()).hexdigest()[:12]}"
++    kept = background.record_path(root, JOB[0], name)
++    log = kept.with_suffix(".log")
++    try:
++        os.replace(str(record.get("log")), log)           # the next job writes a log of the old name
++    except OSError:
++        pass                                                # the notice then says so, in place of the lines
++    record.update(name=name, log=str(log))
++    background.write(kept, record)
++
++
++def in_background(root: Path, thread: str | None = None) -> list[str]:
++    """Start this script as a background job and return at once: no line when it was started, or
++    when the job another thread started is still running; one line when it could not start.
++    `thread` is the thread that starts, as the host's hook input names it."""
++    import background
++    command = [sys.executable, str(Path(__file__).resolve()), "--root", str(root)]
++    try:
++        keep_news(root)
++        background.start(root, *JOB, command, root, thread)
++    except RuntimeError:
++        return []
++    except (OSError, ValueError) as error:
++        return [f"sync: not started in the background ({type(error).__name__}: {error})"]
++    return []
++
++
++def at_session_start(root: Path, deadline: float, thread: str | None) -> list[str]:
++    """The session start's lines about the sync. With `thread` (the thread that starts; "" when the
++    host names none) the job is started and the per-prompt hook passes on what it finds; with None
++    the sync runs here, within the budget."""
++    return sync_shared(root, deadline)[0] if thread is None else in_background(root, thread or None)
++
++
++def main(argv: list[str]) -> int:
++    try:
++        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
++    except (AttributeError, ValueError):
++        pass
++    root = Path(argv[argv.index("--root") + 1]).resolve() if "--root" in argv else sync.brain_root(Path.cwd())
++    if root is None or not (root / "CONTRACT.md").is_file():
++        print("CONTRACT.md not found; run inside the brain or name it with --root")
++        return 1
++    lines, attention = sync_shared(root)
++    print("\n".join(lines) or "every brain repository is up to date")
++    return ATTENTION if attention else NEWS if lines else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/shared/skills/repository-preflight/scripts/sync.py b/shared/skills/repository-preflight/scripts/sync.py
+index 1698ef5..5808c72 100644
+--- a/shared/skills/repository-preflight/scripts/sync.py
++++ b/shared/skills/repository-preflight/scripts/sync.py
+@@ -44,15 +44,22 @@ Last, after its repository lines, it prints one line per reminder task that has
+ `reminder: <title> – <ID>, due <date>; when done: python shared/skills/tasks/scripts/tasks.py done <ID>`,
+ read through `tasks.py reminders` (the tasks skill), and includes them in `--json`. A reminder read
+ that fails prints `reminder: could not be read (<reason>)` and never changes the exit code.
++
++After the reminders it prints one line, also beginning `reminder:`, for each date-bound field of
++the owner profile whose date has passed (`lapsed_profile_dates`): a front-matter field of
++`/memory/OWNER.md` whose name ends in `_until`. The session-start hook prints the same lines.
+ """
+ 
+ from __future__ import annotations
+ 
+ import argparse
++import datetime
+ import json
+ import os
++import re
+ import subprocess
+ import sys
++import time
+ from pathlib import Path
+ 
+ 
+@@ -61,6 +68,25 @@ def git(repo: Path, *args: str, timeout: float | None = None) -> subprocess.Comp
+                           timeout=timeout)
+ 
+ 
++LOCKED = ("cannot lock ref", "index.lock", "Unable to create")   # git's words when another git holds a lock
++
++
++def fetch(repo: Path, timeout: float | None = None, tries: int = 3, pause: float = 1.0) -> subprocess.CompletedProcess:
++    """`git fetch --quiet origin`, tried again when another fetch of the same repository held a lock.
++
++    Two fetches of one repository that both find something new collide: the loser ends with
++    "cannot lock ref". The session start's sync runs beside a thread's own first commands
++    (shared_sync.py), so every fetch of `origin` in this skill goes through here. `timeout` bounds
++    all the tries together and raises subprocess.TimeoutExpired, as git() does."""
++    end = None if timeout is None else time.monotonic() + timeout
++    for attempt in range(1, tries + 1):
++        done = git(repo, "fetch", "--quiet", "origin", timeout=None if end is None else max(end - time.monotonic(), 0.1))
++        if done.returncode == 0 or attempt == tries or not any(word in (done.stderr or "") for word in LOCKED):
++            return done
++        time.sleep(pause)
++    return done
++
++
+ def brain_root(start: Path) -> Path | None:
+     for folder in (start, *start.parents):
+         if (folder / "CONTRACT.md").is_file():
+@@ -101,7 +127,7 @@ def sync_one(name: str, repo: Path, merge_from: Path | None = None, project: boo
+     if git(repo, "remote", "get-url", "origin").returncode:
+         return result("no origin", "nothing to fetch from", False)
+     try:
+-        fetched = git(repo, "fetch", "--quiet", "origin", timeout=fetch_timeout)
++        fetched = fetch(repo, timeout=fetch_timeout)
+     except subprocess.TimeoutExpired:
+         return result("unreachable", f"fetching origin took longer than {fetch_timeout:.0f} s", False)
+     if fetched.returncode:
+@@ -222,6 +248,40 @@ def reminders(root: Path) -> list[dict]:
+     return [result(line, "due" if line in paths else "could not be read", paths.get(line, "")) for line in lines]
+ 
+ 
++DATE_BOUND = re.compile(r"^([A-Za-z][A-Za-z0-9_]*_until):\s*['\"]?(\d{4}-\d{2}-\d{2})['\"]?\s*$")
++
++
++def lapsed_profile_dates(root: Path, today: datetime.date | None = None) -> list[str]:
++    """One line per date-bound field of the owner profile whose date has passed.
++
++    A front-matter field of `/memory/OWNER.md` whose name ends in `_until` and whose value is a
++    date says that something holds until that day. A rule that says the field is cleared afterwards
++    is kept by this line at every session start, not by anyone's memory. An empty field, a missing
++    profile and a value that is not a date say nothing."""
++    try:
++        lines = (root / "memory" / "OWNER.md").read_text(encoding="utf-8").splitlines()
++    except OSError:
++        return []
++    if not lines or lines[0].strip() != "---":
++        return []
++    today = today or datetime.date.today()
++    found = []
++    for line in lines[1:]:
++        if line.strip() == "---":
++            break
++        field = DATE_BOUND.match(line)
++        if not field:
++            continue
++        try:
++            until = datetime.date.fromisoformat(field.group(2))
++        except ValueError:
++            continue
++        if until < today:
++            found.append(f"reminder: `{field.group(1)}` in /memory/OWNER.md was {until.isoformat()} and has passed; "
++                         "clear or renew it and the fields it bounds, as the rule that defines it says")
++    return found
++
++
+ def main(argv: list[str] | None = None) -> int:
+     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+     parser.add_argument("--root", type=Path, default=None, help="the brain root (default: found from here)")
+@@ -247,6 +307,8 @@ def main(argv: list[str] | None = None) -> int:
+     results += not_joined(root)
+     results += held_by_others(root)
+     results += reminders(root)
++    results += [{"name": "reminder", "path": "memory/OWNER.md", "state": "date passed", "detail": line, "line": line,
++                 "ok": True} for line in lapsed_profile_dates(root)]
+     if args.json:
+         print(json.dumps(results, indent=2))
+     else:
+diff --git a/shared/skills/repository-preflight/tests/test_background.py b/shared/skills/repository-preflight/tests/test_background.py
+index 90a4562..84b3fae 100644
+--- a/shared/skills/repository-preflight/tests/test_background.py
++++ b/shared/skills/repository-preflight/tests/test_background.py
+@@ -79,6 +79,8 @@ class JobTests(unittest.TestCase):
+         self.assertIn("exit code 3", told)
+         self.assertIn("push refused: origin moved on", told)
+         self.assertIn("Tell the owner", told)
++        self.assertIn("run it again in the foreground: ", told)
++        self.assertNotIn("--background", told)                       # the job's own command is the one to repeat
+         self.assertEqual(background.report(self.root), "")          # once, not at every prompt
+         self.assertTrue(path.exists())                               # kept for `list`
+         self.assertIn("failed", background.listing(self.root))
+@@ -110,6 +112,84 @@ class JobTests(unittest.TestCase):
+         self.assertFalse(background.running(self.root, "job", "ghost"))
+         self.assertIn("stopped without a result", background.report(self.root))
+ 
++    def running_record(self, name: str, thread: str | None) -> Path:
++        path = background.record_path(self.root, "finish", name)
++        background.write(path, {"kind": "finish", "name": name, "state": "running", "started": background.now(),
++                                "pid": os.getpid(), "command": ["x"], "log": str(path.with_suffix(".log")),
++                                "thread": thread})
++        return path
++
++    def test_a_running_job_is_named_only_to_the_thread_that_started_it(self):
++        self.running_record("mine", "thread-a")
++        self.assertIn("finish of `mine` is still running", background.report(self.root, "thread-a"))
++        self.assertEqual(background.report(self.root, "thread-b"), "")              # another thread: nothing
++        self.assertIn("still running", background.report(self.root))                # a host that names no thread
++        self.running_record("old", None)                                            # a record that names no thread
++        self.assertIn("finish of `old` is still running", background.report(self.root, "thread-b"))
++
++    def test_a_failed_job_is_told_to_whichever_thread_prompts_next(self):
++        path = self.running_record("gone", "thread-a")
++        record = background.read(path)
++        record.update(state="failed", exit=1, finished=background.now())
++        background.write(path, record)
++        self.assertIn("FINISH OF `GONE` FAILED", background.report(self.root, "thread-b"))
++        self.assertEqual(background.report(self.root, "thread-a"), "")              # once in all
++
++    def test_a_job_records_the_thread_that_started_it(self):
++        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "thread-a"}):
++            path = self.job("named", "print('x')")
++        self.assertEqual(background.read(path)["thread"], "thread-a")
++        wait_for_end(self.root, "job", "named")
++
++    def test_the_report_notes_the_thread_it_is_called_for(self):
++        """The note is what tells `session.py finish` that a failed job would be reported to someone."""
++        self.assertFalse(background.prompted(self.root, "thread-a"))
++        self.assertEqual(background.report(self.root, "thread-a"), "")
++        self.assertTrue(background.prompted(self.root, "thread-a"))
++        self.assertFalse(background.prompted(self.root, "thread-b"))
++        self.assertFalse(background.prompted(self.root, None))
++        self.assertFalse(background.prompted(self.root, "../outside", note=True))      # never a path
++        self.assertEqual(background.report(self.root), "")                             # a host that names no thread
++        old = self.root / background.PROMPTED / "thread-old"
++        old.touch()
++        os.utime(old, (0, 0))
++        background.report(self.root, "thread-c")                                       # a new note clears old ones
++        self.assertFalse(old.exists())
++        self.assertTrue(background.prompted(self.root, "thread-a"))
++
++    def sync_record(self, code: int, thread: str | None, said: str) -> Path:
++        path = background.record_path(self.root, "sync", "shared-checkout")
++        log = path.with_suffix(".log")
++        background.write(path, {"kind": "sync", "name": "shared-checkout", "state": "failed" if code == 1 else "ended", "exit": code,
++                                "started": background.now(), "finished": background.now(), "pid": None,
++                                "command": ["python", "shared_sync.py"], "log": str(log), "thread": thread})
++        log.write_text(said + "\n", encoding="utf-8")
++        return path
++
++    def test_a_sync_that_needs_attention_is_told_in_its_own_words_to_whichever_thread_prompts(self):
++        self.sync_record(3, "thread-a", "mechanics: diverged – 1 local and 1 remote commits; not merged")
++        told = background.report(self.root, "thread-b")
++        self.assertIn("needs attention (SMART-RULE-0034)", told)
++        self.assertIn("Diverged: run sync.py, which merges it.", told)
++        self.assertIn("change nothing and tell the owner", told)
++        self.assertIn("work on only after the owner agrees", told)
++        self.assertIn("    mechanics: diverged", told)
++        for wrong in ("FAILED", "fix the cause", "shared_sync.py", "committed locally"):
++            self.assertNotIn(wrong, told)
++        self.assertEqual(background.report(self.root, "thread-a"), "")              # once in all
++        self.assertIn("sync shared-checkout: needs attention", background.listing(self.root))
++
++    def test_a_fast_forward_is_told_once_to_the_thread_that_started_the_sync(self):
++        self.sync_record(4, "thread-a", "mechanics: updated – fast-forwarded 2 commit(s)")
++        self.assertEqual(background.report(self.root, "thread-b"), "")              # not another thread's news
++        told = background.report(self.root, "thread-a")
++        self.assertIn("re-read any brain file you read before this prompt", told)
++        self.assertIn("    mechanics: updated – fast-forwarded 2 commit(s)", told)
++        self.assertNotIn("FAILED", told)
++        self.assertEqual(background.report(self.root, "thread-a"), "")              # once
++        self.sync_record(1, "thread-a", "Traceback: the job itself broke")
++        self.assertIn("BACKGROUND SYNC OF `SHARED-CHECKOUT` FAILED", background.report(self.root, "thread-b"))
++
+     def test_a_name_that_could_leave_the_folder_is_refused(self):
+         with self.assertRaises(ValueError):
+             background.record_path(self.root, "job", "../outside")
+@@ -141,6 +221,61 @@ class BackgroundFinishTests(unittest.TestCase):
+                          "committed before the reply\n")                 # the shared checkout follows
+         self.assertEqual(background.report(self.shared), "")
+ 
++    def finish_with(self, name: str, *flags: str) -> tuple[int, str]:
++        return cli("--root", str(self.shared), "finish", name, "--sessions", str(self.sessions), "--keep",
++                   "--no-preflight", *flags)
++
++    def test_in_a_thread_the_prompt_hook_runs_for_a_finish_without_a_flag_is_a_background_job(self):
++        copy = self.start("plain")
++        write(copy / "memory" / "plain.md", "committed before the reply\n")
++        commit_all(copy / "memory", "work of the turn")
++        background.report(self.shared, "thread-a")                       # what the per-prompt hook does
++        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "thread-a"}):
++            code, out = self.finish_with("plain")
++        self.assertEqual(code, 0, out)
++        self.assertIn("started in the background", out)
++        self.assertIn("released or ready to pull, this is not enough", out)
++        started = background.read(background.record_path(self.shared, "finish", "plain"))
++        self.assertIn("--foreground", started["command"])                # or the job would start a job again
++        self.assertIn("--no-preflight", started["command"])              # what was asked is what the job runs
++        self.assertEqual(started["thread"], "thread-a")
++        record = wait_for_end(self.shared, "finish", "plain")
++        self.assertEqual(record["state"], "done", Path(record["log"]).read_text(encoding="utf-8"))
++        self.assertEqual(self.on_origin("memory", "plain.md").strip(), "committed before the reply")
++
++    def test_where_no_prompt_hook_runs_for_the_thread_a_finish_without_a_flag_waits_and_says_why(self):
++        """A terminal (no thread), and a host thread the per-prompt hook never ran for: one opened outside
++        the brain folder where no user-level settings hold the hook, or on a host the brain does not wire."""
++        for name, thread in (("terminal", None), ("elsewhere", "thread-x")):
++            with self.subTest(name=name):
++                copy = self.start(name)
++                write(copy / "memory" / f"{name}.md", "typed by hand\n")
++                commit_all(copy / "memory", "by hand")
++                with mock.patch.dict(os.environ):
++                    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
++                    if thread:
++                        os.environ["CLAUDE_CODE_SESSION_ID"] = thread
++                    code, out = self.finish_with(name)
++                self.assertEqual(code, 0, out)
++                self.assertIn("finishing in the foreground: the per-prompt hook has not run for a thread here", out)
++                self.assertIn("memory: pushed to main", out)             # done when the command returns
++                self.assertFalse(background.record_path(self.shared, "finish", name).exists())
++
++    def test_foreground_waits_in_a_host_thread_and_a_job_never_starts_a_job(self):
++        background.report(self.shared, "thread-a")                       # the per-prompt hook runs for this thread
++        for name, env, flags in (("asked", {"CLAUDE_CODE_SESSION_ID": "thread-a"}, ("--foreground",)),
++                                 ("inside", {"CLAUDE_CODE_SESSION_ID": "thread-a", background.JOB_ENV: "a-record"}, ())):
++            with self.subTest(name=name):
++                copy = self.start(name)
++                write(copy / "memory" / f"{name}.md", "x\n")
++                commit_all(copy / "memory", name)
++                with mock.patch.dict(os.environ, env):
++                    code, out = self.finish_with(name, *flags)
++                self.assertEqual(code, 0, out)
++                self.assertNotIn("started in the background", out)
++                self.assertIn("memory: pushed to main", out)
++        self.assertEqual(self.finish_with("asked", "--foreground", "--background")[0], 1)
++
+     def test_uncommitted_work_is_refused_at_once_and_nothing_starts(self):
+         copy = self.start("dirty")
+         write(copy / "memory" / "half.md", "not committed\n")
+diff --git a/shared/skills/repository-preflight/tests/test_compaction_hooks.py b/shared/skills/repository-preflight/tests/test_compaction_hooks.py
+index babc760..57b13a0 100644
+--- a/shared/skills/repository-preflight/tests/test_compaction_hooks.py
++++ b/shared/skills/repository-preflight/tests/test_compaction_hooks.py
+@@ -9,6 +9,7 @@ import tempfile
+ import unittest
+ from datetime import datetime
+ from pathlib import Path
++from unittest import mock
+ 
+ HERE = Path(__file__).resolve().parent.parent
+ sys.path.insert(0, str(HERE / "scripts"))
+@@ -237,11 +238,14 @@ class HookFailuresExitZeroTest(unittest.TestCase):
+                 setattr(hooks, name, value)
+         return code, raw.getvalue().decode("utf-8")
+ 
+-    def test_a_missing_transcript_exits_0_with_one_line(self):
+-        code, printed = self.run_hook("context-check", json.dumps({"session_id": "s-1", "transcript_path": "/no/such.jsonl"}))
+-        self.assertEqual(code, 0)
+-        self.assertEqual(len(printed.strip().splitlines()), 1)
+-        self.assertIn("context-check: could not run (FileNotFoundError", printed)
++    def test_a_missing_transcript_is_a_first_prompt_and_says_nothing(self):
++        """At a thread's first prompt the host has not written the transcript yet: that is not an error."""
++        self.assertEqual(hooks.context_check({"session_id": "s-1", "transcript_path": "/no/such.jsonl"}), "")
++        with tempfile.TemporaryDirectory() as d:
++            code, printed = self.run_hook("context-check", json.dumps({"session_id": "s-1", "transcript_path": "/no/such.jsonl"}),
++                                          marker_root=lambda *_a, root=Path(d): root)
++            self.assertEqual((code, printed), (0, ""))
++            self.assertFalse((Path(d) / "temp" / "hook-errors").exists())      # nothing failed, nothing counted
+ 
+     def test_no_hook_input_and_an_unreadable_line_exit_0_silently(self):
+         self.assertEqual(self.run_hook("context-check", ""), (0, ""))
+@@ -290,10 +294,102 @@ class HookFailuresExitZeroTest(unittest.TestCase):
+             raise RuntimeError("example failure")
+         for command, name in (("post-compact", "post_compact"), ("pre-compact", "pre_compact"),
+                               ("context-check", "context_check"), ("session-start", "session_start_hook")):
+-            code, printed = self.run_hook(command, "{}", **{name: broken})
++            with tempfile.TemporaryDirectory() as d:
++                code, printed = self.run_hook(command, "{}", marker_root=lambda *_a, root=Path(d): root, **{name: broken})
+             self.assertEqual(code, 0, command)
+             self.assertEqual(printed.strip(), f"{command}: could not run (RuntimeError: example failure)")
+ 
++    def test_a_repeated_failure_of_the_context_check_is_printed_once_a_day_and_counted_after_that(self):
++        def broken(*_args, **_kwargs):
++            raise RuntimeError("example failure")
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            said = [self.run_hook("context-check", "{}", marker_root=lambda *_a: root, context_check=broken) for _ in range(3)]
++            self.assertEqual([code for code, _ in said], [0, 0, 0])
++            self.assertEqual([printed.strip() for _, printed in said],
++                             ["context-check: could not run (RuntimeError: example failure)", "", ""])
++            record = json.loads(next((root / "temp" / "hook-errors").glob("*.json")).read_text(encoding="utf-8"))
++            self.assertEqual(record["context-check: RuntimeError"]["count"], 3)
++            self.assertEqual(record["context-check: RuntimeError"]["example"], "example failure")
++            # another kind of failure of the same hook is a line of its own
++            def other(*_args, **_kwargs):
++                raise ValueError("another")
++            self.assertIn("ValueError", self.run_hook("context-check", "{}", marker_root=lambda *_a: root, context_check=other)[1])
++
++    def test_a_failure_that_leaves_something_undone_is_printed_every_time_and_counted(self):
++        """The background report, the compaction hooks and the session start: a thread that is not
++        told would not know that a failed job, a marker or a sync is missing."""
++        import background
++        import hook_errors
++
++        def broken(*_args, **_kwargs):
++            raise RuntimeError("example failure")
++        for command, patch in (("pre-compact", {"pre_compact": broken}), ("post-compact", {"post_compact": broken}),
++                               ("session-start", {"session_start_hook": broken})):
++            with self.subTest(command=command), tempfile.TemporaryDirectory() as d:
++                root = Path(d)
++                said = [self.run_hook(command, "{}", marker_root=lambda *_a: root, **patch)[1].strip() for _ in range(3)]
++                self.assertEqual(said, [f"{command}: could not run (RuntimeError: example failure)"] * 3)
++                self.assertEqual(hook_errors.repeated(root)[0]["count"], 3)
++        with tempfile.TemporaryDirectory() as d, mock.patch.object(background, "report", broken):
++            root = Path(d)
++            said = [self.run_hook("context-check", "{}", marker_root=lambda *_a: root)[1].strip() for _ in range(5)]
++            self.assertEqual(said[:4], ["background-report: could not run (RuntimeError: example failure)"] * 4)
++            self.assertIn("counted 5 time(s) on 1 day(s)", said[4])          # the fifth asks for a task
++            self.assertIn("open one task for its repair unless one is open", said[4])
++
++    def test_a_session_start_that_could_not_run_is_counted_and_said_every_time(self):
++        def broken(*_args, **_kwargs):
++            raise RuntimeError("example failure")
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            (root / "CONTRACT.md").write_text("fictional contract\n", encoding="utf-8")
++            original = (hooks.session_start, hooks.hook_input)
++            hooks.session_start, hooks.hook_input = broken, (lambda: ({}, None))
++            try:
++                said = [json.loads(hooks.session_start_hook(["--root", str(root)]))["hookSpecificOutput"]["additionalContext"]
++                        for _ in range(2)]
++            finally:
++                hooks.session_start, hooks.hook_input = original
++            for message in said:
++                self.assertIn("The sync and upstream check could not run: RuntimeError: example failure", message)
++            import hook_errors
++            self.assertEqual([(row["kind"], row["count"]) for row in hook_errors.repeated(root)],
++                             [("session-start: RuntimeError", 2)])
++
++    def test_a_failure_that_repeats_over_days_asks_for_one_task(self):
++        import hook_errors
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            today = hook_errors.now().date()
++            (root / hook_errors.FOLDER).mkdir(parents=True)
++            for back, count in ((1, 4), (3, 2), (9, 50)):                       # nine days ago no longer counts
++                day = today.fromordinal(today.toordinal() - back)
++                (root / hook_errors.FOLDER / f"{day:%Y-%m-%d}.json").write_text(json.dumps(
++                    {"context-check: OSError": {"count": count, "last": f"{day}T09:00:00+10:00", "example": "older"}}),
++                    encoding="utf-8")
++            line = hook_errors.shown(root, "context-check", OSError("example"), "context-check: could not run")
++            self.assertIn("counted 7 time(s) on 3 day(s) of the last 7", line)
++            self.assertIn("open one task for its repair unless one is open", line)
++            self.assertEqual(hook_errors.shown(root, "context-check", OSError("example"), "the line"), "")
++            self.assertEqual(hook_errors.repeated(root)[0]["count"], 8)
++            listed = io.StringIO()
++            with contextlib.redirect_stdout(listed):
++                self.assertEqual(hook_errors.main(["list", "--root", str(root)]), 1)
++            self.assertIn("context-check: OSError – 8 time(s) on 3 day(s)", listed.getvalue())
++            first = hook_errors.shown(root, "pre-compact", OSError("example"), "pre-compact: could not run")
++            self.assertEqual(first, "pre-compact: could not run")                # once is not a repeat
++
++    def test_a_record_that_cannot_be_kept_never_hides_the_failure(self):
++        import hook_errors
++        with tempfile.TemporaryDirectory() as d:
++            (Path(d) / "temp").write_text("a file where the folder would go", encoding="utf-8")
++            for _ in range(2):
++                self.assertEqual(hook_errors.shown(Path(d), "context-check", OSError("x"), "the line"), "the line")
++            missing = Path(d) / "no-such-brain"
++            self.assertEqual(hook_errors.shown(missing, "context-check", OSError("x"), "the line"), "the line")
++            self.assertFalse(missing.exists())                                    # a root is never made
++
+ 
+ class SessionStartRemindersTest(unittest.TestCase):
+     def fake_brain(self, body: str | None) -> Path:
+@@ -318,19 +414,41 @@ class SessionStartRemindersTest(unittest.TestCase):
+         self.assertEqual(hooks.reminder_lines(self.fake_brain("import sys\nprint('partial')\nsys.exit(3)\n")), "")
+ 
+     def test_reminders_follow_the_session_start_text(self):
+-        original = (hooks.session_start, hooks.reminder_lines, hooks.hook_input)
++        original = (hooks.session_start, hooks.reminder_lines, hooks.hook_input, hooks.profile_lines)
+         hooks.hook_input = lambda: ({}, None)
+         hooks.reminder_lines = lambda root: "reminder: Example – TASK-0000-0002, due 2026-01-06"
++        hooks.profile_lines = lambda root: ""
+         try:
+             hooks.session_start = lambda *a, **k: ""
+             quiet = json.loads(hooks.session_start_hook([]))["hookSpecificOutput"]["additionalContext"]
+             hooks.session_start = lambda *a, **k: hooks.HEADER + "\nmechanics: behind"
+             busy = json.loads(hooks.session_start_hook([]))["hookSpecificOutput"]["additionalContext"]
+         finally:
+-            hooks.session_start, hooks.reminder_lines, hooks.hook_input = original
++            hooks.session_start, hooks.reminder_lines, hooks.hook_input, hooks.profile_lines = original
+         self.assertEqual(quiet, hooks.HEADER + "\nreminder: Example – TASK-0000-0002, due 2026-01-06")
+         self.assertEqual(busy.splitlines(), [hooks.HEADER, "mechanics: behind", "reminder: Example – TASK-0000-0002, due 2026-01-06"])
+ 
++    def test_a_profile_date_that_has_passed_follows_the_reminders(self):
++        """A fictional owner profile (SMART-RULE-0008): the field was due to be cleared and was not."""
++        root = self.fake_brain("print('reminder: Example – TASK-0000-0003, due 2026-01-07')\n")
++        (root / "CONTRACT.md").write_text("fictional contract\n", encoding="utf-8")
++        (root / "memory").mkdir()
++        (root / "memory" / "OWNER.md").write_text(
++            "---\nowner_name: Example Owner\naway_zone: Example/Zone\naway_until: 2020-02-03\nhold_until:\n"
++            "lease_until: 2999-01-01\n---\n\naway_until: 2001-01-01 in the text is not a field\n", encoding="utf-8")
++        original = (hooks.session_start, hooks.hook_input)
++        hooks.hook_input, hooks.session_start = (lambda: ({}, None)), (lambda *a, **k: "")
++        try:
++            said = json.loads(hooks.session_start_hook(["--root", str(root)]))["hookSpecificOutput"]["additionalContext"]
++        finally:
++            hooks.session_start, hooks.hook_input = original
++        self.assertEqual(said.splitlines(), [
++            hooks.HEADER, "reminder: Example – TASK-0000-0003, due 2026-01-07",
++            "reminder: `away_until` in /memory/OWNER.md was 2020-02-03 and has passed; clear or renew it and the "
++            "fields it bounds, as the rule that defines it says"])
++        (root / "memory" / "OWNER.md").write_text("---\nowner_name: Example Owner\naway_until:\n---\n", encoding="utf-8")
++        self.assertEqual(hooks.profile_lines(root), "")                           # cleared: nothing to say
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/shared/skills/repository-preflight/tests/test_errors_first.py b/shared/skills/repository-preflight/tests/test_errors_first.py
+index afce1c9..d909b63 100644
+--- a/shared/skills/repository-preflight/tests/test_errors_first.py
++++ b/shared/skills/repository-preflight/tests/test_errors_first.py
+@@ -148,7 +148,8 @@ class FinishMessageTests(SaysWhy):
+         self.assert_says_why(background.report(self.shared))
+ 
+     def test_a_finish_whose_own_check_fails_names_the_error(self):
+-        code, out = test_session.cli("--root", str(self.shared), "finish", "alpha", "--sessions", str(self.sessions))
++        code, out = test_session.cli("--root", str(self.shared), "finish", "alpha", "--sessions", str(self.sessions),
++                                     "--foreground")
+         self.assertEqual(code, 1, out)
+         self.assertIn("nothing was pushed", out)
+         self.assert_says_why(out)
+diff --git a/shared/skills/repository-preflight/tests/test_session.py b/shared/skills/repository-preflight/tests/test_session.py
+index c09fc9b..ea9be22 100644
+--- a/shared/skills/repository-preflight/tests/test_session.py
++++ b/shared/skills/repository-preflight/tests/test_session.py
+@@ -117,8 +117,9 @@ class SessionTests(unittest.TestCase):
+         return self.sessions / name
+ 
+     def finish(self, name: str, *extra: str) -> tuple[int, str]:
++        """The finish itself, waited for: the background default is test_background's subject."""
+         return cli("--root", str(self.shared), "finish", name, "--sessions", str(self.sessions),
+-                   "--no-preflight", *extra)
++                   "--no-preflight", "--foreground", *extra)
+ 
+     def on_origin(self, repo: str, path: str) -> str:
+         return git(self.base / f"{repo}.git", "show", f"main:{path}")
+diff --git a/shared/skills/repository-preflight/tests/test_session_generated.py b/shared/skills/repository-preflight/tests/test_session_generated.py
+index b2818c0..bcdf870 100644
+--- a/shared/skills/repository-preflight/tests/test_session_generated.py
++++ b/shared/skills/repository-preflight/tests/test_session_generated.py
+@@ -4,13 +4,23 @@
+ On 7 Nov 2026 a finish stopped five times with "conflict left for the session to resolve" on
+ `boards/projects/<board>.html` (the owner's pages of the repository boards, one folder below
+ `boards/`, which `Path.match("boards/*.html")` does not match) and on a memory board's
+-`status/state.json` (not listed at all). The repository and its generators here are invented;
+-the fixture is `test_session.SessionTests`'. Run from the brain root:
++`status/state.json` (not listed at all). On 31 Dec 2026 it stopped again, on a task store's
++`tasks/STATE.md`: the test that was to prevent it checked a hand-written list of example paths, and
++the task index was not on that list either. So the tests at the end of this file no longer trust
++a list: one runs the real task generator and looks at what it wrote, and one reads the memory of
++the brain the tests run in and finds every file that says it is generated.
++
++The repository and the board generators here are invented; the task generator is the real one
++(`/shared/skills/tasks/`), run on invented records; the fixture is `test_session.SessionTests`'.
++Run from the brain root:
+     python -m unittest discover -s shared/skills/repository-preflight/tests -v
+ """
+ 
+ from __future__ import annotations
+ 
++import subprocess
++import sys
++import tempfile
+ import unittest
+ from pathlib import Path
+ from unittest import mock
+@@ -18,6 +28,37 @@ from unittest import mock
+ import test_session
+ from test_session import HAS_GIT, commit_all, git, session, write
+ 
++import stamp  # noqa: E402  (its GENERATED_RE is the one test of "this file says it is generated")
++
++BRAIN = session.sync.brain_root(Path(__file__).resolve().parent)
++TASKS = Path(__file__).resolve().parents[2] / "tasks" / "scripts" / "tasks.py"       # a core sibling skill
++# In the throwaway brain the generator's path holds this launcher, which runs the real script.
++LAUNCHER = """import runpy, sys
++real = {real!r}
++sys.path.insert(0, real.rsplit("/", 1)[0])
++sys.argv[0] = real
++runpy.run_path(real, run_name="__main__")
++"""
++SILENT_FAILURE = "print('STATE.md: not regenerated (invented fault); run `tasks.py state --store x`')\n"
++NODE = ("---\nid: pond-readme\ntitle: Pond\ntype: node_readme\nnode_type: project\n"
++        "created: 2026-03-01T09:00:00+10:00\n---\n\n# Pond\n")
++POND = "projects/pond/tasks"
++
++
++def record(number: int, title: str) -> str:
++    """An invented task record (SMART-RULE-0008), as the tasks skill's own tests write one."""
++    stamp_ = "2026-03-01T09:00:00+10:00"
++    return (f"---\nid: TASK-example-2026-{number:04d}\ntitle: {title}\ntype: task\nschema_version: 0.2\n"
++            f"contract: /CONTRACT.md\nstatus: ready\nowner: Example\nauthor: example\npriority: normal\n"
++            f"created: {stamp_}\nupdated: {stamp_}\ndue: null\nnext_review: null\nwaiting_on: null\n"
++            f"project_refs: []\n---\n\n# {title}\n\n## History\n\n- {stamp_} – example: captured\n")
++
++
++def run_tasks(root: Path, *args: str) -> str:
++    done = subprocess.run([sys.executable, str(TASKS), *args], cwd=root, capture_output=True, text=True,
++                          encoding="utf-8", errors="replace")
++    return done.stdout + done.stderr
++
+ # Stand-ins for the owner-board generators, as they lay out their files: the directory and the
+ # owner's page of a repository board (build_boards.py); a memory board's page and state.json,
+ # then the directory again (build_status.py --all).
+@@ -95,14 +136,138 @@ class GeneratedFilesTests(unittest.TestCase):
+         self.assertIn("boards/projects/garden.html", out)
+         self.assertIn("projects/pond/status/state.json", out)
+ 
+-    def test_every_page_the_refresh_writes_is_in_the_table(self):
++    def test_example_pages_of_each_generator_are_in_the_table(self):
++        """Examples only, for the pages that carry no mark of their own (HTML, JSON). It cannot find a
++        file nobody thought of: the two tests of FoundNotListedTests do that for what can be found."""
+         patterns = [pattern for pattern, _ in session.GENERATED["memory"]]
+         for rel in ("boards/index.html", "boards/personal.html", "boards/projects/orchard.html",
+                     "projects/example-pond/status/state.json", "projects/example-pond/status/status.html",
+-                    "projects/a/b/status/status.html", "skills/release-notes/pages/example-app.testing.html"):
++                    "projects/a/b/status/status.html", "skills/release-notes/pages/example-app.testing.html",
++                    "projects/example/data/learning/board.md", "projects/example/data/learning/index.md",
++                    "tasks/STATE.md", "projects/a/b/tasks/STATE.md"):
+             with self.subTest(rel=rel):
+                 self.assertTrue(any(Path(rel).match(p) for p in patterns), rel)
+-        self.assertFalse(any(Path("notes.md").match(p) for p in patterns))
++        for rel in ("notes.md", "STATE.md", "projects/pond/STATE.md", "tasks/open/TASK-example-2026-0001.md"):
++            self.assertFalse(any(Path(rel).match(p) for p in patterns), rel)     # hand-written: never rebuilt
++
++    # ------------------------------------------------------------ the task index (31 Dec 2026)
++
++    def install_task_generator(self) -> None:
++        """The task generator on origin's mechanics, and two task stores on origin's memory: the
++        owner's and one node's, each with one record."""
++        seed = self.base / "seed-mechanics"
++        write(seed / "shared/skills/tasks/scripts/tasks.py", LAUNCHER.format(real=TASKS.as_posix()))
++        commit_all(seed, "task generator")
++        git(seed, "push", "-q", "origin", "main")
++        git(self.shared, "pull", "-q", "--ff-only")
++        memory = self.base / "seed-memory"
++        write(memory / "projects/pond/README.md", NODE)
++        write(memory / "tasks/open/TASK-example-2026-0001-first.md", record(1, "First"))
++        write(memory / f"{POND}/open/TASK-example-2026-0002-second.md", record(2, "Second"))
++        commit_all(memory, "stores")
++        git(memory, "push", "-q", "origin", "main")
++        git(self.shared / "memory", "pull", "-q", "--ff-only")
++
++    def both_add_a_task_to_the_pond(self) -> None:
++        """Two sessions each add a task to the node's store and regenerate its index, as `tasks.py new` does."""
++        a, b = self.start("alpha"), self.start("beta")
++        for copy, number, name in ((a, 3, "alpha"), (b, 4, "beta")):
++            write(copy / "memory" / POND / "open" / f"TASK-example-2026-{number:04d}-{name}.md", record(number, name))
++            said = run_tasks(copy, "state")
++            self.assertIn(f"STATE.md: regenerated for /memory/{POND}", said)
++            commit_all(copy / "memory", name)
++        self.assertEqual(self.finish("alpha")[0], 0)
++
++    def test_a_task_index_both_sides_regenerated_is_rebuilt_for_that_store_only(self):
++        self.install_task_generator()
++        self.both_add_a_task_to_the_pond()
++        ran: list[list[str]] = []
++        real = session.run_child
++        with mock.patch.object(session, "run_child", side_effect=lambda command, cwd: (ran.append(command), real(command, cwd))[1]):
++            code, out = self.finish("beta")
++        self.assertEqual(code, 0, out)
++        self.assertNotIn("conflict left", out)
++        self.assertIn(f"rebuilt {POND}/STATE.md", out)
++        index = self.on_origin("memory", f"{POND}/STATE.md")
++        for number in (2, 3, 4):                                       # both sessions' tasks, and the one before
++            self.assertIn(f"TASK-example-2026-{number:04d}", index)
++        self.assertIn("## Open tasks (3)", index)
++        states = [command[-3:] for command in ran if "tasks.py" in " ".join(command)]
++        self.assertEqual(states, [["state", "--store", f"/memory/{POND}"]])   # never every store: that writes project repositories
++
++    def test_control_without_the_table_entry_the_task_index_stops_the_finish_and_is_named_as_generated(self):
++        """The table as it was on 31 Dec 2026. The message now says what kind of file was left."""
++        self.install_task_generator()
++        before = {"memory": [row for row in session.GENERATED["memory"] if row[0] != "tasks/STATE.md"]}
++        with mock.patch.dict(session.GENERATED, before):
++            self.both_add_a_task_to_the_pond()
++            code, out = self.finish("beta")
++        self.assertEqual(code, 1)
++        self.assertIn("conflict left for the session to resolve", out)
++        self.assertIn(f"{POND}/STATE.md (a generated file that session.py's GENERATED table does not list", out)
++
++    def test_a_generator_that_exits_0_without_writing_does_not_count_as_a_rebuild(self):
++        self.install_task_generator()
++        self.both_add_a_task_to_the_pond()
++        write(self.base / "sessions" / "beta" / "shared/skills/tasks/scripts/tasks.py", SILENT_FAILURE)
++        commit_all(self.base / "sessions" / "beta", "a generator that fails quietly")
++        code, out = self.finish("beta")
++        self.assertEqual(code, 1, out)
++        self.assertIn("did not rebuild: STATE.md: not regenerated (invented fault)", out)
++
++
++def says_generated(path: Path) -> bool:
++    """Whether a Markdown file's front matter says it is generated, by stamp.py's own test."""
++    try:
++        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
++    except OSError:
++        return False
++    if not lines or lines[0].strip() != "---":
++        return False
++    for line in lines[1:]:
++        if line.strip() == "---":
++            return False
++        if stamp.GENERATED_RE.match(line):
++            return True
++    return False
++
++
++class FoundNotListedTests(unittest.TestCase):
++    """The table against what the generators write, found and not remembered."""
++
++    def listed(self, rel: str) -> bool:
++        return any(Path(rel).match(pattern) for pattern, _ in session.GENERATED["memory"])
++
++    def test_every_file_the_task_generator_writes_is_in_the_table(self):
++        """The real `tasks.py state` on an invented brain: whatever it creates must be in the table."""
++        with tempfile.TemporaryDirectory(prefix="generated-") as d:
++            root = Path(d)
++            write(root / "CONTRACT.md", "# contract\n")
++            memory = root / "memory"
++            write(memory / "projects/pond/README.md", NODE)
++            write(memory / "projects/pond/reeds/README.md", NODE.replace("pond-readme", "reeds-readme"))
++            write(memory / "tasks/open/TASK-example-2026-0001-first.md", record(1, "First"))
++            write(memory / f"{POND}/open/TASK-example-2026-0002-second.md", record(2, "Second"))
++            write(memory / "projects/pond/reeds/tasks/inbox/TASK-example-2026-0003-third.md", record(3, "Third"))
++            before = {p for p in memory.rglob("*") if p.is_file()}
++            said = run_tasks(root, "state")
++            made = sorted(p.relative_to(memory).as_posix() for p in memory.rglob("*") if p.is_file() and p not in before)
++        self.assertEqual(made, ["projects/pond/reeds/tasks/STATE.md", f"{POND}/STATE.md", "tasks/STATE.md"], said)
++        for rel in made:
++            self.assertTrue(self.listed(rel), f"{rel} is generated and not in session.GENERATED")
++
++    @unittest.skipUnless(HAS_GIT and BRAIN is not None and (BRAIN / "memory" / ".git").exists(),
++                         "this brain has no memory checked out")
++    def test_every_file_in_this_brain_s_memory_that_says_it_is_generated_is_in_the_table(self):
++        """Reads paths and front matter of the memory the tests run beside, nothing else, and names
++        only paths. A generated Markdown file that is new to the table fails here, on the
++        computer of the owner who has it, before a merge conflict in it stops a finish."""
++        memory = BRAIN / "memory"
++        tracked = subprocess.run(["git", "-C", str(memory), "ls-files", "-z", "--", "*.md"], capture_output=True,
++                                 text=True, encoding="utf-8", errors="replace").stdout.split("\0")
++        missing = sorted(rel for rel in tracked if rel and says_generated(memory / rel) and not self.listed(rel))
++        self.assertEqual(missing, [], "generated files that session.GENERATED does not list; add each with the "
++                                      "command that rebuilds it")
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/shared/skills/repository-preflight/tests/test_startup_sync.py b/shared/skills/repository-preflight/tests/test_startup_sync.py
+index 3bcb607..94cc0ec 100644
+--- a/shared/skills/repository-preflight/tests/test_startup_sync.py
++++ b/shared/skills/repository-preflight/tests/test_startup_sync.py
+@@ -1,6 +1,10 @@
+ """Session start hook: syncs origin without merging, hears upstream on the skill-exchange cadence
+ (SMART-RULE-0034, SMART-RULE-0032), speaks in the host's SessionStart shape and never fails a session.
+ 
++Without `--background-sync` the sync runs inside the hook, as on a host that has no per-prompt hook
++(Codex today). With it the sync is a background job (shared_sync.py), a real process of its own
++here, and the per-prompt hook's report passes on what it finds (BackgroundSyncTest).
++
+ Fictional repositories in temporary folders only (SMART-RULE-0008)."""
+ import json
+ import subprocess
+@@ -8,10 +12,15 @@ import sys
+ import tempfile
+ import unittest
+ from pathlib import Path
++from unittest import mock
+ 
+ HERE = Path(__file__).resolve().parent.parent
+ sys.path.insert(0, str(HERE / "scripts"))
++sys.path.insert(0, str(HERE / "tests"))
++import background  # noqa: E402
+ import hooks  # noqa: E402
++import shared_sync  # noqa: E402
++from test_background import wait_for_end  # noqa: E402  (the function only: its test classes run once)
+ 
+ IDENTITY = ["-c", "user.name=Example Writer", "-c", "user.email=writer@example.com"]
+ NOW = "2026-01-20T09:00:00+10:00"
+@@ -99,6 +108,7 @@ class SyncTest(unittest.TestCase):
+         self.assertIn("first reply", message)
+ 
+     def test_unreachable_origin_is_one_line_and_the_hook_exits_0(self):
++        """The hook as a host without a per-prompt hook runs it: the line is in the start's own output."""
+         git(self.brain.root, "remote", "set-url", "origin", str(Path(self.tmp.name) / "missing.git"))
+         run = subprocess.run([sys.executable, str(HERE / "scripts" / "hooks.py"), "session-start",
+                               "--root", str(self.brain.root)], capture_output=True, text=True,
+@@ -116,6 +126,112 @@ class SyncTest(unittest.TestCase):
+         self.assertIn("could not", json.loads(run.stdout)["hookSpecificOutput"]["additionalContext"])
+ 
+ 
++class BackgroundSyncTest(unittest.TestCase):
++    """`--background-sync`: the start does not wait, and a later prompt hears what the job found."""
++
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.brain = Brain(Path(self.tmp.name))
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def start(self, thread: str = "thread-a") -> str:
++        return hooks.session_start(self.brain.root, now=NOW, background_sync=thread)
++
++    def test_the_start_does_not_wait_and_the_thread_that_started_it_hears_of_the_fast_forward_once(self):
++        self.brain.push_from_other("notes.md")
++        before = self.brain.head()
++        with mock.patch.object(shared_sync.sync, "sync_one", side_effect=AssertionError("the start synced itself")):
++            self.assertEqual(self.start(), "")                                      # nothing to say, nothing fetched here
++        with mock.patch.object(background, "running", return_value=True):           # a second thread starts meanwhile
++            self.assertEqual(shared_sync.in_background(self.brain.root), [])
++        record = wait_for_end(self.brain.root, *shared_sync.JOB)
++        self.assertEqual((record["exit"], record["thread"]), (shared_sync.NEWS, "thread-a"),
++                         Path(record["log"]).read_text(encoding="utf-8"))
++        self.assertNotEqual(self.brain.head(), before)
++        self.assertEqual(self.brain.head(), git(self.brain.origin, "rev-parse", "main"))
++        self.assertEqual(background.report(self.brain.root, "thread-b"), "")        # not another thread's news
++        told = background.report(self.brain.root, "thread-a")
++        self.assertIn("re-read any brain file you read before this prompt", told)
++        self.assertIn("mechanics: updated – fast-forwarded 1 commit(s)", told)
++        self.assertEqual(background.report(self.brain.root, "thread-a"), "")        # once
++
++    def test_all_current_ends_quietly(self):
++        self.assertEqual(self.start(), "")
++        record = wait_for_end(self.brain.root, *shared_sync.JOB)
++        self.assertEqual((record["state"], record["exit"]), ("done", 0))
++        self.assertEqual(background.report(self.brain.root, "thread-a"), "")
++
++    def test_while_the_job_runs_nothing_is_said_not_even_to_the_thread_that_started_it(self):
++        self.assertEqual(self.start(), "")
++        with mock.patch.object(background, "state", return_value="running"):      # the first prompt comes at once
++            self.assertEqual(background.report(self.brain.root, "thread-a"), "")
++            self.assertEqual(background.report(self.brain.root), "")             # nor to a thread nobody names
++        wait_for_end(self.brain.root, *shared_sync.JOB)
++
++    def test_a_fast_forward_its_thread_has_not_heard_of_survives_the_start_of_another_thread(self):
++        self.brain.push_from_other("notes.md")
++        self.assertEqual(self.start("thread-a"), "")
++        self.assertEqual(wait_for_end(self.brain.root, *shared_sync.JOB)["exit"], shared_sync.NEWS)
++        self.assertEqual(self.start("thread-b"), "")                               # before thread-a prompts again
++        record = wait_for_end(self.brain.root, *shared_sync.JOB)
++        self.assertEqual((record["state"], record["thread"]), ("done", "thread-b"))
++        self.assertEqual(background.report(self.brain.root, "thread-b"), "")        # thread-b started up to date
++        told = background.report(self.brain.root, "thread-a")
++        self.assertIn("re-read any brain file you read before this prompt", told)
++        self.assertIn("mechanics: updated – fast-forwarded 1 commit(s)", told)
++        self.assertEqual(background.report(self.brain.root, "thread-a"), "")        # once
++        kept = lambda: sorted(p.name for p in (self.brain.root / background.FOLDER).glob("sync-shared-checkout-*"))
++        self.assertEqual(len(kept()), 2, kept())                                    # its record and its log, told
++        self.assertEqual(self.start("thread-c"), "")
++        wait_for_end(self.brain.root, *shared_sync.JOB)
++        self.assertEqual(kept(), [])                                                # a told one goes at the next start
++
++    def test_a_repository_that_needs_attention_is_reported_at_the_next_prompt_of_any_thread(self):
++        self.brain.push_from_other("theirs.md")
++        commit(self.brain.root, "mine.md")
++        before = self.brain.head()
++        self.assertEqual(self.start(), "")
++        record = wait_for_end(self.brain.root, *shared_sync.JOB)
++        self.assertEqual((record["state"], record["exit"]), ("ended", shared_sync.ATTENTION))   # not a failed job
++        self.assertEqual(self.brain.head(), before)
++        told = background.report(self.brain.root, "any-thread")
++        self.assertIn("needs attention (SMART-RULE-0034)", told)
++        self.assertIn("mechanics: diverged", told)
++        for wrong in ("FAILED", "fix the cause", "shared_sync.py", "committed locally"):
++            self.assertNotIn(wrong, told)
++        self.assertEqual(background.report(self.brain.root, "any-thread"), "")      # once
++
++    def test_commits_not_pushed_are_news_and_not_a_failure(self):
++        commit(self.brain.root, "mine.md")
++        self.assertEqual(self.start(), "")
++        self.assertEqual(wait_for_end(self.brain.root, *shared_sync.JOB)["exit"], shared_sync.NEWS)
++        self.assertIn("mechanics: ahead", background.report(self.brain.root, "thread-a"))
++
++    def test_with_the_flag_an_unreachable_origin_never_fails_the_hook_and_is_reported_at_the_next_prompt(self):
++        git(self.brain.root, "remote", "set-url", "origin", str(Path(self.tmp.name) / "missing.git"))
++        run = subprocess.run([sys.executable, str(HERE / "scripts" / "hooks.py"), "session-start",
++                              "--root", str(self.brain.root), hooks.BACKGROUND_SYNC], capture_output=True, text=True,
++                             encoding="utf-8", input=json.dumps({"session_id": "thread-h", "source": "startup"}))
++        self.assertEqual(run.returncode, 0, run.stderr)
++        self.assertNotIn("unreachable", run.stdout)                                 # the start did not wait for it
++        record = wait_for_end(self.brain.root, *shared_sync.JOB)
++        self.assertEqual(record["thread"], "thread-h")                              # the thread the hook input names
++        told = background.report(self.brain.root)
++        self.assertIn("mechanics: unreachable", told)
++        self.assertIn("work on only after the owner agrees", told)
++
++    def test_an_owner_who_follows_upstream_is_synced_inside_the_hook_all_the_same(self):
++        import upstream_merge
++        self.brain.push_from_other("theirs.md")
++        commit(self.brain.root, "mine.md")
++        with mock.patch.object(upstream_merge, "following", return_value=True), \
++                mock.patch.object(upstream_merge, "merge_all", return_value=[]), \
++                mock.patch.object(shared_sync, "in_background", side_effect=AssertionError("started a job")):
++            self.assertIn("mechanics: diverged", self.start())
++
++
+ class UpstreamTest(unittest.TestCase):
+     def setUp(self):
+         self.tmp = tempfile.TemporaryDirectory()
+@@ -157,10 +273,23 @@ class EventsTest(unittest.TestCase):
+         start = hooks.host_settings()["hooks"]["SessionStart"]
+         self.assertEqual({entry["matcher"] for entry in start}, {"startup", "resume", "compact"})
+         commands = {entry["matcher"]: entry["hooks"][0]["command"] for entry in start}
+-        self.assertTrue(commands["startup"].endswith("hooks.py\" session-start"))
++        # A host whose settings hold the per-prompt hook starts the sync as a job: that hook reports it.
++        self.assertTrue(commands["startup"].endswith("hooks.py\" session-start --background-sync"))
+         self.assertEqual(commands["startup"], commands["resume"])
+         self.assertTrue(commands["compact"].endswith("hooks.py\" post-compact"))
+ 
++    def test_a_host_without_the_per_prompt_hook_keeps_the_sync_inside_the_session_start(self):
++        """Codex runs the session-start and compaction hooks and no per-prompt hook (host_wiring_files.py):
++        nothing there would pass on a background job's result, so its command carries no flag."""
++        import host_wiring_files
++        starts = [command for event, _m, command, sub in host_wiring_files.codex_hooks(hooks.ROOT) if sub == "session-start"]
++        self.assertEqual(len(starts), 2)
++        for command in starts:
++            self.assertTrue(command.endswith("hooks.py\" session-start"), command)
++        listed = [e for e in hooks.brain_events() if e.get("claude_code") != "UserPromptSubmit"]
++        alone = hooks.host_settings(listed)["hooks"]["SessionStart"]
++        self.assertTrue(all(hooks.BACKGROUND_SYNC not in entry["hooks"][0]["command"] for entry in alone))
++
+     def test_install_writes_the_host_settings_and_keeps_other_keys(self):
+         with tempfile.TemporaryDirectory() as d:
+             root = Path(d)
+diff --git a/shared/skills/repository-preflight/tests/test_sync.py b/shared/skills/repository-preflight/tests/test_sync.py
+index c86bce5..746e6e7 100644
+--- a/shared/skills/repository-preflight/tests/test_sync.py
++++ b/shared/skills/repository-preflight/tests/test_sync.py
+@@ -7,6 +7,7 @@ Run from the brain root:
+ 
+ from __future__ import annotations
+ 
++import datetime
+ import shutil
+ import subprocess
+ import sys
+@@ -117,6 +118,47 @@ class SyncTests(unittest.TestCase):
+         (self.here / "scratch.txt").write_text("not tracked\n", encoding="utf-8")
+         self.assertEqual(sync.sync_one("memory", self.here)["state"], "updated")
+ 
++    def test_a_date_bound_profile_field_that_has_passed_is_one_reminder_line(self):
++        """A fictional owner profile (SMART-RULE-0008). The field name ends in `_until`."""
++        profile = self.base / "memory" / "OWNER.md"
++        profile.parent.mkdir(exist_ok=True)
++        day = datetime.date(2026, 3, 10)
++        profile.write_text("---\nowner_name: Example Owner\naway_until: 2026-03-09\nhold_until: '2026-03-10'\n"
++                           "lease_until: 2026-03-11\nempty_until:\nnote_until: next spring\nuntil_now: 2020-01-01\n"
++                           "---\n\npast_until: 2020-01-01\n", encoding="utf-8")
++        self.assertEqual(sync.lapsed_profile_dates(self.base, day), [
++            "reminder: `away_until` in /memory/OWNER.md was 2026-03-09 and has passed; clear or renew it and the "
++            "fields it bounds, as the rule that defines it says"])
++        self.assertEqual(len(sync.lapsed_profile_dates(self.base, datetime.date(2026, 3, 12))), 3)   # in file order
++        profile.unlink()
++        self.assertEqual(sync.lapsed_profile_dates(self.base, day), [])           # no profile: nothing to say
++
++    def test_two_fetches_at_once_both_succeed(self):
++        """The session start's background sync runs beside a thread's own first fetch. With something
++        new on origin, the loser of two plain fetches ends with "cannot lock ref"; sync.fetch tries again."""
++        import threading
++        for round_ in range(3):
++            self.push_from_other(f"new-{round_}.md")
++            done: list = []
++            both = [threading.Thread(target=lambda: done.append(sync.fetch(self.here, pause=0.2))) for _ in range(2)]
++            for one in both:
++                one.start()
++            for one in both:
++                one.join()
++            self.assertEqual([d.returncode for d in done], [0, 0], [d.stderr for d in done])
++        self.assertEqual(git(self.here, "rev-parse", "origin/main"), git(self.other, "rev-parse", "HEAD"))
++
++    def test_a_fetch_that_fails_for_another_reason_is_not_repeated(self):
++        git(self.here, "remote", "set-url", "origin", str(self.base / "missing.git"))
++        calls: list = []
++        real = sync.git
++        sync.git = lambda *a, **k: (calls.append(a), real(*a, **k))[1]
++        try:
++            self.assertNotEqual(sync.fetch(self.here, pause=0).returncode, 0)
++        finally:
++            sync.git = real
++        self.assertEqual(len(calls), 1)
++
+     def test_the_brain_repositories_are_found_from_the_root(self):
+         root = self.base / "brain"
+         root.mkdir()

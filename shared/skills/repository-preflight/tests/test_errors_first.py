@@ -148,7 +148,8 @@ class FinishMessageTests(SaysWhy):
         self.assert_says_why(background.report(self.shared))
 
     def test_a_finish_whose_own_check_fails_names_the_error(self):
-        code, out = test_session.cli("--root", str(self.shared), "finish", "alpha", "--sessions", str(self.sessions))
+        code, out = test_session.cli("--root", str(self.shared), "finish", "alpha", "--sessions", str(self.sessions),
+                                     "--foreground", "--answered")
         self.assertEqual(code, 1, out)
         self.assertIn("nothing was pushed", out)
         self.assert_says_why(out)

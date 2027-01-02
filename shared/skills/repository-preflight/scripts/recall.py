@@ -20,7 +20,10 @@ of its own (a session copy of the brain). `raw/` folders are skipped unless `--r
 A hit is a line holding every term (`--any`: at least one), whatever the case. The output is plain
 text: one block per file, its path from the brain root (a project repository's as
 `<repository>:brain/...`), then per hit its line number, the nearest Markdown heading above it and
-an excerpt of at most 240 characters around the first term found. The last line gives the counts.
+an excerpt of at most 240 characters around the first term found. A hit in a knowledge file whose
+line, or the heading above it, says "unverified" has UNVERIFIED before its excerpt, and the last
+line counts them: an aid to CONTRACT section 5.2, which the status of a claim written elsewhere in
+the file escapes. The last line gives the counts.
 Exit code 0 with hits, 1 with none, 2 on a usage error. No write, no network, no credential.
 """
 from __future__ import annotations
@@ -39,6 +42,8 @@ RAW = "raw"
 EXCERPT = 240
 DEFAULT_MAX = 40
 HEADING = re.compile(r"^#{1,6}[ \t]+\S")
+UNVERIFIED = re.compile(r"\bunverified\b", re.I)
+MARK = "UNVERIFIED  "
 
 # The order of the output (SMART-RULE-0027): by kind of file, the most authoritative first, because
 # a fact filed in knowledge outranks the same words in a log; inside a kind, alphabetically by path.
@@ -104,7 +109,9 @@ def excerpt(line: str, at: int) -> str:
     return ("..." if start else "") + line[start:end] + ("..." if end < len(line) else "")
 
 
-def search_text(text: str, terms: list[str], any_term: bool, markdown: bool) -> list[tuple[int, str, str]]:
+def search_text(text: str, terms: list[str], any_term: bool, markdown: bool, mark: bool = False) -> list[tuple[int, str, str]]:
+    """The hits of one file. With `mark` (a knowledge file), a hit whose line or nearest heading says
+    "unverified" gets MARK before its excerpt; a struck-through line is a superseded claim and gets none."""
     hits, heading, fenced = [], "", False
     for number, line in enumerate(text.splitlines(), 1):
         if markdown and line.lstrip().startswith("```"):
@@ -116,7 +123,9 @@ def search_text(text: str, terms: list[str], any_term: bool, markdown: bool) -> 
         found = [p for p in places if p >= 0]
         if found and (any_term or len(found) == len(terms)):
             offset = len(line) - len(line.lstrip())
-            hits.append((number, heading, excerpt(line, min(found) - offset)))
+            unverified = (mark and not line.lstrip().lstrip("-*+ ").startswith("~~")
+                          and bool(UNVERIFIED.search(line) or UNVERIFIED.search(heading)))
+            hits.append((number, heading, (MARK if unverified else "") + excerpt(line, min(found) - offset)))
     return hits
 
 
@@ -162,9 +171,10 @@ def recall(root: Path, terms: list[str], any_term: bool, raw: bool) -> tuple[lis
                 skipped.append(f"{label} (cannot be read: {error.strerror or type(error).__name__})")
                 continue
             searched += 1
-            hits = search_text(text, terms, any_term, path.suffix.lower() == ".md")
+            kind = kind_of(("brain", *parts) if prefix != "/" else parts)
+            hits = search_text(text, terms, any_term, path.suffix.lower() == ".md", kind == KINDS.index("knowledge"))
             if hits:
-                found.append(Found(label, kind_of(("brain", *parts) if prefix != "/" else parts), hits))
+                found.append(Found(label, kind, hits))
     found.sort(key=lambda f: (f.kind, f.label.lower(), f.label))
     return found, searched, sorted(skipped), notes
 
@@ -197,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a Windows console would garble the dashes
 
     found, searched, skipped, notes = recall(root, terms, args.any, args.raw)
-    total, shown = sum(len(f.hits) for f in found), 0
+    total, shown, marked = sum(len(f.hits) for f in found), 0, 0
     for item in found:
         if shown >= args.max:
             break
@@ -205,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         for number, heading, text in item.hits[:args.max - shown]:
             print(f"  {number:>5}  [{heading or 'no heading'}]  {text}")
             shown += 1
+            marked += text.startswith(MARK)
         print()
     for note in notes:
         print(note)
@@ -216,6 +227,8 @@ def main(argv: list[str] | None = None) -> int:
     last = f"{shown:,} of {total:,} hits shown, in {len(found):,} files; {searched:,} files searched"
     if total > shown:
         last += f"; {total - shown:,} more – add a term to narrow the search"
+    if marked:
+        last += f"; {marked:,} marked UNVERIFIED – a reply that rests on one says so and asks (CONTRACT 5.2)"
     print(last)
     return 0
 

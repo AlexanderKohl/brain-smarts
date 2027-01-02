@@ -2,7 +2,7 @@
 """One working copy per session (SMART-RULE-0038): start, finish and list a session's own copy.
 
     python shared/skills/repository-preflight/scripts/session.py start <name> [--sessions <folder>]
-    python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--no-preflight]
+    python shared/skills/repository-preflight/scripts/session.py finish <name> [--keep] [--foreground] [--answered]
     python shared/skills/repository-preflight/scripts/session.py list
 
 `start` makes `<sessions folder>/<name>/`: a Git worktree of the mechanics on branch
@@ -22,7 +22,15 @@ version first), stops on any other conflict and leaves it for the session to res
 preflight, pushes `HEAD:main`, fast-forwards the shared checkout with `sync.py`, and removes the
 worktrees and branches once `main` contains them. A push refused because `origin` moved on is
 merged, checked and pushed again, up to three attempts in all (SMART-RULE-0034). `--keep` keeps the
-copy for the next unit of work.
+copy for the next unit of work. Before any of this, a finish of a copy that holds commits, run without
+`--answered`, prints the questions of `rule_review.py` (SMART-RULE-0036) and stops with exit code 3.
+
+`finish` runs as a background job (background.py) and returns at once when the command runs in a
+thread for which the per-prompt hook has run in this brain: that hook reports a failed job at the
+next prompt (SMART-RULE-0009). The hook runs from the brain folder's settings, and from the user-level
+settings where the owner installed that template. Anywhere else – a terminal, a scheduled script, a host
+without that hook – it runs in the foreground and says so, because nothing would report a failure.
+`--foreground` makes it wait in every case; `--background` starts the job in every case.
 
 `merge_diverged` is how `sync.py` merges a shared-checkout branch whose history has diverged from
 `origin` (SMART-RULE-0034): it starts a copy whose branch begins at that local commit and finishes it
@@ -62,12 +70,20 @@ REFUSED = ("[rejected]", "non-fast-forward", "fetch first")   # git's words for 
 WAITING_HOURS = 12               # committed work older than this and not in main is named by `start`
 
 # Generated files a merge may conflict on, per repository: the pattern and the command that
-# rebuilds them, run from the session root. A conflict in any other file stops `finish`. Every
-# file the refresh below regenerates is listed. Patterns follow `Path.match`, which matches from
-# the right one part per part (`*` never crosses a `/`): the owner's pages of repository boards
-# sit one folder down, and a board in memory may sit at any depth.
+# rebuilds them, run from the session root. A conflict in any other file stops `finish`. The table
+# is kept by hand, and twice a generated file was missing from it (7 November 2026, 31 December
+# 2026): tests/test_session_generated.py runs the task generator and reads the memory's own files,
+# and fails when a file that says it is generated matches no pattern here. Patterns follow
+# `Path.match`, which matches from the right one part per part (`*` never crosses a `/`): the
+# owner's pages of repository boards sit one folder down, and a board or a task store in memory
+# may sit at any depth. `{folder}` in a command is the folder of the conflicted file inside its
+# repository, so that a generator with many outputs rebuilds only the one that conflicted: a plain
+# `tasks.py state` would also write the task indexes of project repositories, in their own checkouts.
 GENERATED = {
     "memory": [
+        ("data/learning/board.md", ["python", "shared/skills/learning-maintenance/scripts/learning_views.py", "build"]),
+        ("data/learning/index.md", ["python", "shared/skills/learning-maintenance/scripts/learning_views.py", "build"]),
+        ("tasks/STATE.md", ["python", "shared/skills/tasks/scripts/tasks.py", "state", "--store", "/memory/{folder}"]),
         ("boards/*.html", ["python", "shared/skills/owner-board/scripts/build_boards.py", "--no-fetch"]),
         ("boards/*/*.html", ["python", "shared/skills/owner-board/scripts/build_boards.py", "--no-fetch"]),
         ("status/status.html", ["python", "shared/skills/owner-board/scripts/build_status.py", "--all", "--no-fetch"]),
@@ -75,6 +91,9 @@ GENERATED = {
         ("skills/release-notes/pages/*.html", ["python", "shared/skills/release-notes/scripts/release_notes.py", "build"]),
     ],
 }
+# A generator that exits 0 without having written: its output must hold one of these, or the
+# rebuild has failed. `tasks.py state` exits 0 for a store it could not regenerate.
+CONFIRMED_BY = {"tasks/STATE.md": ("STATE.md: regenerated for", "already matches its records")}
 
 
 # The generated views every finish refreshes before it merges, each relative to the copy.
@@ -205,7 +224,7 @@ def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | No
         return reopen(root, name, copy)
     repos = repositories(root)
     for repo_name, repo in repos:
-        fetched = git(repo, "fetch", "--quiet", "origin")
+        fetched = sync.fetch(repo)
         if fetched.returncode:
             print(f"{repo_name}: could not fetch origin – {last_line(fetched)}")
             return 1
@@ -245,7 +264,7 @@ def cmd_start(root: Path, name: str, folder: Path, start_at: dict[str, str] | No
     print("before the first write, do the full bootstrap (CONTRACT §1): read /CONTRACT-CORE.md, /RULES-CORE.md, /memory/OWNER.md, "
           "/memory/RULES.md and node RULES.md files down to the active node, then its README.md and STATE.md")
     print("work only there; finish with: python shared/skills/repository-preflight/scripts/session.py "
-          f"finish {name}")
+          f"finish {name} (it asks first, SMART-RULE-0036; then the same command with --answered)")
     return 0
 
 
@@ -266,26 +285,40 @@ def later_time_kept(repo: Path, path: str) -> bool:
     return git(repo, "add", "--", path).returncode == 0
 
 
+def says_generated(repo: Path, path: str) -> bool:
+    """Whether main's version of a conflicted file says in its front matter that it is generated
+    (stamp.py's own test: `generated_by`, or `type: generated`)."""
+    import stamp
+    theirs = (git(repo, "show", f":3:{path}").stdout or "").replace("\r\n", "\n")
+    if not theirs.startswith("---\n"):
+        return False
+    return any(stamp.GENERATED_RE.match(line) for line in theirs.split("\n---", 1)[0].splitlines())
+
+
 def rebuild(copy: Path, repo_name: str, repo: Path, files: list[str]) -> list[str]:
     """Settle what needs no judgement: the later time where only `updated` conflicts, and main's version of
     a generated file, rebuilt. Returns the rest."""
     left: list[str] = []
-    commands: list[list[str]] = []
+    commands: list[tuple[str, list[str]]] = []
     for path in files:
-        match = next((cmd for pattern, cmd in GENERATED.get(repo_name, []) if Path(path).match(pattern)), None)
+        match = next(((pattern, cmd) for pattern, cmd in GENERATED.get(repo_name, []) if Path(path).match(pattern)), None)
         if match is None:
             if not later_time_kept(repo, path):
-                left.append(path)
+                left.append(path + (" (a generated file that session.py's GENERATED table does not list: rebuild "
+                                    "it with its generator, and add it to the table)" if says_generated(repo, path) else ""))
             continue
         git(repo, "checkout", "--theirs", "--", path)
-        if match not in commands:
-            commands.append(match)
+        command = [part.replace("{folder}", Path(path).parent.as_posix()) for part in match[1]]
+        if (match[0], command) not in commands:
+            commands.append((match[0], command))
     if left:
         return left
-    for command in commands:
+    for pattern, command in commands:
         done = run_child([sys.executable if command[0] == "python" else command[0], *command[1:]], copy)
         if done.returncode:
             return [f"{' '.join(command)} failed: {last_line(done)}"]
+        if pattern in CONFIRMED_BY and not any(said in (done.stdout or "") for said in CONFIRMED_BY[pattern]):
+            return [f"{' '.join(command)} did not rebuild: {last_line(done)}"]
     # A generator may rewrite more than the conflicted file (every board, say); stage all it made.
     patterns = [pattern for pattern, _ in GENERATED.get(repo_name, [])]
     changed = [line[3:] for line in git(repo, "status", "--porcelain").stdout.splitlines() if len(line) > 3]
@@ -296,7 +329,7 @@ def rebuild(copy: Path, repo_name: str, repo: Path, files: list[str]) -> list[st
 
 def merge_main(copy: Path, repo_name: str, repo: Path, base: str) -> tuple[bool, str]:
     """Bring the session branch up to date with `base` (origin's main); (ok, what happened)."""
-    fetched = git(repo, "fetch", "--quiet", "origin")
+    fetched = sync.fetch(repo)
     if fetched.returncode:
         return False, f"could not fetch origin – {last_line(fetched)}"
     if git(repo, "merge-base", "--is-ancestor", base, "HEAD").returncode == 0:
@@ -509,25 +542,46 @@ def not_ready(root: Path, copy: Path) -> str | None:
     return None
 
 
-def finish_in_background(root: Path, name: str, folder: Path, keep: bool) -> int:
-    """`finish --background`: refuse at once what can be refused at once, then start the ordinary
+def finish_in_background(root: Path, name: str, folder: Path, keep: bool, preflight: bool = True) -> int:
+    """The finish as a job: refuse at once what can be refused at once, then start the ordinary
     finish as a job of its own (background.py) and return, so the reply does not wait for the
-    merge, the checks and the pushes. A failure is reported by the per-prompt hook."""
+    merge, the checks and the pushes. A failure is reported by the per-prompt hook. The job's own
+    command carries `--foreground`, or the job would start a job again, and `--answered`: main() asked."""
     import background
     problem = not_ready(root, folder / name)
     if problem:
         print(problem)
         return 1
     command = [sys.executable, str(Path(__file__).resolve()), "--root", str(root), "finish", name,
-               "--sessions", str(folder)] + (["--keep"] if keep else [])
+               "--sessions", str(folder), "--foreground", "--answered"] + (["--keep"] if keep else []) + (
+                   [] if preflight else ["--no-preflight"])
     try:
         record = background.start(root, "finish", name, command, root)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"finish not started: {error}")
         return 1
     print(f"finish of {name} started in the background: merge, checks and pushes run on; a failure is "
-          f"reported at the next prompt. Do not commit in the copy until it has ended. Record: {record}")
+          "reported at the next prompt. Do not write or commit in the copy until it has ended. If your reply "
+          "says that something is released or ready to pull, this is not enough: wait until the job has ended "
+          f"(background.py list), or finish with --foreground (SMART-RULE-0009). Record: {record}")
     return 0
+
+
+def in_the_foreground(root: Path, foreground: bool, background_asked: bool) -> tuple[bool, str | None]:
+    """Whether this finish waits, and a line to print when the script chose that itself.
+
+    `--foreground` waits and `--background` does not. With neither, the finish runs in the
+    background only where a failure would be reported: in a thread for which the per-prompt hook
+    has run in this brain (background.prompted; threads.py names the thread), and never inside a
+    background job."""
+    import background
+    import threads
+    if foreground or os.environ.get(background.JOB_ENV):
+        return True, None
+    if background_asked or background.prompted(root, threads.current()):
+        return False, None
+    return True, ("finishing in the foreground: the per-prompt hook has not run for a thread here, so nothing "
+                  "would report a failed background finish (SMART-RULE-0009); --background starts the job all the same")
 
 
 def tidy_after_finish(root: Path, name: str) -> None:
@@ -570,7 +624,7 @@ def cmd_finish(root: Path, name: str, folder: Path, keep: bool, preflight: bool)
         return 0
     status = 0
     for repo_name, repo, path in reversed(repos):          # nested worktrees before the mechanics
-        git(path, "fetch", "--quiet", "origin")
+        sync.fetch(path)
         if git(path, "merge-base", "--is-ancestor", "HEAD", base[repo_name]).returncode != 0:
             print(f"{repo_name}: {branch} is not in main yet; worktree kept")
             status = 1
@@ -645,8 +699,8 @@ def waiting(root: Path, folder: Path, hours: float | None = None, skip: str | No
         oldest = datetime.datetime.fromtimestamp(min(times)).strftime("%Y-%m-%d %H:%M")
         held = f"holds {len(times)} commit(s) not on origin, the oldest of {oldest} (SMART-RULE-0009)"
         if (folder / name).is_dir():
-            lines.append(f"waiting: session copy {name} {held}; merge and push them: python "
-                         f"shared/skills/repository-preflight/scripts/session.py finish {name} --keep --background")
+            lines.append(f"waiting: session copy {name} {held}; merge and push them (its thread cannot be asked, so "
+                         f"--answered): python shared/skills/repository-preflight/scripts/session.py finish {name} --keep --answered")
         else:
             lines.append(f"waiting: branch session/{name} {held} and has no session copy; tell the owner")
     return lines
@@ -688,8 +742,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sessions", type=Path, default=None)
     p.add_argument("--keep", action="store_true", help="merge and push, but keep the copy for more work")
     p.add_argument("--no-preflight", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--foreground", action="store_true",
+                   help="wait for the merge, the checks and the pushes: when the reply says something is released "
+                        "or ready to pull, when the owner asks, and where no per-prompt hook runs for the thread")
     p.add_argument("--background", action="store_true",
-                   help="start the finish as a job of its own and return at once (background.py)")
+                   help="start the finish as a job of its own and return at once (background.py); the default in "
+                        "a thread for which the per-prompt hook has run in this brain")
+    p.add_argument("--answered", action="store_true", help="rule_review.py's questions are answered; else it asks and stops")
     sub.add_parser("list")
     args = parser.parse_args(argv)
     try:
@@ -703,9 +762,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "start":
         return cmd_start(root, args.name, sessions_folder(root, args.sessions))
     if args.command == "finish":
-        if args.background:
-            return finish_in_background(root, args.name, sessions_folder(root, args.sessions), args.keep)
-        return cmd_finish(root, args.name, sessions_folder(root, args.sessions), args.keep, not args.no_preflight)
+        if args.foreground and args.background:
+            print("--foreground and --background exclude each other")
+            return 1
+        folder = sessions_folder(root, args.sessions)
+        if not args.answered:                                  # asked before anything merges (SMART-RULE-0036)
+            import rule_review
+            repos = [(path, base_ref(repo)) for _, repo, path in session_repos(root, folder / args.name)]
+            if rule_review.ask(folder / args.name, repos):
+                return rule_review.STOP
+        waits, why = in_the_foreground(root, args.foreground, args.background)
+        if not waits:
+            return finish_in_background(root, args.name, folder, args.keep, not args.no_preflight)
+        if why:
+            print(why)
+        return cmd_finish(root, args.name, folder, args.keep, not args.no_preflight)
     return cmd_list(root)
 
 
