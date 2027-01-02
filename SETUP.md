@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-23T13:00:00+10:00
-updated: 2027-01-01T17:46:17+10:00
+updated: 2027-01-02T20:41:36+10:00
 owner: brain-owner
 skill_refs:
   - /shared/skills/manage-credentials
@@ -1350,16 +1350,17 @@ Rows are grouped by host, then in the order a session looks for them.
 | Claude Code | `<brain_root>/CLAUDE.md` | already in the smarts | Sessions in the brain or in `memory/` (Claude Code also reads parent folders) |
 | Claude Code | `~/.claude/CLAUDE.md` | `claude-code-user.CLAUDE.template.md` | Sessions opened in a sibling project repository or elsewhere |
 | Claude Code | `~/.claude/agents/worker-*.md` | copies of `<brain_root>/.claude/agents/worker-*.md`, unchanged | The worker types of `/shared/skills/delegate-work/` in sessions opened in a project repository or elsewhere: Claude Code loads a folder's own definitions only inside that folder |
-| Claude Code | `<project repo>/CLAUDE.md` | `project-repo.CLAUDE.template.md` | A project repository's own pointer, useful to collaborators too |
+| Claude Code | `<project repo>/CLAUDE.md` | `project-repo.CLAUDE.template.md` | A project repository's own pointer; required in a project repository shared between brains (CONTRACT §16.2), where `start_files.py write` installs it |
 | Codex | `<brain_root>/AGENTS.md` | already in the smarts | Sessions in the brain root |
 | Codex | `<brain_root>/memory/AGENTS.md` | `memory-root.AGENTS.template.md` | Codex stops at the Git root, and `memory/` is its own repository (installed in B4) |
 | Codex | `~/.codex/AGENTS.md` | `codex-user.AGENTS.template.md` | Every Codex session, any folder |
-| Codex, Cursor and others | `<project repo>/AGENTS.md` | `project-repo.AGENTS.template.md` | A project repository's own pointer |
+| Codex, Cursor and others | `<project repo>/AGENTS.md` | `project-repo.AGENTS.template.md` | A project repository's own pointer; required in a shared one, as above |
 | Cursor | `<brain_root>/AGENTS.md` | already in the smarts | Cursor reads `AGENTS.md` |
-| Cursor | `<project repo>/.cursor/rules/brain-contract.mdc` | `cursor-project-repo.brain-contract.mdc.template` | Only when the project's Cursor does not pick up `AGENTS.md` (`verify`) |
+| Cursor | `<project repo>/.cursor/rules/brain-contract.mdc` | `cursor-project-repo.brain-contract.mdc.template` | Cursor's own rule file; required in a shared one, so the start does not depend on whether Cursor picks up `AGENTS.md` |
 | Codex | `~/.codex/agents/worker-*.toml` | copies of `<brain_root>/.codex/agents/*.toml`, unchanged | The worker types of `/shared/skills/delegate-work/` (`hosts/codex.md`) in every Codex session; a file of the person's own, or one defining an agent of the same name, is kept |
 | Cursor | Cursor Settings (Ctrl+Shift+J, not the editor settings) → Rules → User Rules | the pointer text | Every Cursor project, including ones opened on their own |
 | Cursor | `~/.cursor/agents/worker-*.md` | copies of `<brain_root>/.cursor/agents/*.md`, unchanged | The worker types of `hosts/cursor.md` in every Cursor project; kept as above. Two rungs have no file, because Cursor documents no id for their models |
+| GitHub Copilot | `<project repo>/.github/copilot-instructions.md` | `project-repo.copilot-instructions.template.md` | Copilot's repository instructions (`verify`); required in a project repository shared between brains (CONTRACT §16.2), as for Claude Code above |
 | ChatGPT | the project's instructions (a ChatGPT project, not a file) | the pointer text | Chat and Work are not documented to read an `AGENTS.md`; the project's instructions apply inside that project only. No worker types and no hooks: ChatGPT has neither for the brain (`/shared/skills/delegate-work/hosts/chatgpt.md`). Brain work on a ChatGPT plan goes through Codex, rows above |
 
 Two kinds of file, two owners:

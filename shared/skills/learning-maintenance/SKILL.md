@@ -5,7 +5,7 @@ type: skill
 schema_version: 0.2
 contract: /CONTRACT.md
 created: 2026-09-17T17:14:19+10:00
-updated: 2026-12-06T06:39:04+10:00
+updated: 2027-01-02T20:41:36+10:00
 status: active
 owner: brain-owner
 scope: shared
@@ -72,6 +72,8 @@ Keep the record with its subject: API entries retain SMART-RULE-0013 conventions
 
 Review pending records in a later session. Record exact reviewed revision, reviewer session/model, evidence, counterexamples, changed assumptions and disposition. Independence is `independent` only when both underlying models are known and different, otherwise `same_model` or `unknown`. Useful reviews need not be independent. Empirical confirmation requires evidence such as a live probe or observed subsequent use; model agreement alone is insufficient and independent review is not a prerequisite to recording an observed fact. Unknown models do not strand records. Investigate disagreement; escalate only under the rule's four conditions.
 
+**Rule candidates (`SMART-RULE-0036`).** A record that names a rule which may no longer earn its place, or a better way of working, carries `rule_candidate:` in its front matter: the rule's identifier, or the way of working in a few words. `session.py finish` asks for such a record when the agent answers yes to one of its three questions (`/shared/skills/repository-preflight/`, *One working copy per session*). The owner's answer is written on the record as `rule_candidate_answer:`, and a record with an answer is no longer listed. A candidate changes no rule: that takes a proposal the owner accepts (CONTRACT §13.2).
+
 Run at most one background worker per thread, at most three records per run, depth one within SMART-RULE-0024. Name a concrete effort/time limit in its packet and stop when it is reached, returning partial findings and remaining work. Log observed cost/time when available and unknown otherwise. Optional Six Hats can examine facts, feelings, benefits, risks, alternatives and next actions for an important or disputed question; do not represent these lenses as different models.
 
 ## Maintenance, feedback and forgetting
@@ -92,14 +94,17 @@ The first digest is due seven days after activation. **Any session may prepare a
 
 When due in an active session, that session prepares a snapshot of all new learning and substantive changes since the last delivered snapshot, including retirements, uncertainty and owner questions. Record snapshot ID and status prepared, then presenting before showing it, and delivered only after actually displaying it. The weekly review's due date is held by one repeating reminder task in the brain-development task store and shown by `tasks.py review`; nothing else holds it: not `index.md`, not `STATE.md`, not a constant in a script. Delivering the review ends with `python shared/skills/tasks/scripts/tasks.py done <ID>` on that task, which re-arms it seven days on. The views carry no due date and no `next is due` phrase. If delivery is uncertain, retain the snapshot and label the next presentation a possible repeat. Two sessions reaching the due date together are safe: the states are at-least-once by design, and a repeat is labelled rather than hidden. A digest may be offered in the normal response without a separate interruption. No scheduler or real-time guarantee is implied. Presentation never accepts governance. Each learning shown carries its risk, impact and suggestion, as `SMART-RULE-0028` requires (**Show each learning with its risk, impact and suggestion**).
 
+**Rules and ways of working to reconsider.** The weekly review runs `learning_views.py candidates`, shows each record it lists under that heading with its risk, impact and suggestion, names the models under `offered` in `/memory/skills/repository-preflight/config/rule-test-models.json` that have no run of the rule test yet, and writes the owner's answer on each record. While at least one record has `rule_candidate` and no `rule_candidate_answer`, `index.md` and `board.md` carry one line with the count, so that task entry meets it; without candidates the views do not change.
+
 A weekly review the owner sees twice costs little; one they never see costs the whole mechanism.
 
 ## Scripts or commands
 
-The procedure is agent-executed; two commands keep the views honest. Run both from the brain root:
+The procedure is agent-executed; two commands keep the views honest, and a third lists the rule candidates. Run them from the brain root:
 
 - `python shared/skills/learning-maintenance/scripts/learning_views.py build [--out DIR]` writes `index.md` and `board.md` from the records, rewriting a file only when its content, apart from the `Derived at` line and `updated`, would change.
 - `python shared/skills/learning-maintenance/scripts/learning_views.py check [--dir DIR]` builds in memory and exits 1, naming each view and its first differing line, when a committed view differs from a fresh build, when a record could not be read, or when a record has no `next_action`.
+- `python shared/skills/learning-maintenance/scripts/learning_views.py candidates` prints every record that has `rule_candidate` and no `rule_candidate_answer`, by the rule or way named and then by title, with its evidence and review status and its path; `candidates: none` when there is none.
 
 Tests: `python -m unittest discover -s shared/skills/learning-maintenance/scripts/tests`. Use repository preflight for structural validation.
 

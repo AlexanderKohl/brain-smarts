@@ -16,7 +16,7 @@ Read `/CONTRACT.md` first.
 
 ## Handover
 
-Active conductor: none.
+None.
 
 ## Handover prompt
 

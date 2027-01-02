@@ -204,6 +204,8 @@ def _base_argv(args, fields: dict, card_path: str, title: str, objective: str, p
         argv += ["--path", path]
     argv += ["--check-level", str(fields.get("check_level")), "--test-command", test_command, "--model", model,
              "--model-reason", reason, "--max-tool-calls", str(tool_calls)]
+    if getattr(args, "no_paper_check", None):
+        argv += ["--no-paper-check", args.no_paper_check]
     if value is not None:
         argv += ["--project-root", value]
     return argv
@@ -224,7 +226,8 @@ def cmd_next_wave(args) -> int:
     tester = examples_first and args.tests_first is None
     cards.prepare(root, run, argparse.Namespace(card=args.card, card_role="test-writer" if tester else "build",
                                                 tests_first=args.tests_first, check_level=fields.get("check_level"),
-                                                no_card=None), stamp)
+                                                no_card=None,
+                                                no_paper_check=getattr(args, "no_paper_check", None)), stamp)
     findings = slices.check_slices(fields, body)  # step 3
     if findings:
         raise SystemExit(f"error: card {card_id} Slices: {findings[0]}")
@@ -364,6 +367,7 @@ def add_parsers(sub) -> None:
     p.add_argument("--run", required=True)
     p.add_argument("--card", required=True)
     p.add_argument("--tests-first", default=None, metavar="RUN/PACKET", help="the card's validated test-writer packet")
+    p.add_argument("--no-paper-check", default=None, metavar="REASON", help="the card was not checked on paper: why")
     p.add_argument("--done", action="append", metavar="S<n>", help="a slice whose work landed outside this run")
     p.add_argument("--dry-run", action="store_true", help="print what would be written; write nothing")
     context_guard.add_context_arguments(p)

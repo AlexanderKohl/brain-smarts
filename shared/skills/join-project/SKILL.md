@@ -11,7 +11,7 @@ script_paths:
   - /shared/skills/join-project/scripts/join.py
   - /shared/skills/join-project/scripts/joining.py
 created: 2026-10-21T11:55:16+10:00
-updated: 2026-11-16T16:51:40+10:00
+updated: 2027-01-02T20:41:36+10:00
 owner: brain-owner
 skill_refs:
   - /shared/skills/tasks
@@ -60,6 +60,33 @@ part. The keys of `joining:`, in the order `join.py` uses them:
 The manifest holds nothing personal to one owner and no secret: every value in it is the
 project's own. The parser reads this subset of YAML only: scalars, lists of scalars (block or
 `[a, b]`), lists of one-level mappings, and nested mappings.
+
+## The section for every reader
+
+`start_files.py write <repository>` puts the section below into the manifest, directly under its
+first heading, with the manifest's own working branch in place of `<working branch>`. It is a
+procedure for a reader with any tool, with or without a brain; the rule it serves is CONTRACT
+section 16. The same command writes the pointer files and the `README.md` line that lead there
+(`/shared/templates/host-pointers/README.md`, *Installing*).
+
+```markdown
+## Before you change anything
+
+Whatever tool you use, with or without a brain (CONTRACT section 16):
+
+- **No brain?** Skip the join command further down. Read `brain/README.md`, `brain/RULES.md`
+  and `brain/STATE.md`, work on `<working branch>`, and follow the steps here.
+
+1. Fetch: `git fetch origin`.
+2. Find where the branch stood a day ago:
+   `git rev-list -1 --first-parent --before="24 hours ago" origin/<working branch>`
+3. See what arrived since, where you are about to work:
+   `git log <that commit>..origin/<working branch> --no-merges --format="%an, %ar: %s" -- <folder or file>`
+   Leave the path out to see the whole repository. Ignore your own commits.
+4. When a change by someone else bears on what you were asked, say so before you start.
+
+Who decides what in this project: `brain/RULES.md`.
+```
 
 ## Allowed operations
 
@@ -122,8 +149,10 @@ in its own memory and asks the project to raise it in `brain/JOINING.md`.
 
 ## Permissions
 
-- writes only inside this brain's own memory and the clone; never another owner's memory, never
-  the project's `brain/` files, never a push
+- `join.py` writes only inside this brain's own memory and the clone; never another owner's
+  memory, never the project's `brain/` files. `start_files.py write` writes the pointer files,
+  one line in the root `README.md` and one section of `brain/JOINING.md`, and nothing else.
+  Neither ever pushes
 - never reads or prints a secret value, a vault field, a `.env` file or the vault file; a vault
   entry is checked by name through `vault_credentials.py list`
 - never commits (the person reviews the pointer node and the board entry, then commits their memory)

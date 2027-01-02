@@ -4,6 +4,7 @@
 Commands:
   build [--out DIR] [--root DIR]   write index.md and board.md (default: the real learning folder)
   check [--dir DIR] [--root DIR]   build in memory; exit 1 when a committed view differs
+  candidates [--root DIR]          print the records that name a rule or way of working to reconsider
 
 The views are derived output. Nothing else writes them (SMART-RULE-0028, learning-maintenance skill).
 Standard library only.
@@ -193,6 +194,23 @@ def inbox_line(count):
     return "- Inbox: %d pending artifact(s) in `/memory/projects/brain-development/data/learning/inbox/`; inspect them at integration checkpoints." % count
 
 
+def candidates(records):
+    """Records that name a rule which may no longer earn its place, or a better way of working
+    (`rule_candidate`, SMART-RULE-0036), and that the owner has not answered (`rule_candidate_answer`).
+    Order: the rule or way named, then title."""
+    found = [r for r in records if (r.get("rule_candidate") or "").strip()
+             and not (r.get("rule_candidate_answer") or "").strip()]
+    return sorted(found, key=lambda r: (r["rule_candidate"].strip().lower(), r["title"].lower()))
+
+
+def candidates_line(records):
+    count = len(candidates(records))
+    if count == 0:
+        return None
+    return ("- Rule candidates: %d for the next weekly review (SMART-RULE-0036); list them with "
+            "`learning_views.py candidates`." % count)
+
+
 def sorted_records(records):
     by_title = sorted(records, key=lambda r: r["title"].lower())
     by_created = sorted(by_title, key=lambda r: r.get("created", ""), reverse=True)
@@ -217,6 +235,8 @@ def build_views(root, now=None):
     header = ["Derived at %s from canonical learning records. Order: %s." % (stamp, ORDER_TEXT), "",
               "- Any session may integrate in its own working copy under SMART-RULE-0038. There is no designated writer or learning lock.",
               counts_line(records), digest_line(digests), WEEKLY_LINE, inbox_line(inbox)]
+    if candidates_line(records):
+        header.append(candidates_line(records))
     for path, reason in not_read:
         header.append("- Not read: %s (%s)" % (path, reason))
     views = {}
@@ -308,6 +328,26 @@ def cmd_check(root, directory, now=None):
     return 1 if failed else 0
 
 
+def cmd_candidates(root):
+    """Print what the weekly review shows under "Rules and ways of working to reconsider"."""
+    records, not_read = collect_records(root)
+    found = candidates(records)
+    for path, reason in not_read:
+        print("not read: %s (%s)" % (path, reason))
+    if not found:
+        print("candidates: none")
+        return 0
+    print("| Rule or way of working | Learning | Evidence / review | Record |")
+    print("|---|---|---|---|")
+    for r in found:
+        print("| " + " | ".join([cell_text(r["rule_candidate"].strip()), cell_text(r["title"]),
+                                  review_cell(r), r["_path"]]) + " |")
+    print("candidates: %d. Show each with its risk, impact and suggestion (SMART-RULE-0028); write the "
+          "owner's answer on the record as `rule_candidate_answer`. A rule changes only through a "
+          "proposal the owner accepts." % len(found))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -317,10 +357,14 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("--dir")
     c.add_argument("--root")
+    k = sub.add_parser("candidates")
+    k.add_argument("--root")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve() if args.root else find_root()
     if args.command == "build":
         return cmd_build(root, args.out)
+    if args.command == "candidates":
+        return cmd_candidates(root)
     return cmd_check(root, args.dir)
 
 

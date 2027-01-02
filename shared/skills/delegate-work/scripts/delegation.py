@@ -21,7 +21,7 @@ Commands
                    [--card PATH] [--card-role build|test-writer] [--no-card REASON] [--tests-first RUN/PACKET]
                    [--card-slice S<n> --card-wave N]  (the card's slice and its wave; both need --card)
                    [--project-root PATH]  (the project repository folder the absolute paths belong to)
-                   (ordinary and whole-build need --card or --no-card; see cards.py)
+                   (ordinary and whole-build need --card or --no-card; --no-paper-check REASON with --card)
   new-card         --title T --run RUN [--parent ID]
   check-card       --card PATH
   paper-check      --card PATH --model NAME --verdict pass|fail --result PATH
@@ -741,6 +741,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--card", help="development card that passed check-card and paper-check (ordinary, whole-build)")
     p.add_argument("--card-role", default=None, help="build (default) or test-writer; needs --card")
     p.add_argument("--no-card", default=None, metavar="REASON", help="ordinary or whole-build without a card: why")
+    p.add_argument("--no-paper-check", default=None, metavar="REASON", help="with --card: built without paper-check, why")
     p.add_argument("--tests-first", default=None, metavar="RUN/PACKET", help="the test-writer packet of the card")
     p.add_argument("--card-slice", default=None, metavar="S<n>", help="the card's slice this packet builds (C6)")
     p.add_argument("--card-wave", type=int, default=None, metavar="N", help="the slice's wave; with --card-slice")

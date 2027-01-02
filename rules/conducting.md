@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-31T16:43:51+10:00
+updated: 2027-01-02T20:40:14+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -19,14 +19,13 @@ canonical_sources:
 Generated from `/RULES.md` by `core.py build`; never edit it here. It holds, verbatim, the rules of one
 situation, so that they are read together. Each rule's canonical home stays `/RULES.md`.
 
-Read the whole file before: before delegating work to another agent or running more than one session or worker; working cards between threads; a conductor thread starts or hands over; the owner raises another area's topic; before pushing merged code; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried.
+Read the whole file before: before delegating work to another agent or running more than one session or worker; working cards between threads; a review finding is answered by a fix rule, or a third review round fails on one area; before a model does a kind of work whose results are not each reviewed, or a new model or worker route is tried.
 
 | ID | Rule | Canonical home | Applies when |
 |---|---|---|---|
-| `SMART-RULE-0024` | Delegated parallel work | this file; `/shared/skills/delegate-work/` | before delegating work to another agent; as a conductor, before reading a source rather than a result |
+| `SMART-RULE-0024` | Delegated parallel work | this file; `/shared/skills/delegate-work/` | before delegating work to another agent or starting another session; as a conductor, before reading a source rather than a result |
 | `SMART-RULE-0037` | Size parallel work to the machine and the merge | this file; the machine's hardware and session footprint in `/memory/OWNER.md` | before running more than one agent session or worker at once |
 | `SMART-RULE-0043` | Work moves between threads through cards | this file; `/shared/skills/delegate-work/`; `/shared/skills/tasks/` | taking, working, releasing or handing over a card; running a scrum-master or team thread |
-| `SMART-RULE-0048` | One conversation with the owner | this file; `team_sessions_max` in `/memory/OWNER.md`; `/shared/skills/product-feedback/` | a conductor thread starts or hands over, the owner raises another area's topic, before starting a team session, before pushing merged code |
 | `SMART-RULE-0050` | Check a fix on paper before it is built | this file | a review finding is answered by changing what a system accepts, keeps or discards; a third review round in a row fails on one area |
 | `SMART-RULE-0051` | A model earns unreviewed work on a known-answer check | this file; `/shared/skills/delegate-work/` | before a model does a kind of work whose results are not each reviewed; trying a new model or worker route; a review finds a mistake a check set should have caught |
 | `SMART-RULE-0052` | A merged branch is deleted by whoever merged it | this file | merging a branch and pushing the merge; changing a project repository's push hook |
@@ -45,32 +44,39 @@ Read the whole file before: before delegating work to another agent or running m
   goes to a worker or a team thread, however small it looks: one such detour costs more context
   than ten dispatches. A conductor that reads a source says so in the run's log entry and why;
   the context size recorded on each run shows the cost.
-- Delegate through `/shared/skills/delegate-work/`: a work packet that references canonical
-  files rather than copying prose, and a result record the worker writes back. Packets and
-  results are ephemeral instrumentation under `/temp/delegation/`, not task records. Work that
-  must outlive the session is an ordinary task record (CONTRACT §9) with `waiting_on` and
-  `next_review`.
-- A worker is an agent started with a work packet. An agent started without one – a host's
-  subagent given a piece of the session's own work – is not a worker and does not take on the
-  worker limits below: it does the whole job as the session would, including the state, log and
-  task-list updates the work needs and the commit. A session that wants work done in parallel,
-  or kept apart, uses a packet.
+- Two or more workers at once are delegated through `/shared/skills/delegate-work/`: a work
+  packet that references canonical files rather than copying prose, and a result record the
+  worker writes back. For a single worker a written packet is optional: the conductor then says
+  in the prompt that the agent is a worker, and names the paths it may write and, when code
+  changes, the check level; the skill's section *A single worker without a packet* says what
+  else the prompt holds. Every limit in this rule holds for that worker, and that prompt counts
+  as its packet, here and in CONTRACT §1. Packets and results are ephemeral instrumentation under
+  `/temp/delegation/`, not task records. Work that must outlive the session is an ordinary task
+  record (CONTRACT §9) with `waiting_on` and `next_review`.
+- A worker is an agent started with a work packet, or told in its prompt that it is a worker.
+  An agent started with neither – a host's subagent given a piece of the session's own work –
+  is not a worker and does not take on the worker limits below: it does the whole job as the
+  session would, including the state, log and task-list updates the work needs and the commit.
+  A session that wants work done in parallel uses packets; one that wants a single piece of
+  work kept apart uses a packet or such a prompt.
 - Workers start isolated by default. A packet that forks the conductor's context states why.
 - **A build starts from a card.** A packet at check level `ordinary` or `whole-build` builds
   from a development card: the surface, the contract, examples, what happens when each read or
   write fails, the sequences, the tests and what is out of scope. The conductor writes only the
-  intent; a design worker who has read the code writes the card; a model other than its author
-  checks it on paper, asking what fails if it is built exactly as written, before anything is
-  built. A card that touches stored data, logins or permissions, money, credentials or personal
-  data is built examples first: another worker turns its examples into failing tests before the
-  build starts. The delegation skill holds the card's form and the Definition of Done a build
-  result answers; its script refuses a build packet without a checked card and a build result
-  without those answers, and a packet built without a card carries the reason. A `small` packet
-  in one of those areas carries a short plan in the packet itself – what happens when each read
-  or write fails, and the test – that the conductor approves; a worker whose work reaches one of
-  them with neither a card nor a plan stops with status `blocked`. A card whose slices name each
-  packet's write paths and fix every interface between them serves as the approved build plan of
-  the budget below.
+  intent; a design worker who has read the code writes the card. A model other than its author
+  may check it on paper, asking what fails if it is built exactly as written, before anything is
+  built; that check is optional, and a packet whose card was not checked on paper carries the
+  reason. A card that touches stored data, logins or permissions, money, credentials or personal
+  data is built examples first, with or without that check: another worker turns its examples
+  into failing tests before the build starts. The delegation skill holds the card's form and the
+  Definition of Done a build result answers; its script refuses a build packet from a card that
+  has not passed the form check, and a build result without those answers, and a packet built
+  without a card carries the reason. A `small` packet in one of those areas carries a short plan
+  in the packet itself – what happens when each read or write fails, and the test – that the
+  conductor approves; a worker whose work reaches one of them with neither a card nor a plan
+  stops with status `blocked`. A single worker without a packet is held to the same: its prompt
+  names the card or carries the plan. A card whose slices name each packet's write paths and fix
+  every interface between them serves as the approved build plan of the budget below.
 - Workers do not commit, and do not write the files every task shares – logs, state, task lists,
   indexes, version fields, build output. A worker writes only the paths its packet names, in the
   conductor's copy and branch (`SMART-RULE-0038`), and returns findings, artifacts inside its run
@@ -89,7 +95,14 @@ Read the whole file before: before delegating work to another agent or running m
   questions numbered, each with the answer it would choose. The conductor answers from the card,
   from the design worker or from another worker's result, and resumes the same worker. The
   conductor decides whatever it can, and puts to the owner only what stays unclear after that.
-  Nothing in this rule limits what threads working on the same or related work tell each other.
+- **Threads and the owner.** Any thread may speak to the owner and put its own questions to the
+  owner, a session that another thread started included; a worker still reports to the thread
+  that started it, in its result. A fact that another thread needs is written to the brain's
+  files (the node that owns it) first, a worker's finding by the thread that started it; a
+  message may point to the file and never replaces it. Otherwise nothing in this rule limits
+  what threads working on the same or related work tell each other. A thread starts workers
+  under this rule; no other session is started unless the owner asks for one in words, or a
+  rule names it. The thread that started a session archives it the day it hands back.
 - Budget: depth one (workers do not delegate) and at most four workers per run. A run may hold
   up to eight workers when an approved build plan splits the work first: the plan names each
   packet's write paths, no two packets share a path, and the plan fixes every interface between
@@ -155,40 +168,6 @@ Read the whole file before: before delegating work to another agent or running m
 - Start with two teams. The trial – cards closed per day, context sizes at open and close,
   merge conflicts, owner interruptions – and its decision are recorded under
   `/memory/projects/brain-development/` before a third team is added.
-
-## SMART-RULE-0048 – One conversation with the owner
-
-- The owner's work is divided into areas, each with its own lifecycle, node and data: for example
-  strategy and finance, a product, and operations in external systems. `/memory/OWNER.md` names
-  the areas in `conductor_areas`; without that field there is one area. Each area has one
-  conductor thread, the owner's one conversation for that area: it answers the owner, puts every
-  question of its area to the owner, and gets work done through workers (`SMART-RULE-0024`). At
-  most one live conductor per area, and no more areas than `conductor_areas` names. The
-  `## Handover` of `/memory/projects/brain-development/STATE.md` names every live conductor with
-  its area and the time it took over; a new thread that finds a live conductor for its area asks
-  the owner which thread continues before dispatching anything. A fact one area learns that
-  another needs is written to the brain's files (the node that owns it), never passed from one
-  thread's context to another.
-- Within an area, for a task that will take more than a day and passes several of the owner's
-  gates, the conductor may start a team session: a separate agent session that conducts that one
-  body of work with its own workers (a team thread, `SMART-RULE-0043`). At most `team_sessions_max`
-  in `/memory/OWNER.md` run at once across all areas, two when it is not set. A team session never
-  puts a question to the owner and never starts another session; it sends its questions and
-  results to its area's conductor, who asks the owner in the conversation. The conductor archives
-  a team session the day it hands back. No other session is started unless the owner asks for one
-  in words, or a rule names it.
-- The conductor routes; the owner does not have to. When the owner raises a topic that belongs to
-  another area, the conductor says so in its first reply, names the area, and offers to start or
-  hand to that area's session (the host's offer, where it has one) before doing anything beyond
-  answering a quick question. It never carries another area's work on because the owner happened
-  to raise it here, and it never leaves the owner to work out which lane a topic belongs to.
-- Every packet that changes code carries the pre-merge checklist: the tests `SMART-RULE-0049`
-  names, the code map check, the build, the version and release-note checks, unique migration
-  names, and a safe fallback when a read fails. The conductor runs the checklist again on the
-  merged tree before each push, with the tests `SMART-RULE-0049` gives the conductor. A push goes
-  only after the checks pass, and CI results are read after each push, before the next merge.
-- When the conductor's context reaches its checkpoint (`SMART-RULE-0019`), it hands over to one
-  successor conductor and stops. The successor is the only thread the owner talks to.
 
 ## SMART-RULE-0050 – Check a fix on paper before it is built
 

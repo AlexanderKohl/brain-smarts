@@ -7,7 +7,7 @@ contract: /CONTRACT.md
 node_type: skill_library
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-10-27T16:58:41+10:00
+updated: 2027-01-02T20:41:36+10:00
 ---
 
 # Core Skills
@@ -64,7 +64,7 @@ Contains the investment-proportionate product-development process for new and ex
 
 ##### `product-feedback/`
 
-Contains the product-feedback skill: the triage brief one headless run reads for each feedback packet the Brain Feedback browser extension sends through the owner's local companion (an element, a screenshot or a voice recording of a page), the result and mockup conventions, and the conductor's sweep that turns logged bugs and ideas into cards. The extension and the companion live in their own repository, named by the owner's configuration; this skill holds only what every brain shares. `SMART-RULE-0048` names it.
+Contains the product-feedback skill: the triage brief one headless run reads for each feedback packet the Brain Feedback browser extension sends through the owner's local companion (an element, a screenshot or a voice recording of a page), the result and mockup conventions, and the conductor's sweep that turns logged bugs and ideas into cards. The extension and the companion live in their own repository, named by the owner's configuration; this skill holds only what every brain shares.
 
 ##### `raw-file-ingestion/`
 

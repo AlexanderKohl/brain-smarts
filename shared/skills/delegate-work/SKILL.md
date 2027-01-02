@@ -21,7 +21,7 @@ script_paths:
   - /shared/skills/delegate-work/scripts/test_shards_local.py
   - /shared/skills/delegate-work/scripts/test_shards_read.py
 created: 2026-09-15T07:45:00+10:00
-updated: 2026-12-31T16:51:08+10:00
+updated: 2027-01-02T20:41:36+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -137,9 +137,9 @@ python shared/skills/delegate-work/scripts/delegation.py new-packet \
   --acceptance "one row per skill naming each missing section" --context-tokens 133000
 #    a packet that changes code (--check-level small, ordinary or whole-build) also takes
 #    --test-command "<the project's affected-tests command, worker mode and base included>"
-#    at ordinary or whole-build also --card PATH [--card-role build|test-writer]
+#    at ordinary or whole-build also --card PATH [--no-paper-check REASON] [--card-role build|test-writer]
 #    [--tests-first RUN/PACKET] [--card-slice S<n> --card-wave N], or --no-card REASON
-#    (see "Development cards"); next-wave writes the slice packets
+#    (see "Development cards"); next-wave writes the packets of a card run in waves
 
 # development cards (see "Development cards")
 python shared/skills/delegate-work/scripts/delegation.py new-card --title T --run RUN [--parent ID]
@@ -148,7 +148,7 @@ python shared/skills/delegate-work/scripts/delegation.py paper-check --card PATH
   --verdict pass|fail --result PATH
 python shared/skills/delegate-work/scripts/delegation.py card-brief --card PATH --for paper|review
 python shared/skills/delegate-work/scripts/delegation.py next-wave --run RUN --card PATH \
-  [--tests-first RUN/PACKET] [--done S<n> ...] [--dry-run] --context-tokens N
+  [--tests-first RUN/PACKET] [--no-paper-check REASON] [--done S<n> ...] [--dry-run] --context-tokens N
 
 # a worker's result with status question: record the answers, then resume that worker
 python shared/skills/delegate-work/scripts/delegation.py answer --run RUN --packet W01 \
@@ -309,6 +309,15 @@ is the entry test for work that runs without that review.
   example of that mistake is added, the version is raised, and the models that use that kind are
   marked again.
 
+## A single worker without a packet
+
+For one worker the packet is optional; two or more at once get packets (`SMART-RULE-0024`, which
+says what the prompt names). The prompt also says that the worker "writes nothing into a knowledge
+file; reports claims and differences in its result (CONTRACT §5.2)", and that it reports every
+changed path with its validation result. The prompt names the worker brief, as a packet does; a
+prompt that allows writes also names a folder for the worker's scratch files. No script checks
+such a prompt and no result record exists: the conductor reviews the diff before it commits.
+
 ## Development cards
 
 A **development card** is the frozen specification a build packet at check level `ordinary` or
@@ -321,7 +330,7 @@ Who writes what:
 
 - the conductor writes the intent: the outcome, for whom, and what must not change;
 - the design worker (`design-worker`) writes the card from it and runs `check-card` until PASS;
-- another model checks it on paper, from `card-brief --for paper`; the conductor records the
+- another model may check it on paper, from `card-brief --for paper`; the conductor records the
   verdict with `paper-check`;
 - for a risky card (`examples_first: true`), a test writer (`test-writer`) turns its examples into
   failing tests before any build packet.
@@ -330,14 +339,16 @@ The normal order:
 
 1. `new-run` (design), `new-card`, then a `none` packet for the design worker with the card as
    its write path; the worker runs `check-card` until PASS;
-2. the conductor runs `check-card` (idempotent) and `card-brief --for paper`, sends a review
-   packet to another model, and records `paper-check --verdict pass`;
+2. optional, the paper check: the conductor runs `check-card` (idempotent) and `card-brief --for
+   paper`, sends a review packet to another model, and records `paper-check --verdict pass`. To
+   build without it, `--no-paper-check REASON` on `new-packet` or `next-wave`: each packet then
+   carries the reason, and nothing else is lifted;
 3. examples-first only: in a run of its own, `next-wave` writes the test-writer packet with the
    test paths of the card's Slices; the worker, `validate-result`;
-4. `new-run` (build) with `--max-workers` equal to the slices, then `next-wave --run RUN --card
-   PATH [--tests-first RUN/PACKET]` writes each ready wave and prints its dispatch lines; run it
-   again as each wave validates, until `all <n> slices done`. The Slices grammar, `project_root`, checks, waves
-   and `next-wave`'s order are in `references/slices.md`;
+4. `new-run` (build), then `new-packet --card PATH [--tests-first RUN/PACKET]` for each build
+   packet. Running a card's slices in waves is the conductor's choice, never a duty: `next-wave`
+   then writes each ready wave. The Slices grammar, `project_root`, checks, waves and `next-wave`'s
+   order are in `references/slices.md`;
 5. the workers, with `question`, `answer` and resume at most twice; `validate-result` checks the
    frozen hashes and the Definition of Done;
 6. `card-brief --for review`, the review of the diff, the merge.
@@ -473,7 +484,8 @@ fix is one more theory, and the symptom can survive all of them.
   permission – is `status: blocked` with the question; workers never guess (`SMART-RULE-0021`).
 - `new-packet` at `ordinary` or `whole-build` refuses a packet without exactly one of `--card` and
   `--no-card`, a blank `--no-card` reason, `--card-role` or `--tests-first` without `--card`, and
-  a card that has not passed `check-card` and `paper-check` at its current hash. The hash covers
+  a card that has not passed `check-card` and, unless `--no-paper-check REASON` is given,
+  `paper-check` at its current hash. The hash covers
   the body and the steering fields `check_level`, `examples_first`, `risk_areas` and
   `design_model`. A build packet from an examples-first card needs `--tests-first RUN/PACKET`
   naming, inside the runs folder, a test-writer packet of the same card and hash whose result
@@ -747,8 +759,8 @@ cannot see.
 1. Write `{{now}}` wherever the present time belongs: the commit puts it in (CONTRACT §8.2). When the
    time is needed before the commit, it comes from
    `python shared/skills/repository-preflight/scripts/stamp.py now`.
-2. Update the owning node's `STATE.md` under `## Handover`: active conductor and other live
-   sessions, method in one line, what is in flight (runs and packets, pending result files,
+2. Update this thread's entry under `## Handover` in the owning node's `STATE.md`: method in one
+   line, what is in flight (runs and packets, pending result files,
    branches, builds and the folder the owner loaded), owner steps outstanding, open
    decisions, and one line per other node pointing at its own `## Handover`.
 3. Regenerate `/memory/tasks/STATE.md` if a task changed; run preflight; commit; push.
@@ -762,11 +774,11 @@ cannot see.
    `/memory/projects/brain-development/STATE.md` and the `## Handover` sections it points to. That is
    the whole bootstrap; do not re-derive the position from logs, transcripts or git.
 2. Check the live facts the Handover cannot promise: `git log -1` on the branches it names,
-   `grep -l "status: open" /temp/delegation/runs/*/RUN.md`, and the session list for a running
-   conductor. Ten commands at most.
-3. If an active conductor is named for the work you were given, ask the owner which thread
-   continues before dispatching anything. Otherwise write yourself into `## Handover` as the
-   active conductor and start on the next action.
+   `grep -l "status: open" /temp/delegation/runs/*/RUN.md`, and the session list for sessions
+   still running. Ten commands at most.
+3. Write your own entry under `## Handover` and start on the next action. Another thread's entry
+   there is information, never a reason to ask the owner which thread continues: leave its work
+   in flight to it.
 
 ## After an outage
 

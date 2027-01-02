@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-31T16:43:51+10:00
+updated: 2027-01-02T20:40:14+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -123,7 +123,7 @@ default_host: the host and tool the owner usually works in
 
 In mechanics files, the metadata value `owner: brain-owner` means the person named in `/memory/OWNER.md`, and prose says "the owner". Where a concrete value is needed (a local path, a timezone, an account), mechanics text says "see `/memory/OWNER.md`" instead of repeating it. Memory files may name the owner directly.
 
-Every decision in a brain is its owner's: what to build, what to merge, which rules to accept and which skills to switch on. In a brain set up from someone else's original, the upstream maintainer (whoever maintains the original repositories) decides only two things: whether a contribution offered upstream as a pull request is taken, and who may read a private original. An agent never infers the owner from a repository's GitHub account, a remote URL or the Git authors in its history, and never sends the owner to the upstream maintainer for a decision about their own brain. When `/memory/OWNER.md` is missing, or its front matter has no `owner_name`, the agent says so and resumes `/SETUP.md` at the first step not done, instead of guessing who the owner is.
+Every decision in a brain is its owner's: what to build, what to merge, which rules to accept and which skills to switch on. One exception: in a project repository shared between brains, the project's own decisions belong to its members alike (section 16.2). In a brain set up from someone else's original, the upstream maintainer (whoever maintains the original repositories) decides only two things: whether a contribution offered upstream as a pull request is taken, and who may read a private original. An agent never infers the owner from a repository's GitHub account, a remote URL or the Git authors in its history, and never sends the owner to the upstream maintainer for a decision about their own brain. When `/memory/OWNER.md` is missing, or its front matter has no `owner_name`, the agent says so and resumes `/SETUP.md` at the first step not done, instead of guessing who the owner is.
 
 ## 5. Input classification
 
@@ -149,6 +149,14 @@ A fact, principle, preference, definition or established relationship expected t
 Store it in the `KNOWLEDGE.md` file or dedicated knowledge node that owns the subject.
 
 Place knowledge according to subject ownership, not the project active when it was mentioned. A fact about one project belongs in that project node's `KNOWLEDGE.md` – in its repository when it has one – and not in `/memory/KNOWLEDGE.md` or another node, unless the owner keeps it private, when it goes to the project's pointer node (section 16.1).
+
+A claim is checked before it enters a knowledge file – a `KNOWLEDGE.md` or a subject file beside one (`SMART-RULE-0040`). An API entry keeps its own status under `SMART-RULE-0013`.
+
+- **Checked** is one of three: the owner said it; it was read from the system that holds the fact; it was compared with a source that is the record of it, or with a second, independent source (section 11.6). The line says which and when: `verified by <who or what> <date>`; in a project repository shared between brains it names the person, never "the owner".
+- **Uncertain** is everything else: an inference, the agent's own calculation, a reading of an unclear source. The agent asks the owner before writing it, and writes what the owner confirms. What the owner cannot confirm stays out of the knowledge file; the claim and its question are kept in a task. Nothing new is written as `unverified`.
+- **When the owner cannot be asked** – a worker, a scheduled run – nothing uncertain goes into a knowledge file. A worker reports the claim and its question to its conductor (`SMART-RULE-0024`), whose next reply asks the owner. A run with no conductor opens a task that waits on the owner and holds both; the next session that reports to the owner asks it.
+- **When later input differs from a recorded claim** – the owner says something else, a document or a system shows another value – the agent asks at once which is right, naming both with their dates and sources, and relies on neither until the owner answers. The answer is recorded that day: a recorded claim that stands is confirmed on its line, as the next bullet writes it; one that changes is replaced as section 4 says, the old claim struck through and dated, the new one with its date. When the owner states the new value as a change, that is the answer, and it is recorded. A later reading of a figure that is expected to move is a new dated claim, not a conflict. A worker or scheduled run that meets a difference changes nothing, and passes the question on as above.
+- **When a reply rests on a claim marked `unverified`, or an agent acts on one**, the reply says so in a line of its own, with the claim, its file and its date, and asks the owner to confirm or correct it: `Unconfirmed: this rests on "<claim>" (<file>, as of <date>, unverified). Is that right?` The mark counts wherever the file puts it: on the line, in the heading, above or below a table; a confirmation on a claim's own line outweighs any such mark for that claim. Claims from one section are asked about in one line. The answer is written back to the claim: `verified by the owner <date>` (with the person's name in a shared project repository), or the correction as above. When the owner cannot confirm it, the claim stays `unverified`, and the next reply that rests on it says so and names who could confirm it. A worker names the claim under "Assumed or unverified" in its result, and the conductor's reply carries the line; a run with no conductor names it in a task that waits on the owner, and the next session that reports to the owner asks it.
 
 ### 5.3 State change
 
@@ -227,12 +235,12 @@ When facts conflict:
 - do not silently choose one
 - preserve evidence and provenance
 - mark the conflict
-- create a review task when resolution matters
+- create a review task when resolution matters; for a knowledge claim, ask the owner at once (section 5.2)
 
 When uncertain:
 
-- label the item as unverified, provisional or incomplete
-- do not store inference as immutable knowledge
+- outside a knowledge file, label the item as unverified, provisional or incomplete
+- write nothing uncertain into a knowledge file: ask the owner first (section 5.2)
 
 ## 14. Session operating loop
 

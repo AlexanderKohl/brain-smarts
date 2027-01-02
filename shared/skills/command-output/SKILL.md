@@ -17,7 +17,7 @@ metadata:
     - /shared/skills/command-output/scripts/hook.py
     - /shared/skills/command-output/scripts/run.py
   created: 2026-10-07T08:31:30+10:00
-  updated: 2026-10-27T16:58:41+10:00
+  updated: 2027-01-02T20:41:36+10:00
 ---
 
 # Command Output
@@ -87,6 +87,27 @@ What the live Claude Code test established (7 October 2026, version 2.1.288):
 - Output too long for Claude Code (about 30 000 characters) is saved by Claude Code itself
   (`persistedOutputPath`) and shown to the model as a short preview of its head; a replacement does
   not change that, so the hook leaves such output to Claude Code.
+
+### Hosts that cut long output themselves
+
+`SMART-RULE-0047` requires neither the hook nor the wrapper on a host that itself cuts a long
+command output and keeps the whole of it in a file the agent can read. A host is such a host only
+when a live run has shown it and it has a row here.
+
+| Host | Cuts output above | Keeps the whole output | Verified |
+|---|---|---|---|
+| Claude Code | about 30 000 characters | in a file the shortened output names (`persistedOutputPath`) | live, version 2.1.288, 7 October 2026 |
+
+On such a host the hook is the owner's choice. Without it, output between this skill's limits (80
+lines or 8 000 characters, and each family's own limit) and the host's cut reaches the model whole:
+that is output under the limit in the sense of `SMART-RULE-0047`, not a breach of it, and the
+session carries more. In one owner's December 2026 that was 46 outputs of about 44 900 shell
+commands, all of them `git diff`, `git log` or test runs, about 115 000 tokens in the month.
+
+Above its cut the host shows only the head. A long test run or build ends with its summary and its
+failures, so after one the agent reads the end of the named file before it reports the result; the
+whole output is in that file. A host without a row in this subsection's table still needs its
+hook or the wrapper.
 
 ### Registering the hooks
 

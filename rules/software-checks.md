@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-31T16:43:51+10:00
+updated: 2027-01-02T20:40:14+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -19,12 +19,12 @@ canonical_sources:
 Generated from `/RULES.md` by `core.py build`; never edit it here. It holds, verbatim, the rules of one
 situation, so that they are read together. Each rule's canonical home stays `/RULES.md`.
 
-Read the whole file before: deciding which tests to run, as a worker or a conductor; creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow.
+Read the whole file before: deciding which tests to run, as a worker or a conductor; before pushing merged code; creating a code repository or giving one its remote; setting up or changing a code repository's CI, checks, test runner or pre-push hook; a check fails or is slow.
 
 | ID | Rule | Canonical home | Applies when |
 |---|---|---|---|
 | `SMART-RULE-0042` | Code repositories run the code map's checks | this file; `/shared/skills/code-map/` | creating a code repository or giving one its remote; setting up or changing a code repository's CI; when a code-map check fails |
-| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | deciding which tests to run, as a worker or a conductor; setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
+| `SMART-RULE-0049` | Fast project checks without reduced coverage | this file | deciding which tests to run, as a worker or a conductor; before pushing merged code; setting up or changing a code project's checks, CI, test runner or pre-push hook; a check is slow |
 
 ## SMART-RULE-0042 – Code repositories run the code map's checks
 
@@ -81,4 +81,5 @@ Read the whole file before: deciding which tests to run, as a worker or a conduc
 - **A failed test is rerun once, alone, and stays named.** A check that runs before integration (a pre-push hook or CI) runs each failed test once more, on its own, after every other step has finished, so nothing else competes with it for the machine. A test that passes then counts as passed and is named in the check's output; one that fails again fails the check. Only the failed tests rerun, never the whole suite, and never more than once. A step with more failures than a small limit the project sets (5 unless it chooses another) is not rerun: that many failures is a fault. Each rerun is recorded outside the repository's tracked files, and the check warns when the same test has needed a rerun in 3 of its last 20 runs; such a test is reported to the owner and fixed, never left to the rerun.
 - **One command for the tests a change can reach.** Every code project has one command that runs the tests a change can affect: it reads the changed files against the comparison base, maps them to tests through the project's import graph or a naming convention the project writes down, and prints which tests it chose and why. When the mapping cannot tell – a configuration, lockfile, migration, shared test helper or build file changed, or a file maps to no test – it runs the full suite and says so. It compares the whole working tree, committed and uncommitted, with the comparison base; a base equal to the branch's latest commit compares the uncommitted changes and is never by itself a reason for the full suite. It has a worker mode, as the bullet above says. A check fails when a source file maps to no test and is not listed as deliberately untested. Workers and conductors use this command for every check below the full suite, never a list of test files picked by hand.
 - **Test databases load from a snapshot.** Where a project's tests need a database, one shared helper gives each test a fresh database of its own, loaded from a ready-made snapshot; no test builds the schema itself. The snapshot is built once from the project's real schema and stored outside the repository under a key covering everything it was built from. It is published atomically, checked before use, and built again when missing, damaged or out of date. A new project's tests start this way; an existing project's move to it when its test setup is next changed.
+- **The pre-merge checklist.** Every packet that changes code carries the pre-merge checklist: the tests this rule names, the code map check, the build, the version and release-note checks, unique migration names, and a safe fallback when a read fails. A session that changes code without a packet runs the checklist itself. The conductor runs the checklist again on the merged tree before each push, with the tests this rule gives the conductor. A push goes only after the checks pass, and CI results are read after each push, before the next merge.
 - **Rolling push.** A conductor that merges several workers' branches pushes as soon as a merge is ready and no push is running. While a push's check runs, nothing is merged into the branch being pushed. Branches that finish during a push are merged when it returns and go out together in the next push. No push waits for a batch to be complete, and none is held back to save a check or a deployment.

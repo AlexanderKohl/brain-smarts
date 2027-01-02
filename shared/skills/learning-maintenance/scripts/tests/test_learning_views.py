@@ -184,5 +184,52 @@ class ParseTests(unittest.TestCase):
                          "observed / pending")
 
 
+class Candidates(Fixture):
+    """Records that name a rule or way of working to reconsider (SMART-RULE-0036)."""
+
+    def run_candidates(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = lv.cmd_candidates(self.root)
+        return code, out.getvalue()
+
+    def test_no_candidate_prints_none_and_adds_no_line_to_the_views(self):
+        self.assertEqual(self.run_candidates(), (0, "candidates: none\n"))
+        views, _ = lv.build_views(self.root, self.now())
+        self.assertNotIn("Rule candidates", views["index.md"])
+
+    def test_candidates_are_listed_by_rule_then_title_with_evidence_and_record(self):
+        self.add("zeta.md", record("learning-zeta", "Zeta cost ten minutes", evidence="observed", review="pending",
+                                   independence="unknown", extra="\nrule_candidate: EXAMPLE-RULE-0002"))
+        self.add("eta.md", record("learning-eta", "Eta is done unprompted", extra="\nrule_candidate: EXAMPLE-RULE-0001"))
+        code, out = self.run_candidates()
+        rows = [line for line in out.splitlines() if line.startswith("| EXAMPLE")]
+        self.assertEqual(code, 0)
+        self.assertEqual(rows, [
+            "| EXAMPLE-RULE-0001 | Eta is done unprompted | observed / reviewed, independent | /%s/eta.md |" % LEARNINGS,
+            "| EXAMPLE-RULE-0002 | Zeta cost ten minutes | observed / pending | /%s/zeta.md |" % LEARNINGS])
+        self.assertIn("candidates: 2.", out)
+
+    def test_an_answered_candidate_is_not_listed_again(self):
+        self.add("eta.md", record("learning-eta", "Eta is done unprompted",
+                                  extra="\nrule_candidate: EXAMPLE-RULE-0001\nrule_candidate_answer: declined 2027-01-08"))
+        self.assertEqual(self.run_candidates(), (0, "candidates: none\n"))
+
+    def test_the_views_count_the_candidates_so_that_task_entry_meets_them(self):
+        self.add("eta.md", record("learning-eta", "Eta is done unprompted", extra="\nrule_candidate: EXAMPLE-RULE-0001"))
+        views, problems = lv.build_views(self.root, self.now())
+        line = ("- Rule candidates: 1 for the next weekly review (SMART-RULE-0036); list them with "
+                "`learning_views.py candidates`.")
+        self.assertIn(line, views["index.md"].splitlines())
+        self.assertIn(line, views["board.md"].splitlines())
+        self.assertEqual(problems, [])
+
+    def test_the_command_line_reaches_the_command(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = lv.main(["candidates", "--root", str(self.root)])
+        self.assertEqual((code, out.getvalue()), (0, "candidates: none\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

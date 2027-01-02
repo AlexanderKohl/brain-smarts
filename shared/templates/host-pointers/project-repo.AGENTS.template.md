@@ -13,13 +13,15 @@ install_to: <project repository root>/AGENTS.md
 
 # Agent entry point
 
-This repository is part of a brain whose contract lives outside it.
+This repository keeps its project records in `brain/`, under a contract that lives outside it.
 
-- **With the brain checked out:** read `CONTRACT.md` in the brain root first – on the usual
-  layout the brain is a sibling folder, so `../<BRAIN_FOLDER>/CONTRACT.md` – and follow the
-  bootstrap it defines. Then read this repository's `brain/README.md` and `brain/STATE.md` as the
-  active node.
-- **Without the brain** (for example a collaborator): read `brain/README.md` and
-  `brain/RULES.md` in this repository; they are the project's own rules.
+- **Start at `brain/JOINING.md`** when this repository has one. It is the same starting point
+  for every tool and every person, with or without a brain: the working branch, the records to
+  read first, and what to look at before a change.
+- **With a brain checked out:** read `CONTRACT.md` in your brain root first – on the usual
+  layout a sibling folder of this repository – and follow the bootstrap it defines, with this
+  repository's `brain/README.md` and `brain/STATE.md` as the active node.
+- **Without a brain:** read `brain/README.md` and `brain/RULES.md` in this repository; they are
+  the project's own rules.
 
 This file is a pointer only.

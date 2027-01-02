@@ -22,7 +22,7 @@ from pathlib import Path
 from delegation import (parse_front_matter, render_front_matter, sections, has_content, template_body, resolve,
                         root_path, within, run_dir, load, now_stamp, discover_root, RUNS_SUBDIR,
                         SKILL_PATH)
-from packet_text import card_slug, read_inline_risks
+from packet_text import card_slug, no_paper_check, read_inline_risks
 
 CARDS_SUBDIR = Path("temp") / "delegation" / "cards"
 REQUIRED_CARD_SECTIONS = ["Intent", "Surface", "Contract", "Examples", "Unhappy paths", "Sequences and state",
@@ -441,7 +441,9 @@ def prepare(root: Path, run: Path, args, stamp: str) -> dict:
     if checked != now:
         raise SystemExit(f"error: card {card_id} changed since check-card (hash {checked} vs {now}): run "
                          "check-card and paper-check again")
-    if fields.get("paper_verdict") != "pass" or fields.get("paper_hash") != checked:
+    papered = fields.get("paper_verdict") == "pass" and fields.get("paper_hash") == checked
+    unchecked = "" if fields.get("paper_hash") == checked else (getattr(args, "no_paper_check", None) or "").strip()
+    if not papered and not unchecked:
         raise SystemExit(f"error: card {card_id} has not passed paper-check "
                          f"(verdict {fields.get('paper_verdict') or 'none'})")
     examples_first = fields.get("examples_first") == "true"
@@ -451,7 +453,8 @@ def prepare(root: Path, run: Path, args, stamp: str) -> dict:
         raise SystemExit(f"error: card {card_id} is examples-first: a build packet needs --tests-first "
                          "RUN/PACKET naming its test-writer packet")
     extra = _tests_first(root, tests_first, card_id, card_path, checked) if tests_first is not None else {}
-    return {"card": card_path, "card_hash": checked, "card_role": role, **extra}
+    return {"card": card_path, "card_hash": checked, "card_role": role, **extra,
+            **({"no_paper_check_reason": unchecked} if unchecked else {})}
 
 
 def refs_first(args) -> list[str]:
@@ -471,7 +474,7 @@ def check_level_text(card_fields: dict) -> str:
         if card_fields.get("tests_first"):
             text += (f"\n\nTests first: the failing tests are in {card_fields['tests_first']} (hash "
                      f"{card_fields.get('tests_first_hash')}); your result shows them passing.")
-        return text
+        return text + no_paper_check(card_fields)
     if card_fields.get("no_card_reason"):
         return f"\n\nNo card: {card_fields['no_card_reason']} (conductor's decision)."
     return ""

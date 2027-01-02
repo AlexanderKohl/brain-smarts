@@ -24,7 +24,7 @@ metadata:
     - /library/skills/ui-mockup
     - /shared/skills/owner-board
   created: 2026-09-25T13:31:04+10:00
-  updated: 2027-01-02T18:51:54+10:00
+  updated: 2027-01-02T20:41:36+10:00
 ---
 
 # Release Notes
@@ -86,7 +86,7 @@ decides; a later choice by the same author replaces their own; a later different
 another author does not change the value but is shown on the board as a conflict, so both see
 it. At release the chosen wording and visibility are baked into the released copy.
 
-**Visibility.** Every note starts `undecided`. Only the owner moves it: `announce` goes to the
+**Visibility.** Every note starts `undecided`; `SMART-RULE-0046` says who moves it. `announce` goes to the
 team at the next release; `hold` is kept back and carried forward; `internal` is recorded in
 the release and never shown to the team. `undecided` carries forward, so nothing is ever
 released by default.

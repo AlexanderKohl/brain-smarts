@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-09-29T08:00:00+10:00
-updated: 2026-12-31T16:43:51+10:00
+updated: 2027-01-02T20:40:14+10:00
 owner: brain-owner
 generated_by: /shared/skills/repository-preflight/scripts/core.py
 canonical_sources:
@@ -243,9 +243,11 @@ Read the whole file before: building or changing software in any project: code, 
 - Code notes live in the project repository under `release-notes/unreleased/`. Notes for changes
   made in a no-code platform come from that platform's export where a tool provides one, or are
   written by hand in the owning node.
-- Every note starts as `visibility: undecided`. Only the owner moves a note to `announce`, `hold`
-  or `internal`. At release, only `announce` notes are published to the team; `undecided` and
-  `hold` notes carry forward to the next release; `internal` notes are recorded and never sent.
+- Every note starts as `visibility: undecided`. Only the owner – in a project repository shared
+  between brains, any member of the project (CONTRACT §16.2); a person, never an agent – moves a
+  note to `announce`, `hold` or `internal`. At release, only `announce` notes are published to the
+  team; `undecided` and `hold` notes carry forward to the next release; `internal` notes are
+  recorded and never sent.
 - **A release is recorded once.** The notes moved into `released/<version>/`, with the `release.json` beside them, are the record of what a release contained and which environment it reached when. The commit released to production carries an annotated tag `v<version>`, so Git itself shows what is in production. `STATE.md`, `LOG.md` and a handover entry name the version and do not list what it contained.
 - A production release is a merge to the repository's production branch, or the platform
   equivalent the owner layer or the project's rules name.

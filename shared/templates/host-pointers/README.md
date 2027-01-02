@@ -31,7 +31,6 @@ Alphabetical. Fill them from `/memory/OWNER.md`.
 
 | Placeholder | Value |
 |---|---|
-| `<BRAIN_FOLDER>` | The brain root's folder name as seen from a sibling project repository (for example `brain`) |
 | `<BRAIN_ROOT>` | `brain_root`, absolute |
 | `<PROJECT_REPOS_ROOT>` | `project_repos_root`, absolute |
 
@@ -56,6 +55,16 @@ stale when rules are renumbered.
   only for a hook the file does not already run under the same matcher. `/SETUP.md` step F gives the merge command for JSON and the placement rule for
   TOML. JSON has no comments, so the reasons for each entry are in `/SETUP.md` step F. The allow
   list names `python -m unittest`, the runner every shared skill's tests use.
+- **Pointers in a project repository shared between brains** (CONTRACT §16.2): every row of kind
+  `Pointer – project repository` is written by
+  `python shared/skills/join-project/scripts/start_files.py write <repository>`. A Markdown
+  pointer under `.github/` is written as its body only; the others keep their front matter, as
+  the second bullet says. The command also puts the line
+  `Agents and new colleagues: start at brain/JOINING.md.` (the path in backticks) under the
+  first heading of the root `README.md`, and the section `Before you change anything` into the
+  manifest. A new tool: add its template and its row here, then run the command in each such
+  repository. Which tool reads which file is `verify against current host docs` before a row is
+  added.
 
 ## Files
 
@@ -69,10 +78,11 @@ Alphabetical by file name.
 | `codex-user.AGENTS.template.md` | `~/.codex/AGENTS.md` | Pointer |
 | `codex.config.template.toml` | merged into `~/.codex/config.toml` | Settings – approval and sandbox, at most four worker threads (`[agents]`), hooks kept on (`[features]`); `host_wiring.py` adds the brain's `PreCompact` and `SessionStart` hooks from the repository-preflight skill's `hooks/events.json`, each by its absolute path |
 | `cursor-cli.cli-config.template.json` | merged into `~/.cursor/cli-config.json` | Settings – Cursor CLI allow and deny lists |
-| `cursor-project-repo.brain-contract.mdc.template` | `<project repo>/.cursor/rules/brain-contract.mdc` | Pointer, only when Cursor does not read the project's `AGENTS.md` |
+| `cursor-project-repo.brain-contract.mdc.template` | `<project repo>/.cursor/rules/brain-contract.mdc` | Pointer – project repository |
 | `memory-root.AGENTS.template.md` | `<BRAIN_ROOT>/memory/AGENTS.md` | Pointer – hosts that stop at the Git root otherwise miss the contract |
-| `project-repo.AGENTS.template.md` | `<project repo>/AGENTS.md` | Pointer |
-| `project-repo.CLAUDE.template.md` | `<project repo>/CLAUDE.md` | Pointer |
+| `project-repo.AGENTS.template.md` | `<project repo>/AGENTS.md` | Pointer – project repository |
+| `project-repo.CLAUDE.template.md` | `<project repo>/CLAUDE.md` | Pointer – project repository |
+| `project-repo.copilot-instructions.template.md` | `<project repo>/.github/copilot-instructions.md` | Pointer – project repository |
 
 ## What is confirmed and what is not
 

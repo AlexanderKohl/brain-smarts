@@ -18,7 +18,9 @@ REFERENCE = SKILL / "references" / "slices.md"
 TEMPLATE = SKILL / "templates" / "card.template.md"
 DESIGN_WORKER = ROOT / ".claude" / "agents" / "design-worker.md"
 
-SKILL_WORD_LIMIT = 8211  # 7,911 words by wc -w on 10 December 2026, plus 300
+# 7,911 words by wc -w on 10 December 2026, plus 300; plus 124 on 2 January 2027 for a single worker without a
+# packet and a card built without the paper check, which leaves the 20 words of room there were before.
+SKILL_WORD_LIMIT = 8343
 SLICE_KEYS = (
     "objective",
     "writes",

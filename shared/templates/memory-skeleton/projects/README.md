@@ -23,8 +23,8 @@ that live in their own repositories. Decide which with CONTRACT §7.1; create a 
 
 ##### `brain-development/`
 
-Contains the node for the owner's work on the brain itself: the active conductor and
-`## Handover` (`SMART-RULE-0019`), delegation trials (`SMART-RULE-0024`) and measurements.
+Contains the node for the owner's work on the brain itself: the `## Handover` of its state
+(`SMART-RULE-0019`), delegation trials (`SMART-RULE-0024`) and measurements.
 
 ##### `credential-management/`
 

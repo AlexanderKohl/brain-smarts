@@ -87,6 +87,12 @@ def worker_instructions(fields: dict, result_ref: str) -> str:
     return "\n".join(lines)
 
 
+def no_paper_check(card_fields: dict) -> str:
+    """The Check level paragraph of a packet whose card was not checked on paper (SMART-RULE-0024); else ""."""
+    reason = card_fields.get("no_paper_check_reason")
+    return f"\n\nNo paper check of the card: {reason} (conductor's decision)." if reason else ""
+
+
 def unquote(value: str) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
         # `quote` escapes a backslash and a double quote inside double quotes; reverse exactly those two.

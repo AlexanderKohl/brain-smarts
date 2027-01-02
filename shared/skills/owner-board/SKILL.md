@@ -28,7 +28,7 @@ script_paths:
   - /shared/skills/owner-board/scripts/team_lanes.py
   - /shared/skills/owner-board/scripts/install_board_server.ps1
 created: 2026-09-18T11:05:00+10:00
-updated: 2026-11-09T11:32:02+10:00
+updated: 2027-01-02T20:41:36+10:00
 owner: brain-owner
 project_refs:
   - /memory/projects/brain-development
@@ -318,7 +318,7 @@ page would have downloaded into `/memory/inbox/` of the checkout it runs from (`
 and `social-decisions`. `<stamp>` comes from the body's `savedAt`; the name is the server's, never
 the page's; a file is never overwritten – a second save in one second gets `-2`, `-3`. The answer
 is `{"saved": <name>, "folder": "/memory/inbox/", "say": "Apply <name> (...)"}` or
-`{"refused": <reason>}` with 400; the owner pastes the `say` line to the area's conductor, which is
+`{"refused": <reason>}` with 400; the owner pastes the `say` line to any thread, which is
 both the wake and the go. `GET /_saved.json` lists the files still waiting (name, kind, saved
 time, size; never content). `POST /_mail/text` (increment 4) answers one message's whole text,
 read live and read-only by the mail-review skill's `inbox_serve.py` (loaded only when that skill is

@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-08-04T03:31:56+10:00
-updated: 2026-10-23T08:25:27+10:00
+updated: 2027-01-02T20:41:36+10:00
 ---
 
 # Task Metadata Schema
@@ -47,8 +47,8 @@ still parses.
   first project reference names (`brain/tasks/` for a project in its own repository), or
   `/memory/tasks/` for a task with no project. Every store has the folders `inbox/`, `open/`,
   `completed/` and, when needed, `recurring/`, and a `STATE.md` the tasks skill generates.
-- Use one owner. A task whose owner has left a shared project is reassigned by the repository's
-  maintainer, with a History entry.
+- Use one owner. A task whose owner has left a shared project is reassigned by any member of the
+  project (CONTRACT §16.2), with a History entry.
 - `id`: a new task is `TASK-<author>-YYYY-NNNN`, where `<author>` is the creating brain's
   `owner_short_name` in lower case (every run of other characters one hyphen) and `NNNN` the next
   number in that author's one sequence across every store. A legacy `TASK-YYYY-NNNN` keeps its

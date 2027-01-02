@@ -18,7 +18,7 @@ metadata:
     - /shared/skills/release-notes
     - /library/skills/ui-mockup
   created: 2026-10-17T10:28:33+10:00
-  updated: 2026-10-27T16:58:41+10:00
+  updated: 2027-01-02T20:41:36+10:00
 ---
 
 # Product Feedback
@@ -197,7 +197,13 @@ The headless run answers; the conductor decides; workers build. When the run han
 an idea, the companion sets its owner to `conductor` and its stage to `logged` (`sketched` with a
 sketch); from then on the card is the conductor's. One conductor serves every user of the brain:
 the owner's cards and the team's cards, pulled from the team inbox after an admin took them,
-reach the same session; for a team card the stage set here is also the status its sender sees. A card is never built
+reach the same session; for a team card the stage set here is also the status its sender sees.
+One thread at a time is that conductor: the thread that holds the claim on the sweep task
+(`tasks.py claim`, `SMART-RULE-0043`), one open task in the task store of the extension's
+repository, which the first thread to sweep creates when there is none. A thread sweeps only once
+its claim is on the remote: it pushes, fetches, and goes on when the remote holds one sweep task
+whose claim is its own. A thread that finds another thread's live claim neither sweeps nor arms
+the watch, and says which thread holds it when the owner asks it to sweep. A card is never built
 before its fit was judged. In this order:
 
 1. **Arm the watch.** At the start of every session with the owner, run `companion.py watch`

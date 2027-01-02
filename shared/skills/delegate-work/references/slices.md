@@ -6,7 +6,7 @@ schema_version: 0.2
 contract: /CONTRACT.md
 status: active
 created: 2026-12-10T21:56:10+10:00
-updated: 2026-12-11T03:39:04+10:00
+updated: 2027-01-02T20:41:36+10:00
 owner: brain-owner
 ---
 
@@ -227,15 +227,15 @@ waves, and a failing card prints no `waves:` line. A slice packet records its wa
 
 ```text
 python shared/skills/delegate-work/scripts/delegation.py next-wave --run RUN --card PATH
-    [--tests-first RUN/PACKET] [--done S<n> ...] [--dry-run]
+    [--tests-first RUN/PACKET] [--no-paper-check REASON] [--done S<n> ...] [--dry-run]
     (--context-tokens N | --context-unknown REASON) [--owner-override REASON] [--session ID]
 ```
 
 It reads everything before it writes anything:
 
 1. The run must be open (N06).
-2. The card passes the same refusals as `new-packet --card` (checked, unchanged since, paper-checked,
-   `--tests-first` where the card is examples-first).
+2. The card passes the same refusals as `new-packet --card` (checked, unchanged since, paper-checked
+   or `--no-paper-check REASON`, `--tests-first` where the card is examples-first).
 3. The card's slices pass the checks above (N02); each `--done` names a slice (N03).
 4. Every packet of the run has both its packet file and its result skeleton, each with front
    matter (N10). A packet of this card at another hash refuses the run (N07).
